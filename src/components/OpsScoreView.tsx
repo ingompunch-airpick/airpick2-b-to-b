@@ -86,7 +86,8 @@ function statusHeadline(s: OpsCompanyScore): string {
   if (s.status === 'below') return '기준 미달';
   if (s.status === 'few') return '순위 없음 · 에어픽 입고 5건 미만';
   const prefix = s.final ? `${monthLabel(s.month)} ` : '지금까지 ';
-  return `${prefix}${s.rank}등 / ${s.rankedCount}곳`;
+  const by = s.rankBy === 'volume' ? '거래액 ' : '';
+  return `${prefix}${by}${s.rank}등 / ${s.rankedCount}곳`;
 }
 
 function MinimumRow({ ok, label, value }: { ok: boolean | null; label: string; value: string }) {
@@ -177,6 +178,7 @@ export function ScoreDetail({
           )}
         </div>
         <p className="mt-3 text-[13px] text-zinc-400 leading-relaxed">
+          {score.rankBy === 'volume' ? `${monthLabel(score.month)} 순위는 앱 거래액으로만 정해요. 아래 점수는 참고예요. ` : ''}
           {score.trial
             ? `${monthLabel(score.month)}은 시험 계산이에요. 손님 목록 순서에는 쓰지 않아요.`
             : score.final
@@ -542,7 +544,9 @@ export default function OpsScoreView({
             {computedLabel(summary.computedAt)} 기준
             {summary.final ? ' · 확정' : ' · 진행 중'}
             {summary.trial ? ' · 시험 계산 (추천순에 안 씀)' : ''}
-            {summary.minimumApplied === false
+            {summary.rankBy === 'volume'
+              ? ' · 이달은 앱 거래액 순위'
+              : summary.minimumApplied === false
               ? ' · 첫 달이라 최소 기준 없음'
               : ` · 최소 기준 ${summary.strict ? '90' : '80'}%`}
           </p>

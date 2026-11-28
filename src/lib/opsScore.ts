@@ -37,6 +37,8 @@ export type OpsCompanyScore = {
   score: number;
   /** false면 그달은 최소 기준을 보지 않았다(첫 달) */
   minimumApplied?: boolean;
+  /** score: 점수 순 · volume: 앱 거래액 순(첫 달) */
+  rankBy?: 'score' | 'volume';
   minimum: {
     ratio: number;
     photo: boolean;
@@ -77,6 +79,7 @@ export type OpsMonthSummary = {
   month: string;
   strict: boolean;
   minimumApplied?: boolean;
+  rankBy?: 'score' | 'volume';
   final: boolean;
   trial: boolean;
   computedAt: string;

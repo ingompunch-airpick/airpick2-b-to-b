@@ -306,6 +306,7 @@ export async function computeAndStoreMonth(
     month,
     strict: result.strict,
     minimumApplied: result.companies[0]?.minimumApplied ?? true,
+    rankBy: result.rankBy,
     ...meta,
     companies: result.companies.map(summaryRow),
   });

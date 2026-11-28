@@ -19,6 +19,8 @@ export const SCORE_POLICY = {
   strictFromMonth: '2027-03',
   /** 첫 달(업체가 기준을 모르던 달)은 미달 없이 점수 순서만 쓴다 */
   noMinimumMonths: ['2026-11'] as readonly string[],
+  /** 이 달은 앱 거래액 순서로만 순위를 매긴다(첫 달). 1위 3 · 2위 2 · 그 밖 1, 배지 없음 */
+  volumeOnlyMonths: ['2026-11'] as readonly string[],
   lenient: { ratio: 0.8, partnerCancels: 1 },
   strict: { ratio: 0.9, partnerCancels: 0 },
   points: { photo: 25, parking: 15, speed: 20, checkout: 15, review: 15, cancel: 10 },
@@ -113,6 +115,8 @@ export type CompanyScore = {
     cancelMax: number;
     cancel: boolean;
   };
+  /** score: 점수 순 · volume: 앱 거래액 순(첫 달) */
+  rankBy: 'score' | 'volume';
   /** ranked: 순위 · few: 입고 5건 미만(순위 없음) · below: 기준 미달 */
   status: 'ranked' | 'few' | 'below';
   rank: number | null;
@@ -126,6 +130,8 @@ export type CompanyScore = {
 export type MonthScoreResult = {
   month: string;
   strict: boolean;
+  /** score: 점수 순 · volume: 앱 거래액 순 */
+  rankBy: 'score' | 'volume';
   companies: CompanyScore[];
 };
 
@@ -427,6 +433,7 @@ function scoreCompany(
     score,
     minimumApplied,
     minimum,
+    rankBy: 'score',
     status,
     rank: null,
     rankedCount: 0,
@@ -486,13 +493,29 @@ export function computeMonthScores(input: {
     s.score = round1(s.score + points);
   });
 
-  const ranked = scores.filter((s) => s.status === 'ranked').sort(compareRanked);
-  ranked.forEach((s, index) => {
-    s.rank = index + 1;
-    const top = s.score >= SCORE_POLICY.topWeightMinScore;
-    s.weight = index === 0 && top ? 3 : index === 1 && top ? 2 : 1;
-    s.badge = s.weight === 3;
-  });
+  const volumeOnly = SCORE_POLICY.volumeOnlyMonths.includes(month);
+  let ranked: CompanyScore[];
+  if (volumeOnly) {
+    // 첫 달: 앱 거래액 순서만. 처리 기록 점수는 참고로만 남긴다.
+    ranked = [...byAmount];
+    for (const s of scores) {
+      s.rankBy = 'volume';
+      s.status = s.items.volume.amount > 0 ? 'ranked' : 'few';
+    }
+    ranked.forEach((s, index) => {
+      s.rank = index + 1;
+      s.weight = index === 0 ? 3 : index === 1 ? 2 : 1;
+      s.badge = false;
+    });
+  } else {
+    ranked = scores.filter((s) => s.status === 'ranked').sort(compareRanked);
+    ranked.forEach((s, index) => {
+      s.rank = index + 1;
+      const top = s.score >= SCORE_POLICY.topWeightMinScore;
+      s.weight = index === 0 && top ? 3 : index === 1 && top ? 2 : 1;
+      s.badge = s.weight === 3;
+    });
+  }
   for (const s of scores) s.rankedCount = ranked.length;
 
   const order = { ranked: 0, few: 1, below: 2 } as const;
@@ -504,5 +527,5 @@ export function computeMonthScores(input: {
       a.companyName.localeCompare(b.companyName, 'ko')
   );
 
-  return { month, strict: isStrictMonth(month), companies: scores };
+  return { month, strict: isStrictMonth(month), rankBy: volumeOnly ? 'volume' : 'score', companies: scores };
 }

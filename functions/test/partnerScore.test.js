@@ -358,16 +358,17 @@ test('첫 달(2026-11)은 미달 없이 점수 순서만 — 입고 5건 미만�
     ...many('b', 6, nov({ photoCount: 0 })), // 사진 0%
     ...many('c', 1, nov()),
   ];
+  rows.push(...many('b', 4, nov({ airpick: false }))); // b 자체 예약으로 거래액 1위
   const r = run(rows, [], ['a', 'b', 'c', 'z'], at, '2026-11');
   const a = pick(r, 'a');
   assert.equal(a.minimumApplied, false);
   assert.equal(a.minimum.checkout, false);
-  assert.equal(a.status, 'ranked');
-  assert.equal(pick(r, 'b').status, 'ranked');
-  assert.equal(pick(r, 'c').status, 'few');
-  assert.equal(pick(r, 'z').status, 'few');
-  assert.equal(pick(r, 'z').weight, 1);
-  assert.ok(a.weight >= 2);
+  assert.equal(a.rankBy, 'volume');
+  // 11월은 거래액 순: b 400,000 · a 280,000 · c 40,000 · z 없음
+  assert.deepEqual(
+    ['b', 'a', 'c', 'z'].map((id) => [pick(r, id).status, pick(r, id).rank, pick(r, id).weight, pick(r, id).badge]),
+    [['ranked', 1, 3, false], ['ranked', 2, 2, false], ['ranked', 3, 1, false], ['few', null, 1, false]]
+  );
   // 12월은 다시 최소 기준을 본다
   assert.equal(pick(run(many('d', 6)), 'd').minimumApplied, true);
 });
