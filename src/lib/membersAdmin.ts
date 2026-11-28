@@ -1,4 +1,4 @@
-import { collection, getDocs, limit, query } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query } from 'firebase/firestore';
 import { db } from '../firebase';
 import { ensurePlatformAdminAuth } from './firebaseAuth';
 
@@ -7,6 +7,8 @@ export type KakaoMemberRow = {
   uid: string;
   name: string;
   phone: string;
+  /** 회원 정보에 번호가 없어 최근 예약에서 가져온 번호 */
+  phoneFromReservation: boolean;
   carModel: string;
   carNumber: string;
   reservationCount: number;
@@ -25,21 +27,44 @@ function str(value: unknown): string {
 export async function fetchKakaoMembers(): Promise<{ rows: KakaoMemberRow[]; capped: boolean }> {
   await ensurePlatformAdminAuth();
   const snap = await getDocs(query(collection(db, 'members'), limit(MAX_MEMBERS)));
+  const latestIdByUid = new Map<string, string>();
   const rows: KakaoMemberRow[] = snap.docs.map((d) => {
     const data = d.data() as Record<string, unknown>;
-    const ids = Array.isArray(data.reservationIds) ? data.reservationIds : [];
+    const ids = (Array.isArray(data.reservationIds) ? data.reservationIds : []).filter(
+      (id): id is string => typeof id === 'string' && id.trim().length > 0
+    );
+    const phone = str(data.phone);
+    // reservationIds 는 최근 접수가 앞(Functions 정렬)
+    if (phone.replace(/\D/g, '').length < 10 && ids[0]) latestIdByUid.set(d.id, ids[0]);
     return {
       uid: d.id,
       name: str(data.name),
-      phone: str(data.phone),
+      phone,
+      phoneFromReservation: false,
       carModel: str(data.carModel),
       carNumber: str(data.carNumber),
-      reservationCount: ids.filter((id) => typeof id === 'string' && id.trim()).length,
+      reservationCount: ids.length,
       marketingOptIn: data.marketingOptIn === true,
       createdAt: str(data.createdAt),
       updatedAt: str(data.updatedAt),
     };
   });
+  // 회원 정보에 번호가 빠진 회원은 최근 예약의 연락처로 채워 보여 준다 (회원 문서는 안 고친다)
+  const missing = [...latestIdByUid.entries()];
+  for (let i = 0; i < missing.length; i += 20) {
+    await Promise.all(
+      missing.slice(i, i + 20).map(async ([uid, reservationId]) => {
+        const res = await getDoc(doc(db, 'reservations', reservationId)).catch(() => null);
+        const phone = str(res?.data()?.phone);
+        if (phone.replace(/\D/g, '').length < 10) return;
+        const row = rows.find((r) => r.uid === uid);
+        if (row) {
+          row.phone = phone;
+          row.phoneFromReservation = true;
+        }
+      })
+    );
+  }
   rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return { rows, capped: snap.size >= MAX_MEMBERS };
 }

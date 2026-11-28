@@ -213,6 +213,7 @@ export default function HqMembersView() {
                       </p>
                       <p className="text-[12px] text-zinc-500">
                         {open ? formatPhoneDisplay(m.phone) || '번호 없음' : maskedPhone(m.phone)}
+                        {m.phoneFromReservation ? ' (예약서 번호)' : ''}
                         {m.carNumber ? ` · ${m.carNumber}` : ''}
                       </p>
                     </div>
