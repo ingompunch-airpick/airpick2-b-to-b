@@ -11,6 +11,7 @@ import HqCustomersView from './HqCustomersView';
 import AffiliateAdminView from './AffiliateAdminView';
 import HqPartnerApplicationsView from './HqPartnerApplicationsView';
 import OpsScoreView from './OpsScoreView';
+import HqMembersView from './HqMembersView';
 import { isAirpickHeadquarters } from '../constants/platform';
 
 interface AdminModeProps {
@@ -209,6 +210,9 @@ export default function AdminMode({
           onInitialCompanyConsumed={clearReviewFocus}
         />
       );
+
+    case 'hq_members':
+      return <HqMembersView />;
 
     case 'hq_customers':
       return (

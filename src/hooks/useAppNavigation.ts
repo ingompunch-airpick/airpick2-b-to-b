@@ -32,6 +32,7 @@ export const HQ_ADMIN_VIEWS: AppView[] = [
   'ops_score',
   'hq_reviews',
   'hq_customers',
+  'hq_members',
   'acquisition_funnel',
   'affiliate_admin',
   'hq_partner_applications',

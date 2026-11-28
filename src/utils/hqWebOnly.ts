@@ -38,6 +38,7 @@ export function alertHqWebOnly(): void {
 export const HQ_EXCLUSIVE_VIEWS: readonly AppView[] = [
   'hq_reviews',
   'hq_customers',
+  'hq_members',
   'acquisition_funnel',
   'affiliate_admin',
   'hq_partner_applications',

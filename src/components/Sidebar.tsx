@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Inbox,
   Gauge,
+  UsersRound,
 } from 'lucide-react';
 import { AppView } from '../types';
 import { isAirpickHeadquarters } from '../constants/platform';
@@ -134,6 +135,7 @@ export default function Sidebar({
           items: [
             { id: 'admin_reviews', label: '후기 관리', icon: MessageSquareWarning, view: 'hq_reviews' },
             { id: 'admin_customers', label: '고객 조회', icon: UserRoundSearch, view: 'hq_customers' },
+            { id: 'admin_members', label: '카카오 회원', icon: UsersRound, view: 'hq_members' },
             { id: 'admin_affiliate', label: '마케팅 제휴', icon: UserPlus, view: 'affiliate_admin' },
           ],
         },

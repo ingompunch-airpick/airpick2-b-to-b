@@ -607,6 +607,8 @@ export type AppView =
   | 'hq_reviews'
   /** 본사 · 고객 전화 조회 */
   | 'hq_customers'
+  /** 본사 · 카카오 회원 목록 (웹 전용) */
+  | 'hq_members'
   /** 본사 전용 · 명함 QR 유입 성과 */
   | 'acquisition_funnel'
   /** 본사 전용 · B2C 제휴(어필리에이트) */
