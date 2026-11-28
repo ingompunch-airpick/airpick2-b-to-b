@@ -342,3 +342,32 @@ test('사진이 이미 지워져 장수를 모르는 예약은 사진 비율에�
     4
   );
 });
+
+test('첫 달(2026-11)은 미달 없이 점수 순서만 — 입고 5건 미만은 순위 없음', () => {
+  const nov = (over = {}) => ({
+    departureYmd: '2026-11-10',
+    arrivalYmd: '2026-11-13',
+    checkInMs: kstMs('2026-11-10', '10:30'),
+    checkOutMs: kstMs('2026-11-13', '18:00'),
+    ...over,
+  });
+  const at = kstMs('2026-12-01', '13:00');
+  const rows = [
+    ...many('a', 6, nov()),
+    good('a', nov({ status: 'completed_in', checkOutMs: null })), // 출고 미처리
+    ...many('b', 6, nov({ photoCount: 0 })), // 사진 0%
+    ...many('c', 1, nov()),
+  ];
+  const r = run(rows, [], ['a', 'b', 'c', 'z'], at, '2026-11');
+  const a = pick(r, 'a');
+  assert.equal(a.minimumApplied, false);
+  assert.equal(a.minimum.checkout, false);
+  assert.equal(a.status, 'ranked');
+  assert.equal(pick(r, 'b').status, 'ranked');
+  assert.equal(pick(r, 'c').status, 'few');
+  assert.equal(pick(r, 'z').status, 'few');
+  assert.equal(pick(r, 'z').weight, 1);
+  assert.ok(a.weight >= 2);
+  // 12월은 다시 최소 기준을 본다
+  assert.equal(pick(run(many('d', 6)), 'd').minimumApplied, true);
+});

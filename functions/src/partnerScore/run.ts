@@ -305,6 +305,7 @@ export async function computeAndStoreMonth(
   batch.set(db().collection('partnerScoreMonths').doc(month), {
     month,
     strict: result.strict,
+    minimumApplied: result.companies[0]?.minimumApplied ?? true,
     ...meta,
     companies: result.companies.map(summaryRow),
   });

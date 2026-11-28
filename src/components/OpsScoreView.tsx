@@ -75,7 +75,14 @@ function weightLabel(weight: number): string {
   return '아래쪽 고정';
 }
 
+/** 그달 에어픽 예약도 앱 거래도 없음 — 점수를 보여 주지 않는다 */
+function hasNoRecord(s: { airpickIntakes: number; volumeAmount?: number; items?: OpsCompanyScore['items'] }): boolean {
+  const amount = s.items?.volume?.amount ?? s.volumeAmount ?? 0;
+  return s.airpickIntakes === 0 && amount === 0;
+}
+
 function statusHeadline(s: OpsCompanyScore): string {
+  if (hasNoRecord(s)) return '이달 에어픽 예약 기록 없음';
   if (s.status === 'below') return '기준 미달';
   if (s.status === 'few') return '순위 없음 · 에어픽 입고 5건 미만';
   const prefix = s.final ? `${monthLabel(s.month)} ` : '지금까지 ';
@@ -150,8 +157,8 @@ export function ScoreDetail({
           <div className="min-w-0">
             <p className="text-[13px] font-bold text-zinc-500">{score.companyName}</p>
             <p className="mt-1 text-[34px] leading-none font-black text-white">
-              {pts(score.score)}
-              <span className="ml-1 text-[15px] font-bold text-zinc-500">점</span>
+              {hasNoRecord(score) ? '—' : pts(score.score)}
+              {!hasNoRecord(score) && <span className="ml-1 text-[15px] font-bold text-zinc-500">점</span>}
             </p>
             <p
               className={cn(
@@ -185,7 +192,11 @@ export function ScoreDetail({
 
       <section className="rounded-[22px] border border-neutral-800 bg-[#1C1C1E] px-4 py-3">
         <h3 className="text-[14px] font-black text-white">최소 기준</h3>
-        <p className="text-[12px] text-zinc-500 mt-0.5">하나라도 못 넘으면 추천순 아래쪽에 고정돼요.</p>
+        <p className="text-[12px] text-zinc-500 mt-0.5">
+          {score.minimumApplied === false
+            ? `${monthLabel(score.month)}은 첫 달이라 최소 기준을 적용하지 않았어요. 참고로만 보세요.`
+            : '하나라도 못 넘으면 추천순 아래쪽에 고정돼요.'}
+        </p>
         <ul className="mt-1 divide-y divide-neutral-800">
           <MinimumRow
             ok={ratioChecked && items.photo.total > 0 ? minimum.photo : null}
@@ -531,7 +542,9 @@ export default function OpsScoreView({
             {computedLabel(summary.computedAt)} 기준
             {summary.final ? ' · 확정' : ' · 진행 중'}
             {summary.trial ? ' · 시험 계산 (추천순에 안 씀)' : ''}
-            {` · 최소 기준 ${summary.strict ? '90' : '80'}%`}
+            {summary.minimumApplied === false
+              ? ' · 첫 달이라 최소 기준 없음'
+              : ` · 최소 기준 ${summary.strict ? '90' : '80'}%`}
           </p>
           <div className="rounded-[22px] border border-neutral-800 bg-[#1C1C1E] divide-y divide-neutral-800 overflow-hidden">
             {summary.companies.map((row) => (
@@ -547,7 +560,13 @@ export default function OpsScoreView({
                     row.status === 'ranked' ? 'text-amber-400' : row.status === 'below' ? 'text-rose-300' : 'text-zinc-500'
                   )}
                 >
-                  {row.status === 'ranked' ? `${row.rank}등` : row.status === 'below' ? '미달' : '순위 없음'}
+                  {row.status === 'ranked'
+                    ? `${row.rank}등`
+                    : row.status === 'below'
+                      ? '미달'
+                      : hasNoRecord(row)
+                        ? '기록 없음'
+                        : '순위 없음'}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1 text-[14px] font-black text-white truncate">
@@ -559,7 +578,9 @@ export default function OpsScoreView({
                     {row.volumeRank ? `(${row.volumeRank}위)` : ''} · 깎인 예약 {row.missTotal}건 · 가중치 {row.weight}
                   </span>
                 </span>
-                <span className="shrink-0 text-[17px] font-black text-white">{pts(row.score)}</span>
+                <span className="shrink-0 text-[17px] font-black text-white">
+                  {hasNoRecord(row) ? '—' : pts(row.score)}
+                </span>
                 <ChevronRight size={15} className="shrink-0 text-zinc-600" />
               </button>
             ))}

@@ -17,6 +17,8 @@ export const SCORE_POLICY = {
   topWeightMinScore: 80,
   /** 이 판정월부터 90% · 업체 사정 취소 0건 (4월 적용분) */
   strictFromMonth: '2027-03',
+  /** 첫 달(업체가 기준을 모르던 달)은 미달 없이 점수 순서만 쓴다 */
+  noMinimumMonths: ['2026-11'] as readonly string[],
   lenient: { ratio: 0.8, partnerCancels: 1 },
   strict: { ratio: 0.9, partnerCancels: 0 },
   points: { photo: 25, parking: 15, speed: 20, checkout: 15, review: 15, cancel: 10 },
@@ -100,6 +102,8 @@ export type CompanyScore = {
     volume: { amount: number; count: number; ownCount: number; rank: number | null; points: number };
   };
   score: number;
+  /** false면 그달은 최소 기준을 보지 않았다(첫 달) */
+  minimumApplied: boolean;
   minimum: {
     ratio: number;
     photo: boolean;
@@ -402,8 +406,10 @@ function scoreCompany(
   };
 
   // 건수 기준(출고 미처리·업체 취소)은 표본이 적어도 본다. 비율 기준은 입고 5건부터.
+  const minimumApplied = !P.noMinimumMonths.includes(month);
   let status: CompanyScore['status'];
-  if (!minimum.checkout || !minimum.cancel) status = 'below';
+  if (!minimumApplied) status = enough ? 'ranked' : 'few';
+  else if (!minimum.checkout || !minimum.cancel) status = 'below';
   else if (!enough) status = 'few';
   else if (!minimum.photo || !minimum.parking) status = 'below';
   else status = 'ranked';
@@ -419,6 +425,7 @@ function scoreCompany(
     checkedIn: checkedIn.length,
     items,
     score,
+    minimumApplied,
     minimum,
     status,
     rank: null,

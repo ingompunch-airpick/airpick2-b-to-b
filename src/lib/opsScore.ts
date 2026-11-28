@@ -35,6 +35,8 @@ export type OpsCompanyScore = {
     volume: { amount: number; count: number; ownCount: number; rank: number | null; points: number };
   };
   score: number;
+  /** false면 그달은 최소 기준을 보지 않았다(첫 달) */
+  minimumApplied?: boolean;
   minimum: {
     ratio: number;
     photo: boolean;
@@ -74,6 +76,7 @@ export type OpsMonthRow = {
 export type OpsMonthSummary = {
   month: string;
   strict: boolean;
+  minimumApplied?: boolean;
   final: boolean;
   trial: boolean;
   computedAt: string;
