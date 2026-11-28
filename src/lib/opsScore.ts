@@ -31,7 +31,8 @@ export type OpsCompanyScore = {
     checkout: OpsRatioItem;
     review: { low: number; points: number; max: number };
     cancel: { count: number; points: number; max: number };
-    own: { count: number; points: number };
+    /** 앱 거래액 — 금액은 그 업체·본사만, 다른 업체와는 순위만 비교 */
+    volume: { amount: number; count: number; ownCount: number; rank: number | null; points: number };
   };
   score: number;
   minimum: {
@@ -66,6 +67,8 @@ export type OpsMonthRow = {
   airpickIntakes: number;
   checkedIn: number;
   missTotal: number;
+  volumeAmount?: number;
+  volumeRank?: number | null;
 };
 
 export type OpsMonthSummary = {
@@ -77,8 +80,8 @@ export type OpsMonthSummary = {
   companies: OpsMonthRow[];
 };
 
-/** functions SCORE_START_MONTH 와 같게 — 11월까지는 시험 운영이라 점수가 없다 */
-export const OPS_SCORE_START_MONTH = '2026-12';
+/** functions SCORE_START_MONTH 와 같게 */
+export const OPS_SCORE_START_MONTH = '2026-11';
 
 export function kstMonth(offset = 0): string {
   const now = new Date(Date.now() + 9 * 60 * 60 * 1000);

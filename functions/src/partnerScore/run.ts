@@ -12,10 +12,10 @@ import {
   type ScoreReview,
 } from './compute';
 
-/** 이 달부터 점수를 남긴다. 11월까지는 시험 운영 기록이라 계산하지 않는다. */
-export const SCORE_START_MONTH = '2026-12';
-/** 이 판정월부터 손님 추천순 가중치(partnerExposure)를 낸다. */
-export const EXPOSURE_START_MONTH = '2026-12';
+/** 이 달부터 점수를 남긴다. */
+export const SCORE_START_MONTH = '2026-11';
+/** 이 판정월부터 손님 추천순 가중치(partnerExposure)를 낸다. 11월 기록 → 12월 추천순 */
+export const EXPOSURE_START_MONTH = '2026-11';
 
 const HQ_ID = 'airpick';
 const WAWA_IDS = new Set(['wawa', 'wawa_valet', '와와', '와와발렛']);
@@ -144,6 +144,9 @@ export function toScoreReservation(
     data
   );
   const purged = Number(data.photoCountAtPurge) || 0;
+  const current = countReservationPhotos(data);
+  // 사진을 지운 뒤인데 장수 기록이 없으면(2026-11-28 전 삭제분) 모름
+  const photoUnknown = Boolean(data.photosPurgedAt) && purged === 0 && current === 0;
   const carDigits = String(data.carNumber ?? '').replace(/\D/g, '');
   return {
     id,
@@ -155,12 +158,22 @@ export function toScoreReservation(
     arrivalYmd: ymd(data.arrivalDate),
     checkInMs: firstTime(data.checkedInAt, data.actualParkingTime),
     checkOutMs: firstTime(data.checkedOutAt, data.completedOutAt, data.actualExitTime),
-    photoCount: Math.max(countReservationPhotos(data), purged),
+    photoCount: photoUnknown ? null : Math.max(current, purged),
     hasParkingLot: String(data.parkingLotId ?? '').trim() !== '',
     cancelledBy: String(data.cancelledBy ?? '').trim(),
     cancelledMs: timeMs(data.cancelledAt),
     carTail: carDigits.slice(-4),
+    price: reservationAmount(data),
   };
+}
+
+/** 거래액 — 에어픽 예약은 정가(listPrice), 없으면 받을 금액 + 쓴 포인트 */
+function reservationAmount(data: Record<string, unknown>): number {
+  const list = Number(data.listPrice);
+  if (Number.isFinite(list) && list > 0) return list;
+  const total = Number(data.totalPrice) || 0;
+  const points = Number(data.pointSpentWon) || 0;
+  return Math.max(0, total + points);
 }
 
 async function queryRange(
@@ -229,6 +242,8 @@ function summaryRow(s: CompanyScore) {
     airpickIntakes: s.airpickIntakes,
     checkedIn: s.checkedIn,
     missTotal: s.missTotal,
+    volumeAmount: s.items.volume.amount,
+    volumeRank: s.items.volume.rank,
     points: {
       photo: s.items.photo.points,
       parking: s.items.parking.points,
@@ -236,7 +251,7 @@ function summaryRow(s: CompanyScore) {
       checkout: s.items.checkout.points,
       review: s.items.review.points,
       cancel: s.items.cancel.points,
-      own: s.items.own.points,
+      volume: s.items.volume.points,
     },
   };
 }

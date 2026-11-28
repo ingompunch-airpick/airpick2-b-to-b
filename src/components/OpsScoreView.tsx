@@ -51,6 +51,12 @@ function pts(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
+function manwon(won: number): string {
+  if (!won) return '0원';
+  if (won < 10000) return `${won.toLocaleString()}원`;
+  return `${Math.round(won / 10000).toLocaleString()}만원`;
+}
+
 function shortYmd(ymd: string): string {
   return ymd ? `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}` : '';
 }
@@ -125,7 +131,14 @@ export function ScoreDetail({
     { label: '출고 처리', detail: `${items.checkout.ok}/${items.checkout.total}건 찾는 날 안`, points: items.checkout.points, max: items.checkout.max },
     { label: '손님 후기', detail: items.review.low ? `1~3점 ${items.review.low}건` : '1~3점 후기 없음', points: items.review.points, max: items.review.max },
     { label: '업체 사정 취소', detail: items.cancel.count ? `${items.cancel.count}건` : '없음', points: items.cancel.points, max: items.cancel.max },
-    { label: '자체 예약 가산', detail: `입고까지 간 자체 예약 ${items.own.count}건 (20건 +5 · 50건 +10)`, points: items.own.points, max: null },
+    {
+      label: '앱 거래액 가산',
+      detail: items.volume
+        ? `${manwon(items.volume.amount)} · 입고 ${items.volume.count}건(자체 ${items.volume.ownCount}건)${items.volume.rank ? ` · 업체 중 ${items.volume.rank}위` : ''}`
+        : '—',
+      points: items.volume?.points ?? 0,
+      max: null,
+    },
   ];
 
   const next = nextMonth(score.month);
@@ -282,6 +295,7 @@ export function ScoreDetail({
           <li>입고 처리 속도는 맡기는 시각부터 입고완료를 누를 때까지 3시간 안이면 통과예요. 손님이 늦게 오면 맡기는 시각을 고쳐 주세요.</li>
           <li>출고는 찾는 날 안에 출고완료를 누르면 통과, 다음 날 정오까지 안 누르면 미처리예요.</li>
           <li>후기는 1~3점 한 건마다 5점 빠져요. 후기 개수는 점수에 넣지 않아요.</li>
+          <li>앱 거래액은 에어픽·직접 받은 예약 모두, 그달 입고까지 간 예약 금액을 더해요. 업체 중 1위 +20 · 2위 +15 · 3위 +10 · 그 밖 +5예요. 다른 업체 금액은 보이지 않아요.</li>
           <li>취소할 때 「업체 사정」을 고른 에어픽 예약만 업체 사정 취소로 세요.</li>
           <li>순위는 매달 1일 오후에 정해져요. 1등·2등은 80점 이상일 때만 맨 위에 더 자주 나와요.</li>
         </ul>
@@ -463,9 +477,9 @@ export default function OpsScoreView({
     if (months.length === 0) {
       return (
         <div className="rounded-[22px] border border-neutral-800 bg-[#1C1C1E] px-4 py-10 text-center text-[14px] text-zinc-500 font-bold leading-relaxed">
-          12월 1일부터 에어픽 예약 기록으로 계산해요.
+          아직 계산할 달이 없어요.
           <br />
-          1월 손님 추천순은 12월 점수로 정해요.
+          매일 오후 1시에 에어픽 예약 기록으로 계산해요.
         </div>
       );
     }
@@ -541,7 +555,8 @@ export default function OpsScoreView({
                     {row.badge && <Award size={13} className="text-amber-400 shrink-0" />}
                   </span>
                   <span className="block text-[12px] text-zinc-500">
-                    입고 {row.checkedIn}건 · 깎인 예약 {row.missTotal}건 · 가중치 {row.weight}
+                    입고 {row.checkedIn}건 · 거래액 {manwon(row.volumeAmount || 0)}
+                    {row.volumeRank ? `(${row.volumeRank}위)` : ''} · 깎인 예약 {row.missTotal}건 · 가중치 {row.weight}
                   </span>
                 </span>
                 <span className="shrink-0 text-[17px] font-black text-white">{pts(row.score)}</span>

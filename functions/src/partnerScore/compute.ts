@@ -4,8 +4,9 @@
  *
  * ① 최소 기준 — 하나라도 못 넘으면 기준 미달(추천순 아래쪽)
  *    입고 사진·주차 위치 80%(판정월 2027-03부터 90%) · 출고 미처리 0건 · 업체 사정 취소 월 1건 이하(→ 0건)
- * ② 점수 100점 + 자체 예약 가산
+ * ② 점수 100점 + 앱 거래액 가산
  *    사진 25 · 주차 위치 15 · 입고 처리 속도 20 · 출고 처리 15 · 후기 15 · 업체 사정 취소 10
+ *    + 그달 앱에 등록돼 입고까지 간 모든 예약(에어픽·자체) 금액 순위: 1위 20 · 2위 15 · 3위 10 · 그 밖 5
  * ③ 순위 — 에어픽 입고 5건 이상만. 1등 3 · 2등 2 (80점 이상일 때만) · 그 밖 1 · 미달 0
  */
 
@@ -21,10 +22,9 @@ export const SCORE_POLICY = {
   points: { photo: 25, parking: 15, speed: 20, checkout: 15, review: 15, cancel: 10 },
   reviewPenalty: 5,
   lowReviewMax: 3,
-  ownBonus: [
-    { min: 50, points: 10 },
-    { min: 20, points: 5 },
-  ],
+  /** 앱 거래액 순위별 가산 — 1위·2위·3위, 그 밖(거래 있음) */
+  volumeBonus: [20, 15, 10],
+  volumeBonusRest: 5,
   missLimit: 80,
 } as const;
 
@@ -45,12 +45,15 @@ export type ScoreReservation = {
   checkInMs: number | null;
   /** 출고완료 누른 시각 (ms). 모르면 null */
   checkOutMs: number | null;
-  photoCount: number;
+  /** 사진 장수. 출차 14일 뒤 지워졌는데 장수 기록이 없으면 null(모름 → 사진 비율에서 뺌) */
+  photoCount: number | null;
   hasParkingLot: boolean;
   cancelledBy: string;
   cancelledMs: number | null;
   /** 차량번호 끝 4자리 (업체가 예약을 찾게) */
   carTail: string;
+  /** 거래액 (에어픽은 정가, 자체 예약은 받을 금액) */
+  price: number;
 };
 
 export type ScoreReview = {
@@ -93,7 +96,8 @@ export type CompanyScore = {
     checkout: RatioItem;
     review: { low: number; points: number; max: number };
     cancel: { count: number; points: number; max: number };
-    own: { count: number; points: number };
+    /** 앱 거래액 — 금액은 본사·그 업체만 본다. 다른 업체는 순위만 */
+    volume: { amount: number; count: number; ownCount: number; rank: number | null; points: number };
   };
   score: number;
   minimum: {
@@ -178,12 +182,6 @@ function shortDate(ymd: string): string {
   return ymd ? `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}` : '';
 }
 
-function ownBonus(count: number): number {
-  for (const tier of SCORE_POLICY.ownBonus) {
-    if (count >= tier.min) return tier.points;
-  }
-  return 0;
-}
 
 function scoreCompany(
   company: ScoreCompany,
@@ -206,10 +204,16 @@ function scoreCompany(
 
   // 입고 사진 · 주차 위치
   let photoOk = 0;
+  let photoTotal = 0;
   let parkingOk = 0;
   for (const r of checkedIn) {
-    if (r.photoCount >= P.photoMin) photoOk += 1;
-    else {
+    if (r.photoCount == null) {
+      // 사진이 이미 지워져 장수를 모름 — 재지 않는다
+    } else if (r.photoCount >= P.photoMin) {
+      photoTotal += 1;
+      photoOk += 1;
+    } else {
+      photoTotal += 1;
       misses.push({
         kind: 'photo',
         reservationId: r.id,
@@ -346,13 +350,15 @@ function scoreCompany(
     });
   }
 
-  // 자체 예약 — 앱에 등록하고 입고까지 간 것
-  const own = rows.filter(
-    (r) => !r.airpick && r.status !== 'cancelled' && r.departureYmd.startsWith(month) && isCheckedIn(r)
-  ).length;
+  // 앱 거래액 — 에어픽·자체 예약 모두, 그달 맡기고 입고까지 간 것
+  const done = rows.filter(
+    (r) => r.status !== 'cancelled' && r.departureYmd.startsWith(month) && isCheckedIn(r)
+  );
+  const amount = done.reduce((sum, r) => sum + (Number.isFinite(r.price) && r.price > 0 ? r.price : 0), 0);
+  const ownCount = done.filter((r) => !r.airpick).length;
 
   const items: CompanyScore['items'] = {
-    photo: ratioItem(photoOk, checkedIn.length, P.points.photo),
+    photo: ratioItem(photoOk, photoTotal, P.points.photo),
     parking: ratioItem(parkingOk, checkedIn.length, P.points.parking),
     speed: ratioItem(speedOk, speedTotal, P.points.speed),
     checkout: ratioItem(checkoutOk, checkoutTotal, P.points.checkout),
@@ -371,7 +377,7 @@ function scoreCompany(
             : 0,
       max: P.points.cancel,
     },
-    own: { count: own, points: ownBonus(own) },
+    volume: { amount, count: done.length, ownCount, rank: null, points: 0 },
   };
 
   const score = round1(
@@ -380,8 +386,7 @@ function scoreCompany(
       items.speed.points +
       items.checkout.points +
       items.review.points +
-      items.cancel.points +
-      items.own.points
+      items.cancel.points
   );
 
   const enough = checkedIn.length >= P.minIntakesForRank;
@@ -459,6 +464,20 @@ export function computeMonthScores(input: {
   const scores = input.companies.map((c) =>
     scoreCompany(c, month, nowMs, byCompany.get(c.id) || [], reviewsByCompany.get(c.id) || [])
   );
+
+  // 앱 거래액 순위 가산 (같은 금액은 같은 순위)
+  const byAmount = scores.filter((s) => s.items.volume.amount > 0).sort(
+    (a, b) => b.items.volume.amount - a.items.volume.amount
+  );
+  byAmount.forEach((s, index) => {
+    const prev = byAmount[index - 1];
+    const rank =
+      prev && prev.items.volume.amount === s.items.volume.amount ? prev.items.volume.rank! : index + 1;
+    const points = SCORE_POLICY.volumeBonus[rank - 1] ?? SCORE_POLICY.volumeBonusRest;
+    s.items.volume.rank = rank;
+    s.items.volume.points = points;
+    s.score = round1(s.score + points);
+  });
 
   const ranked = scores.filter((s) => s.status === 'ranked').sort(compareRanked);
   ranked.forEach((s, index) => {

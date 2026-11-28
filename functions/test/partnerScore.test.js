@@ -29,6 +29,7 @@ function good(companyId, over = {}) {
     cancelledBy: '',
     cancelledMs: null,
     carTail: '0000',
+    price: 40000,
     ...over,
   };
 }
@@ -52,10 +53,12 @@ function pick(result, id) {
   return result.companies.find((c) => c.companyId === id);
 }
 
-test('모두 잘 처리하면 100점, 1등 가중치 3·배지', () => {
+test('모두 잘 처리하면 100점 + 거래액 1위 20 = 120, 1등 가중치 3·배지', () => {
   const r = run(many('a', 6));
   const a = pick(r, 'a');
-  assert.equal(a.score, 100);
+  assert.equal(a.score, 120);
+  assert.equal(a.items.volume.amount, 240000);
+  assert.equal(a.items.volume.points, 20);
   assert.equal(a.status, 'ranked');
   assert.equal(a.rank, 1);
   assert.equal(a.weight, 3);
@@ -183,16 +186,23 @@ test('후기: 1~3점 한 건마다 −5, 다른 달 후기는 안 셈', () => {
   assert.equal(a.items.review.points, 10);
 });
 
-test('자체 예약: 입고까지 간 것만 20건 +5 · 50건 +10', () => {
-  const own = (n, over = {}) => many('a', n, { airpick: false, ...over });
-  let a = pick(run([...many('a', 6), ...own(19), ...own(5, { status: 'pending', checkInMs: null })]), 'a');
-  assert.equal(a.items.own.count, 19);
-  assert.equal(a.items.own.points, 0);
-  a = pick(run([...many('a', 6), ...own(20)]), 'a');
-  assert.equal(a.items.own.points, 5);
-  assert.equal(a.score, 105);
-  a = pick(run([...many('a', 6), ...own(50)]), 'a');
-  assert.equal(a.items.own.points, 10);
+test('앱 거래액: 에어픽·자체 예약 모두 · 입고까지 간 것만 · 순위 1위 20 · 2위 15 · 3위 10 · 그 밖 5', () => {
+  const r = run([
+    ...many('a', 6),
+    ...many('a', 10, { airpick: false }),
+    ...many('a', 5, { airpick: false, status: 'pending', checkInMs: null }), // 입고 안 함 → 안 셈
+    good('a', { status: 'cancelled', cancelledBy: 'customer', cancelledMs: kstMs('2026-12-02', '09:00') }),
+    ...many('b', 6),
+    ...many('c', 5),
+    ...many('d', 1, { airpick: false }),
+  ], [], ['a', 'b', 'c', 'd', 'e']);
+  assert.equal(pick(r, 'a').items.volume.amount, 640000);
+  assert.equal(pick(r, 'a').items.volume.ownCount, 10);
+  assert.deepEqual(
+    ['a', 'b', 'c', 'd', 'e'].map((id) => [pick(r, id).items.volume.rank, pick(r, id).items.volume.points]),
+    [[1, 20], [2, 15], [3, 10], [4, 5], [null, 0]]
+  );
+  assert.equal(pick(r, 'b').score, 115);
 });
 
 test('에어픽 입고 5건 미만은 순위 없이 가중치 1 · 출고 미처리는 그래도 미달', () => {
@@ -223,13 +233,14 @@ test('순위: 1등 3 · 2등 2 · 3등 1 · 80점 못 넘으면 1등도 1 · 동
   // 사진 100%, 주차 0% → 주차 기준 미달이라 below
   assert.equal(pick(r, 'a').status, 'below');
 
-  const lowSpeed = { checkInMs: kstMs('2026-12-10', '20:00') };
+  // 속도 0 · 후기 0 · 출고 늦음(다음 날 오전) → 100 − 20 − 15 − 15 + 거래액 20 = 70
+  const weakRows = { checkInMs: kstMs('2026-12-10', '20:00'), checkOutMs: kstMs('2026-12-14', '09:00') };
   const reviews = [1, 2, 3].map((n) => ({
     id: `v${n}`, companyId: 'a', rating: 1, createdMs: kstMs('2026-12-20', '10:00'),
   }));
-  r = run(many('a', 6, lowSpeed), reviews);
+  r = run(many('a', 6, weakRows), reviews);
   const a = pick(r, 'a');
-  assert.equal(a.score, 65); // 100 − 속도 20 − 후기 15
+  assert.equal(a.score, 70);
   assert.equal(a.rank, 1);
   assert.equal(a.weight, 1);
   assert.equal(a.badge, false);
@@ -243,8 +254,9 @@ test('순위: 1등 3 · 2등 2 · 3등 1 · 80점 못 넘으면 1등도 1 · 동
     ],
     [{ id: 'v9', companyId: 'x', rating: 2, createdMs: kstMs('2026-12-20', '10:00') }]
   );
-  assert.equal(pick(r, 'x').score, 95);
-  assert.equal(pick(r, 'y').score, 95);
+  // 같은 거래액이라 둘 다 거래액 1위 +20
+  assert.equal(pick(r, 'x').score, 115);
+  assert.equal(pick(r, 'y').score, 115);
   assert.equal(pick(r, 'y').rank, 1);
   assert.equal(pick(r, 'x').rank, 2);
 });
@@ -308,5 +320,25 @@ test('예약 문서 → 점수용 값 (시각·사진·출처·와와 별칭)', 
   assert.equal(old.checkInMs, Date.parse('2026-12-10T10:05:00+09:00'));
   assert.equal(old.checkOutMs, Date.parse('2026-12-13T18:00:00+09:00'));
   assert.equal(old.photoCount, 5);
+  assert.equal(old.price, 0);
+  assert.equal(toScoreReservation('x3', { listPrice: 52000, totalPrice: 47000 }, resolve).price, 52000);
+  assert.equal(toScoreReservation('x4', { totalPrice: 37000, pointSpentWon: 3000 }, resolve).price, 40000);
   assert.equal(countReservationPhotos({ scratchPhotos: { front: 'f', rear: 'r', left: '', right: 'x' } }), 3);
+});
+
+test('사진이 이미 지워져 장수를 모르는 예약은 사진 비율에서 뺀다', () => {
+  const rows = [...many('a', 4), ...many('a', 3, { photoCount: null })];
+  const a = pick(run(rows), 'a');
+  assert.equal(a.items.photo.total, 4);
+  assert.equal(a.items.photo.ok, 4);
+  assert.equal(a.items.parking.total, 7);
+  assert.equal(a.checkedIn, 7);
+  assert.equal(a.status, 'ranked');
+  const { toScoreReservation } = require('../lib/partnerScore/run.js');
+  const same = (id) => id;
+  assert.equal(toScoreReservation('p1', { photosPurgedAt: '2026-11-20T00:00:00Z' }, same).photoCount, null);
+  assert.equal(
+    toScoreReservation('p2', { photosPurgedAt: '2026-11-29T00:00:00Z', photoCountAtPurge: 4 }, same).photoCount,
+    4
+  );
 });
