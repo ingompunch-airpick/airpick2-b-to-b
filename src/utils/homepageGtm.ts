@@ -7,6 +7,8 @@ declare global {
   interface Window {
     dataLayer?: Record<string, unknown>[];
     gtag?: (...args: unknown[]) => void;
+    /** index.html 이 /h/{업체} 별로 넣는 완료 전환 send_to (예: 'AW-.../라벨'). 없으면 '' */
+    __airpickAdsComplete?: string;
   }
 }
 
@@ -77,8 +79,18 @@ export function pushHomepageReservationComplete(opts: {
     transaction_id: transactionId,
   });
 
-  // Ads 전환은 GTM(GTM-MSRW3JFT 「예약 전환」)이 reservation_complete에서 1회 처리.
-  // 코드에서 gtag conversion을 또 보내면 중복 집계되므로 여기서는 dataLayer만 push.
+  // Google Ads 완료 전환 — index.html 에 완료 라벨이 있는 업체(현재 주차벅스)만.
+  // GTM(GTM-MSRW3JFT 「예약 전환」) 태그는 라벨 오타(iYQuCIb → iYQuClb)로 2026-11-21부터 Ads에 0건.
+  // 그래서 정확한 라벨로 코드에서 직접 보낸다. GTM 태그는 끄거나 지울 것 (라벨만 고치면 이중 집계).
+  const sendTo = String(window.__airpickAdsComplete || '').trim();
+  if (sendTo && typeof window.gtag === 'function') {
+    window.gtag('event', 'conversion', {
+      send_to: sendTo,
+      value: value || 1,
+      currency: 'KRW',
+      transaction_id: transactionId,
+    });
+  }
 
   return true;
 }

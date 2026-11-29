@@ -28,11 +28,15 @@
             : path === '/h/bucks'
               ? {
                   id: 'AW-18564457511',
-                  // 주차벅스「예약」은 페이지 로드(완료) 전환 — 완료 화면에서 gtag. submit 없음
+                  // 주차벅스「예약」: 예약 완료 화면에서 1회 전환 (src/utils/homepageGtm.ts). submit 전환 없음
+                  // GTM(GTM-MSRW3JFT) 「예약 전환」 태그는 라벨 오타(iYQuCIb → iYQuClb)로 Ads에 안 들어가 코드에서 직접 보낸다.
+                  // GTM 태그는 끄거나 지울 것 — 라벨만 고쳐 살리면 이 코드와 이중 집계된다.
                   submit: '',
+                  complete: 'AW-18564457511/iYQuCIb-6LQdEKfInJRF',
                 }
               : null;
         if (!ads) return;
+        window.__airpickAdsComplete = ads.complete || '';
 
         var loader = document.createElement('script');
         loader.async = true;
@@ -55,7 +59,6 @@
         }
 
         document.addEventListener('submit', function(e) {
-          if (!ads.submit) return;
           var form = e.target.closest('form');
           if (!form) return;
 
@@ -63,16 +66,19 @@
           var rawPhone = phoneInput ? phoneInput.value : '';
           var formattedPhone = formatE164(rawPhone);
 
-          var priceEl = form.querySelector('.tabular-nums.tracking-tight');
-          var priceValue = 0;
-          if (priceEl) {
-            priceValue = Number((priceEl.innerText || priceEl.textContent).replace(/[^0-9]/g, '')) || 0;
-          }
-
+          // 향상된 전환용 전화번호 — 완료 화면 전환(주차벅스)에도 쓰이도록 제출 때 먼저 넣어 둔다
           if (formattedPhone) {
             gtag('set', 'user_data', {
               'phone_number': formattedPhone
             });
+          }
+
+          if (!ads.submit) return;
+
+          var priceEl = form.querySelector('.tabular-nums.tracking-tight');
+          var priceValue = 0;
+          if (priceEl) {
+            priceValue = Number((priceEl.innerText || priceEl.textContent).replace(/[^0-9]/g, '')) || 0;
           }
 
           gtag('event', 'conversion', {
