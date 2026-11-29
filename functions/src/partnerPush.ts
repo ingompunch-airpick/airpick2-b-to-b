@@ -70,8 +70,10 @@ async function sendPartnerMulticast(params: {
   type: string;
   channelId: string;
   extraData?: Record<string, string>;
+  /** 이 종류를 받는 기기에도 보낸다 (예: 손님 취소는 새 예약을 받는 사무실 폰으로) */
+  alsoForTypes?: string[];
 }): Promise<void> {
-  const { companyId, reservationId, title, body, type, channelId, extraData } = params;
+  const { companyId, reservationId, title, body, type, channelId, extraData, alsoForTypes } = params;
 
   const snap = await db()
     .collection('fcmTokens')
@@ -88,7 +90,8 @@ async function sendPartnerMulticast(params: {
   // 기기별 받을 종류(alertTypes) — 없으면 전부. 기사 폰은 ['request_out'] 라 새 예약 푸시를 받지 않는다.
   const docs = snap.docs.filter((d) => {
     const types = d.data().alertTypes;
-    return !Array.isArray(types) || types.includes(type);
+    if (!Array.isArray(types)) return true;
+    return types.includes(type) || (alsoForTypes || []).some((t) => types.includes(t));
   });
   const tokens = Array.from(
     new Set(
@@ -116,7 +119,7 @@ async function sendPartnerMulticast(params: {
         channelId,
         sound: 'default',
         // 앱이 출고요청(out-) 알림만 골라 지울 때 쓴다
-        tag: `${type === 'request_out' ? 'out' : 'res'}-${reservationId}`,
+        tag: `${type === 'request_out' ? 'out' : type === 'customer_cancel' ? 'cancel' : 'res'}-${reservationId}`,
       },
     },
   });
@@ -230,4 +233,40 @@ export async function notifyPartnersValetStatusChange(
   if (isRequestOutStatus(before.status) || !isRequestOutStatus(after.status)) return;
   if (String(after.updatedBy || '') === 'flight-arrival-auto') return;
   await notifyRequestOutPush(reservationId, after);
+}
+
+/** 맡기는 일시 「12/5 10:00」 — 잠금화면에 이름·차량번호는 안 띄운다 */
+function departureLabel(data: FirebaseFirestore.DocumentData): string {
+  const ymd = String(data.departureDate || '').match(/(\d{4})\D*(\d{2})\D*(\d{2})/);
+  const hm = String(data.departureTime || '').match(/(\d{1,2}):(\d{2})/);
+  const date = ymd ? `${Number(ymd[2])}/${Number(ymd[3])}` : '';
+  const time = hm ? `${hm[1].padStart(2, '0')}:${hm[2]}` : '';
+  return [date, time].filter(Boolean).join(' ');
+}
+
+/**
+ * 손님이 에어픽(마이페이지)에서 직접 취소 → 업체 사무실 폰에 소리 알림.
+ * 결제 대기 중 취소는 업체가 예약 알림도 받지 않았으니 보내지 않는다.
+ */
+export async function notifyPartnersCustomerCancel(
+  reservationId: string,
+  before: FirebaseFirestore.DocumentData | undefined,
+  after: FirebaseFirestore.DocumentData
+): Promise<void> {
+  if (!before) return;
+  if (String(before.status || '') === 'cancelled' || String(after.status || '') !== 'cancelled') return;
+  if (String(after.cancelledBy || '') !== 'customer') return;
+  if ((before.payment as { status?: string } | undefined)?.status === 'awaiting') return;
+  const companyId = String(after.companyId || '').trim();
+  if (!companyId) return;
+  const when = departureLabel(after);
+  await sendPartnerMulticast({
+    companyId,
+    reservationId,
+    title: '손님이 예약을 취소했어요',
+    body: when ? `${when} 맡김 예약` : '',
+    type: 'customer_cancel',
+    alsoForTypes: ['new_reservation'],
+    channelId: PARTNER_PUSH_CHANNEL_ID,
+  });
 }

@@ -31,6 +31,8 @@ export function resolveTemplateCode(
       remind: process.env.NCP_ALIMTALK_TEMPLATE_REMIND?.trim(),
       checkin: process.env.NCP_ALIMTALK_TEMPLATE_CHECKIN?.trim(),
       checkout: process.env.NCP_ALIMTALK_TEMPLATE_CHECKOUT?.trim(),
+      // 검수 통과 후 .env 에 코드를 넣기 전엔 비어 있어 발송하지 않는다
+      cancel: process.env.NCP_ALIMTALK_TEMPLATE_CANCEL?.trim(),
     };
     const fromEnv = envMap[eventType];
     if (fromEnv) return fromEnv;
@@ -39,6 +41,8 @@ export function resolveTemplateCode(
     if (eventType === 'checkout') return 'checkout1';
     return '';
   }
+  // 취소 안내는 NCP 템플릿만 있다
+  if (eventType === 'cancel') return '';
   return ALIMTALK_TEMPLATE_CODES[eventType];
 }
 
@@ -76,6 +80,7 @@ export function buildAlimtalkConfigFromEnv(): AlimtalkConfig | null {
         remind: resolveTemplateCode('remind', 'ncp'),
         checkin: resolveTemplateCode('checkin', 'ncp'),
         checkout: resolveTemplateCode('checkout', 'ncp'),
+        cancel: resolveTemplateCode('cancel', 'ncp'),
       },
     };
     return config;

@@ -152,7 +152,11 @@ export const refundOnPartnerCancel = onDocumentUpdated(
     try {
       const out = await refundReservationPayment(
         event.params.reservationId,
-        { ratio: 1, reason: '업체 취소 전액 환불', source: 'partner' },
+        {
+          ratio: 1,
+          reason: after.cancelledBy === 'flight_cancelled' ? '출국편 결항 전액 환불' : '업체 취소 전액 환불',
+          source: 'partner',
+        },
         portoneApiSecret.value()
       );
       logger.info('refundOnPartnerCancel', { id: event.params.reservationId, out });

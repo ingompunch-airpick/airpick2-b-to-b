@@ -25,6 +25,7 @@ import { ensureAwaitingPayment } from './payments/reservationPayment';
 import {
   notifyPartnersNewReservation,
   notifyPartnersValetStatusChange,
+  notifyPartnersCustomerCancel,
 } from './partnerPush';
 import {
   isPasswordStripOnlyChange,
@@ -214,6 +215,14 @@ export const onReservationSync = onDocumentWritten(
         await notifyPartnersValetStatusChange(reservationId, beforeData, afterData);
       } catch (err) {
         console.error('[partnerPush] status change failed', {
+          reservationId,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }
+      try {
+        await notifyPartnersCustomerCancel(reservationId, beforeData, afterData);
+      } catch (err) {
+        console.error('[partnerPush] customer cancel failed', {
           reservationId,
           err: err instanceof Error ? err.message : String(err),
         });

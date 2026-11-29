@@ -38,6 +38,9 @@ import {
   findRequestOutReservations,
   markNotificationPermissionAsked,
   notifyNewReservation,
+  notifyCustomerCancel,
+  findCustomerCancelledReservations,
+  CUSTOMER_CANCEL_ALERT_TITLE,
   notifyRequestOut,
   checkoutAlertTitle,
   requestReservationNotificationPermission,
@@ -255,6 +258,23 @@ export function useReservations({
             id: res.id,
             carNumber: res.carNumber || '차량미상',
             userName: res.userName || '',
+          });
+        }
+        const customerCancelled = findCustomerCancelledReservations(
+          reservationsPrevRef.current,
+          data,
+          currentCompanyIdRef.current,
+          operatorCompanyIdsRef.current
+        );
+        for (const res of customerCancelled) {
+          if (!res.id) continue;
+          // 기사 폰은 소리 없이 화면 안내만 (새 예약과 같게)
+          if (!isDriverDeviceRef.current) notifyCustomerCancel(res);
+          setIncomingReservationToast({
+            id: res.id,
+            carNumber: res.carNumber || '차량미상',
+            userName: res.userName || '',
+            title: CUSTOMER_CANCEL_ALERT_TITLE,
           });
         }
         const movedOut = findRequestOutReservations(

@@ -1,5 +1,5 @@
 import type { AlimtalkTemplateParams, ReservationSnapshot } from './types';
-import { buildReceiptUrl, resolveReceiptPathCode } from './receiptUrl';
+import { buildAgainSearchPath, buildReceiptUrl, resolveReceiptPathCode } from './receiptUrl';
 
 /**
  * NHN 신규 계정 제한(-1028): 변수 치환 시 14자 초과 불가.
@@ -165,5 +165,65 @@ export function buildCheckoutParams(
     예약ID: clampAlimtalkValue(String(reservation.id || '').trim(), 40),
     접수증링크: REVIEW_LINK_PLACEHOLDER,
     업체연락처: clampAlimtalkValue(companyPhone.replace(/\s+/g, '')),
+  };
+}
+
+function wonLabel(n: number): string {
+  return `${Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}원`;
+}
+
+const PAID_STATUSES = new Set(['paid', 'refunded', 'partial_refunded']);
+
+/**
+ * 취소 안내 알림톡을 보낼지·무슨 말로 보낼지.
+ * 업체 사정·결항·늦은 결제는 늘 보내고, 손님 쪽 취소는 결제한 돈이 있을 때만 보낸다.
+ * 테스트·결제 대기 만료는 보내지 않는다. null = 보내지 않음.
+ */
+export function cancelNotice(
+  reservation: Pick<ReservationSnapshot, 'cancelledBy' | 'payment' | 'paymentRefund'>
+): { reason: string; refund: string } | null {
+  const by = String(reservation.cancelledBy || '');
+  const p = reservation.payment || {};
+  const paidAmount = Number(p.amount) || 0;
+  const paid = PAID_STATUSES.has(String(p.status || '')) && paidAmount > 0;
+  const full = paid ? `결제하신 ${wonLabel(paidAmount)} 전액 환불` : '결제 전 예약이라 환불할 금액이 없어요';
+  switch (by) {
+    case 'partner':
+      return { reason: '업체 사정', refund: full };
+    case 'flight_cancelled':
+      return { reason: '출국편 결항', refund: full };
+    case 'payment_late_full':
+      return paid ? { reason: '결제가 늦어 자리가 마감됨', refund: full } : null;
+    case 'customer':
+    case 'customer_request': {
+      if (!paid) return null;
+      const recorded = Number(reservation.paymentRefund?.won);
+      // 손님 직접 취소는 환불 뒤 취소로 바뀌어 금액이 이미 있다. 업체가 받은 손님 요청은 전액 환불이 뒤따른다.
+      const refundWon = Number.isFinite(recorded) ? recorded : by === 'customer_request' ? paidAmount : 0;
+      return {
+        reason: by === 'customer' ? '직접 취소' : '고객 요청',
+        refund: refundWon > 0 ? `${wonLabel(refundWon)} 환불` : '환불 규정상 환불 금액이 없어요',
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+/** 에어픽 B2C 예약 취소 안내 (cancel) */
+export function buildCancelParams(
+  reservation: ReservationSnapshot,
+  companyName: string
+): AlimtalkTemplateParams {
+  const notice = cancelNotice(reservation);
+  return {
+    ...baseParams(reservation),
+    고객명: clampAlimtalkValue(reservation.userName?.trim() || '고객'),
+    차량번호: clampAlimtalkValue((reservation.carNumber || '-').replace(/\s+/g, '')),
+    업체명: firstFilled(companyName, reservation.companyName),
+    인도일시: dateTimeLabel(reservation.departureDate, reservation.departureTime),
+    취소사유: notice?.reason || '-',
+    환불안내: notice?.refund || '-',
+    검색: buildAgainSearchPath(reservation),
   };
 }

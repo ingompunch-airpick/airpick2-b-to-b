@@ -379,6 +379,8 @@ export type CancelledBy =
   | 'customer'
   | 'customer_request'
   | 'partner'
+  /** 출국편 결항 — 전액 환불, 운영 점수 영향 없음 */
+  | 'flight_cancelled'
   | 'void'
   | 'payment_timeout'
   | 'payment_late_full';

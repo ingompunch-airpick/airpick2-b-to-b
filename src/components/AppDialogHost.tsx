@@ -19,7 +19,7 @@ type DialogRequest =
       resolve: (v: { by: StaffCancelBy; reason: string } | null) => void;
     };
 
-export type StaffCancelBy = Extract<CancelledBy, 'customer_request' | 'partner' | 'void'>;
+export type StaffCancelBy = Extract<CancelledBy, 'customer_request' | 'partner' | 'flight_cancelled' | 'void'>;
 
 let push: ((req: DialogRequest) => void) | null = null;
 

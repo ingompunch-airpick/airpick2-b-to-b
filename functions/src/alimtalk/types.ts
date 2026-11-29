@@ -31,7 +31,7 @@ export interface ReservationSnapshot {
   /** 알림톡 경로용 짧 은 코드 (구형 긴 receiptToken 대비) */
   receiptLinkCode?: string;
   alimtalkSent?: Partial<
-    Record<'reserve' | 'remind' | 'checkin' | 'checkout', AlimtalkSentRecord>
+    Record<'reserve' | 'remind' | 'checkin' | 'checkout' | 'cancel', AlimtalkSentRecord>
   >;
   createdAt?: string;
 
@@ -53,6 +53,10 @@ export interface ReservationSnapshot {
   exitFlight?: string;
   destination?: string;
   isIndoor?: boolean;
+  /** 취소 안내용 */
+  cancelledBy?: string;
+  payment?: { status?: string; amount?: number };
+  paymentRefund?: { won?: number; ratio?: number };
 }
 
 /**

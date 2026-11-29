@@ -138,7 +138,14 @@ export function ScoreDetail({
     { label: '입고 처리 속도', detail: `${items.speed.ok}/${items.speed.total}건 맡기는 시각 3시간 안`, points: items.speed.points, max: items.speed.max },
     { label: '출고 처리', detail: `${items.checkout.ok}/${items.checkout.total}건 찾는 날 안`, points: items.checkout.points, max: items.checkout.max },
     { label: '손님 후기', detail: items.review.low ? `1~3점 ${items.review.low}건` : '1~3점 후기 없음', points: items.review.points, max: items.review.max },
-    { label: '업체 사정 취소', detail: items.cancel.count ? `${items.cancel.count}건` : '없음', points: items.cancel.points, max: items.cancel.max },
+    {
+      label: '업체 사정 취소',
+      detail: items.cancel.count
+        ? `${items.cancel.count}건${items.cancel.late ? ` (임박 ${items.cancel.late}건은 2건으로 셈)` : ''}`
+        : '없음',
+      points: items.cancel.points,
+      max: items.cancel.max,
+    },
     {
       label: '앱 거래액 가산',
       detail: items.volume
@@ -218,7 +225,11 @@ export function ScoreDetail({
           <MinimumRow
             ok={minimum.cancel}
             label="업체 사정 취소"
-            value={`${items.cancel.count}건 · 기준 ${minimum.cancelMax}건 이하`}
+            value={
+              items.cancel.onsite
+                ? `현장 취소 ${items.cancel.onsite}건 · 기준 0건`
+                : `${items.cancel.weighted ?? items.cancel.count}건 · 기준 ${minimum.cancelMax}건 이하`
+            }
           />
         </ul>
         {!ratioChecked && (
@@ -309,7 +320,7 @@ export function ScoreDetail({
           <li>출고는 찾는 날 안에 출고완료를 누르면 통과, 다음 날 정오까지 안 누르면 미처리예요.</li>
           <li>후기는 1~3점 한 건마다 5점 빠져요. 후기 개수는 점수에 넣지 않아요.</li>
           <li>앱 거래액은 에어픽·직접 받은 예약 모두, 그달 입고까지 간 예약 금액을 더해요. 업체 중 1위 +20 · 2위 +15 · 3위 +10 · 그 밖 +5예요. 다른 업체 금액은 보이지 않아요.</li>
-          <li>취소할 때 「업체 사정」을 고른 에어픽 예약만 업체 사정 취소로 세요.</li>
+          <li>취소할 때 「업체 사정」을 고른 에어픽 예약만 업체 사정 취소로 세요. 맡기는 시각 24시간 안에 취소하면 2건으로 세고, 3시간 안(손님이 오는 중·도착 후)에 취소하면 그달 바로 기준 미달이에요. 「출국편 결항」 취소는 세지 않아요.</li>
           <li>순위는 매달 1일 오후에 정해져요. 1등·2등은 80점 이상일 때만 맨 위에 더 자주 나와요.</li>
         </ul>
       </details>

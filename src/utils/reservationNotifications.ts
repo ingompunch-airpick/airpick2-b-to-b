@@ -232,6 +232,34 @@ export function notifyRequestOut(res: Reservation): void {
   alertInApp(checkoutAlertTitle(), `out-${res.id}`, { tray: false, autoClearMs: 8000 });
 }
 
+export const CUSTOMER_CANCEL_ALERT_TITLE = '손님이 예약을 취소했어요';
+
+/** 손님이 에어픽에서 직접 취소 — 새 예약처럼 소리·알림창 */
+export function notifyCustomerCancel(res: Reservation): void {
+  if (!areReservationAlertsEnabled()) return;
+  alertInApp(CUSTOMER_CANCEL_ALERT_TITLE, `cancel-${res.id}`, { tray: true });
+}
+
+/** 직전 스냅샷엔 살아 있었는데 손님 직접 취소로 바뀐 예약 (결제 대기 중 취소는 제외) */
+export function findCustomerCancelledReservations(
+  prev: Reservation[],
+  next: Reservation[],
+  companyId: string,
+  operatorCompanyIds?: string[]
+): Reservation[] {
+  const prevById = new Map(prev.filter((r) => r.id).map((r) => [r.id as string, r]));
+  const scoped =
+    operatorCompanyIds && operatorCompanyIds.length > 0
+      ? filterReservationsForOperatorGroup(next, operatorCompanyIds)
+      : next.filter((r) => reservationBelongsToCompany(r, companyId));
+  return scoped.filter((r) => {
+    if (!r.id || r.status !== 'cancelled' || r.cancelledBy !== 'customer') return false;
+    const before = prevById.get(r.id);
+    if (!before || before.status === 'cancelled') return false;
+    return before.payment?.status !== 'awaiting';
+  });
+}
+
 export function findRequestOutReservations(
   prev: Reservation[],
   next: Reservation[],

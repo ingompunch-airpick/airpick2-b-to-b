@@ -10,6 +10,7 @@
  * 비교는 「손님이 보낸 정가(listPrice)가 서버 기본 요금보다 낮은가」만 본다.
  * 발렛·비대면 추가요금·카드 할증은 손님 쪽이 더 높게만 만들므로 서버 계산에서 뺀다 → 오탐 방지.
  */
+import { deletedMemberUsedCoupon } from '../members/deletedMembers';
 import * as admin from 'firebase-admin';
 
 const B2C_SOURCE = 'airpick-b2c';
@@ -303,7 +304,9 @@ export async function checkB2cReservationPrice(
             (typeof d.data().paymentRefund?.ratio === 'number' && d.data().paymentRefund.ratio < 1))
       );
       if (used) issues.push('가입 쿠폰을 이미 쓴 회원의 재사용');
-      else couponAllowedWon = Math.min(coupon, SIGNUP_COUPON_WON);
+      else if (await deletedMemberUsedCoupon(uid, data.phone)) {
+        issues.push('탈퇴 전에 가입 쿠폰을 쓴 회원의 재가입');
+      } else couponAllowedWon = Math.min(coupon, SIGNUP_COUPON_WON);
     }
   }
 

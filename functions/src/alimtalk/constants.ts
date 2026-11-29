@@ -4,6 +4,8 @@ export const ALIMTALK_TEMPLATE_CODES = {
   remind: 'airpick_remind',
   checkin: 'airpick_checkin',
   checkout: 'airpick_checkout',
+  /** 업체 취소·결항·환불된 손님 취소 안내 (에어픽 B2C만) */
+  cancel: 'airpick_cancel',
 } as const;
 
 export type AlimtalkEventType = keyof typeof ALIMTALK_TEMPLATE_CODES;

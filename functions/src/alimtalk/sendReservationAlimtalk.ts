@@ -20,6 +20,7 @@ import {
   buildReceiptUrl,
   buildReviewUrl,
   resolveReceiptPathCode,
+  buildAgainUrl,
 } from './receiptUrl';
 import { renderTemplateBody } from './ncpTemplates';
 import {
@@ -29,6 +30,8 @@ import {
   buildRemindParams,
   buildReserveParams,
   type AirpickDetailParamOptions,
+  buildCancelParams,
+  cancelNotice,
 } from './templateParams';
 import type { AlimtalkTemplateParams, ReservationSnapshot } from './types';
 import { resolveBookingSource, type BookingSource } from '../sheets/bookingSource';
@@ -78,6 +81,10 @@ async function resolveTemplateParams(
       return buildCheckinParams(reservation, receiptUrl);
     case 'checkout':
       return buildCheckoutParams(reservation, companyPhone, receiptUrl);
+    case 'cancel': {
+      const options = await resolveAirpickDetailOptions(reservation, companyPhone);
+      return buildCancelParams(reservation, options.companyName);
+    }
   }
 }
 
@@ -85,6 +92,20 @@ function resolveAlimtalkButtons(
   eventType: AlimtalkEventType,
   reservation: ReservationSnapshot
 ): AlimtalkButton[] | null {
+  if (eventType === 'cancel') {
+    // 콘솔 버튼: https://www.에어픽.kr/again/#{검색}
+    const againUrl = buildAgainUrl(reservation);
+    return [
+      {
+        ordering: 1,
+        type: 'WL',
+        name: '다른 업체 보기',
+        linkMo: againUrl,
+        linkPc: againUrl,
+      },
+    ];
+  }
+
   if (eventType === 'checkout') {
     const reviewUrl = buildReviewUrl(reservation);
     if (!reviewUrl) return null;
@@ -140,7 +161,13 @@ export function resolveAlimtalkEvents(
   after: ReservationSnapshot | null
 ): AlimtalkEventType[] {
   if (!after) return [];
-  if (after.status === 'cancelled') return [];
+  if (after.status === 'cancelled') {
+    // 방금 취소된 에어픽 예약만 — 업체 사정·결항·환불 있는 손님 취소 (cancelNotice 가 고른다)
+    const justCancelled = Boolean(before) && before!.status !== 'cancelled';
+    const sent = after.alimtalkSent?.cancel as { requestId?: string } | undefined;
+    if (justCancelled && !sent?.requestId && cancelNotice(after)) return ['cancel'];
+    return [];
+  }
 
   const events: AlimtalkEventType[] = [];
 

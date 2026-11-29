@@ -8,6 +8,7 @@ import type { AlimtalkTemplateParams } from './types';
  * reserve = 에어픽_예약완료_강조2 (코드: reservation3)
  * remind  = 에어픽_리마인드 (코드: remind)
  * checkout = 에어픽_출고완료 (코드: checkout1)
+ * cancel  = 에어픽_예약취소 (코드: 검수 후 NCP_ALIMTALK_TEMPLATE_CANCEL)
  */
 const NCP_TEMPLATE_BODIES: Record<
   AlimtalkEventType,
@@ -56,6 +57,18 @@ const NCP_TEMPLATE_BODIES: Record<
 
 서비스는 어떠셨나요?
 아래 버튼에서 후기를 남겨 주세요.`,
+  },
+  cancel: {
+    title: '[에어픽] 예약 취소 안내',
+    body: `#{고객명}님, #{차량번호} 예약이 취소되었습니다.
+
+■ 업체: #{업체명}
+■ 입고 예정: #{인도일시}
+■ 취소 사유: #{취소사유}
+■ 환불: #{환불안내}
+
+※ 카드 환불은 카드사에 따라 반영까지 며칠 걸릴 수 있어요.
+※ 같은 일정으로 다른 업체를 보시려면 아래 버튼을 눌러 주세요.`,
   },
 };
 

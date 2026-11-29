@@ -30,7 +30,8 @@ export type OpsCompanyScore = {
     speed: OpsRatioItem;
     checkout: OpsRatioItem;
     review: { low: number; points: number; max: number };
-    cancel: { count: number; points: number; max: number };
+    /** weighted: 임박(24시간 안) 2건으로 센 값 · onsite: 3시간 안·그 뒤 현장 취소 */
+    cancel: { count: number; weighted?: number; late?: number; onsite?: number; points: number; max: number };
     /** 앱 거래액 — 금액은 그 업체·본사만, 다른 업체와는 순위만 비교 */
     volume: { amount: number; count: number; ownCount: number; rank: number | null; points: number };
   };

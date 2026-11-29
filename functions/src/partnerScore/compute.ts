@@ -25,6 +25,10 @@ export const SCORE_POLICY = {
   strict: { ratio: 0.9, partnerCancels: 0 },
   points: { photo: 25, parking: 15, speed: 20, checkout: 15, review: 15, cancel: 10 },
   reviewPenalty: 5,
+  /** 맡기는 시각 이 시간 안에 업체가 취소하면 「임박 취소」 — 2건으로 센다 */
+  lateCancelHours: 24,
+  /** 이 시간 안(또는 그 뒤)이면 「현장 취소」 — 손님이 오는 중·도착 후. 그달 바로 기준 미달 */
+  onsiteCancelHours: 3,
   lowReviewMax: 3,
   /** 앱 거래액 순위별 가산 — 1위·2위·3위, 그 밖(거래 있음) */
   volumeBonus: [20, 15, 10],
@@ -99,7 +103,8 @@ export type CompanyScore = {
     speed: RatioItem;
     checkout: RatioItem;
     review: { low: number; points: number; max: number };
-    cancel: { count: number; points: number; max: number };
+    /** count: 건수 · weighted: 임박 2건으로 센 값 · late: 24시간 안 · onsite: 3시간 안·그 뒤 */
+    cancel: { count: number; weighted: number; late: number; onsite: number; points: number; max: number };
     /** 앱 거래액 — 금액은 본사·그 업체만 본다. 다른 업체는 순위만 */
     volume: { amount: number; count: number; ownCount: number; rank: number | null; points: number };
   };
@@ -333,13 +338,30 @@ function scoreCompany(
       r.cancelledMs >= monthStart &&
       r.cancelledMs < nextStart
   );
+  let cancelWeighted = 0;
+  let cancelLate = 0;
+  let cancelOnsite = 0;
   for (const r of partnerCancels) {
+    const start = kstMs(r.departureYmd, r.departureHm);
+    const hoursBefore = start == null ? null : (start - r.cancelledMs!) / HOUR;
+    const onsite = hoursBefore != null && hoursBefore < P.onsiteCancelHours;
+    const late = hoursBefore != null && hoursBefore < P.lateCancelHours;
+    cancelWeighted += late ? 2 : 1;
+    if (late) cancelLate += 1;
+    if (onsite) cancelOnsite += 1;
+    const when =
+      hoursBefore == null
+        ? ''
+        : hoursBefore >= 0
+          ? ` · 맡기는 시각 ${durationLabel(hoursBefore * HOUR)} 전`
+          : ` · 맡기는 시각 ${durationLabel(-hoursBefore * HOUR)} 뒤`;
     misses.push({
       kind: 'cancel',
       reservationId: r.id,
       ymd: kstYmd(r.cancelledMs!),
       carTail: r.carTail,
-      note: '업체 사정 취소',
+      note: `${onsite ? '현장 취소' : late ? '임박 취소' : '업체 사정 취소'}${when}`,
+      ...(late ? { blocking: true } : {}),
     });
   }
 
@@ -379,12 +401,10 @@ function scoreCompany(
     },
     cancel: {
       count: partnerCancels.length,
-      points:
-        partnerCancels.length === 0
-          ? P.points.cancel
-          : partnerCancels.length === 1
-            ? P.points.cancel / 2
-            : 0,
+      weighted: cancelWeighted,
+      late: cancelLate,
+      onsite: cancelOnsite,
+      points: cancelWeighted === 0 ? P.points.cancel : cancelWeighted === 1 ? P.points.cancel / 2 : 0,
       max: P.points.cancel,
     },
     volume: { amount, count: done.length, ownCount, rank: null, points: 0 },
@@ -408,7 +428,8 @@ function scoreCompany(
     checkoutOpen,
     checkout: checkoutOpen === 0,
     cancelMax: rule.partnerCancels,
-    cancel: partnerCancels.length <= rule.partnerCancels,
+    // 임박 취소는 2건으로 세고, 현장 취소는 한 건이라도 미달
+    cancel: cancelWeighted <= rule.partnerCancels && cancelOnsite === 0,
   };
 
   // 건수 기준(출고 미처리·업체 취소)은 표본이 적어도 본다. 비율 기준은 입고 5건부터.

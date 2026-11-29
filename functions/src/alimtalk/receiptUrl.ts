@@ -78,3 +78,36 @@ export function buildDirectionsUrl(
   if (options.withToken === false || !pathCode) return `${base}/directions`;
   return `${base}/directions/${encodeURIComponent(pathCode)}`;
 }
+
+function compactYmdHm(date?: string, time?: string): string {
+  const d = String(date || '').match(/(\d{4})\D*(\d{2})\D*(\d{2})/);
+  if (!d) return '';
+  const t = String(time || '').match(/(\d{1,2}):(\d{2})/);
+  const hhmm = t ? `${t[1].padStart(2, '0')}${t[2]}` : '1000';
+  return `${d[1]}${d[2]}${d[3]}${hhmm}`;
+}
+
+/**
+ * 취소 안내 「다른 업체 보기」 — 같은 터미널·주차 방식·일정으로 에어픽 목록.
+ * 카카오 버튼은 `…/again/#{검색}` 으로 등록. 사이트(canonical-host.js)가 검색 주소로 바꾼다.
+ * 일정이 없으면 `/again/home` → 홈.
+ */
+export function buildAgainSearchPath(
+  reservation: Pick<
+    ReservationSnapshot,
+    'departureTerminal' | 'isIndoor' | 'departureDate' | 'departureTime' | 'arrivalDate' | 'arrivalTime'
+  >
+): string {
+  const terminal = String(reservation.departureTerminal || '').toUpperCase().includes('2') ? 'T2' : 'T1';
+  const dep = compactYmdHm(reservation.departureDate, reservation.departureTime);
+  const arr = compactYmdHm(reservation.arrivalDate, reservation.arrivalTime);
+  if (!dep || !arr) return 'home';
+  return `${terminal}-${reservation.isIndoor === false ? 'outdoor' : 'indoor'}-${dep}-${arr}`;
+}
+
+export function buildAgainUrl(
+  reservation: Parameters<typeof buildAgainSearchPath>[0],
+  origin: string = REVIEW_PUBLIC_ORIGIN
+): string {
+  return `${origin.replace(/\/$/, '')}/again/${buildAgainSearchPath(reservation)}`;
+}

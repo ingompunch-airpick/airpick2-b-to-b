@@ -45,6 +45,8 @@ export interface NcpAlimtalkConfig {
     remind: string;
     checkin: string;
     checkout: string;
+    /** 비어 있으면 취소 안내를 보내지 않는다 */
+    cancel?: string;
   };
 }
 
