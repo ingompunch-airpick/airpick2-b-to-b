@@ -32,6 +32,21 @@ test('손님 쪽 취소는 결제한 돈이 있을 때만 · 테스트·결제 �
   assert.equal(cancelNotice({ cancelledBy: 'payment_timeout' }), null);
 });
 
+test('업체가 받은 손님 요청 취소는 손님 취소와 같은 환불 규정 (업체가 누른 시각 기준)', () => {
+  const r = { cancelledBy: 'customer_request', payment: paid, departureDate: '2026-12-10', departureTime: '09:30' };
+  // 맡기기 이틀 전 → 전액
+  assert.equal(cancelNotice(r, new Date('2026-12-08T09:30:00+09:00')).refund, '52,000원 환불');
+  // 맡기기 5시간 전 → 50%
+  assert.equal(cancelNotice(r, new Date('2026-12-10T04:30:00+09:00')).refund, '26,000원 환불');
+  // 맡기는 시각이 지남 → 환불 없음
+  assert.equal(cancelNotice(r, new Date('2026-12-10T10:00:00+09:00')).refund, '환불 규정상 환불 금액이 없어요');
+  // 업체 사정은 시각과 상관없이 전액
+  assert.equal(
+    cancelNotice({ ...r, cancelledBy: 'partner' }, new Date('2026-12-10T10:00:00+09:00')).refund,
+    '결제하신 52,000원 전액 환불'
+  );
+});
+
 test('방금 취소된 예약에만 cancel 이벤트 (한 번만)', () => {
   const before = { id: 'r1', status: 'pending' };
   const after = { id: 'r1', status: 'cancelled', cancelledBy: 'partner' };

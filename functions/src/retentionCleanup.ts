@@ -1,5 +1,6 @@
 import * as admin from 'firebase-admin';
 import { purgeExpiredDeletedMembers } from './members/deletedMembers';
+import { remaskReviewCarNumbers } from './reviews/remaskCars';
 import {
   PURGE_RESERVATION_DOCUMENTS,
   RESERVATION_DATA_RETENTION_DAYS,
@@ -203,6 +204,7 @@ export async function runRetentionCleanup(): Promise<{
   dataDue: number;
   legacy: number;
   deletedMembers: number;
+  reviewCars: number;
 }> {
   const now = new Date();
   const nowIso = now.toISOString();
@@ -211,6 +213,7 @@ export async function runRetentionCleanup(): Promise<{
   const storageQueue = await drainStorageRetentionQueue();
   const storageDue = await clearDueStoragePurgeMarkers(nowIso);
   const deletedMembers = await purgeExpiredDeletedMembers(nowIso).catch(() => 0);
+  const reviewCars = await remaskReviewCarNumbers().catch(() => 0);
 
   let dataDue = 0;
   let legacy = 0;
@@ -220,5 +223,5 @@ export async function runRetentionCleanup(): Promise<{
     legacy = await purgeLegacyCompletedOut(nowIso, ready);
   }
 
-  return { photos, storageQueue, storageDue, dataDue, legacy, deletedMembers };
+  return { photos, storageQueue, storageDue, dataDue, legacy, deletedMembers, reviewCars };
 }

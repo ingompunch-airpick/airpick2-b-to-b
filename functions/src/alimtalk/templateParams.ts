@@ -1,5 +1,6 @@
 import type { AlimtalkTemplateParams, ReservationSnapshot } from './types';
 import { buildAgainSearchPath, buildReceiptUrl, resolveReceiptPathCode } from './receiptUrl';
+import { staffCancelRefundRatio } from '../payments/refundPolicy';
 
 /**
  * NHN 신규 계정 제한(-1028): 변수 치환 시 14자 초과 불가.
@@ -180,7 +181,11 @@ const PAID_STATUSES = new Set(['paid', 'refunded', 'partial_refunded']);
  * 테스트·결제 대기 만료는 보내지 않는다. null = 보내지 않음.
  */
 export function cancelNotice(
-  reservation: Pick<ReservationSnapshot, 'cancelledBy' | 'payment' | 'paymentRefund'>
+  reservation: Pick<
+    ReservationSnapshot,
+    'cancelledBy' | 'payment' | 'paymentRefund' | 'departureDate' | 'departureTime'
+  >,
+  at = new Date()
 ): { reason: string; refund: string } | null {
   const by = String(reservation.cancelledBy || '');
   const p = reservation.payment || {};
@@ -198,8 +203,13 @@ export function cancelNotice(
     case 'customer_request': {
       if (!paid) return null;
       const recorded = Number(reservation.paymentRefund?.won);
-      // 손님 직접 취소는 환불 뒤 취소로 바뀌어 금액이 이미 있다. 업체가 받은 손님 요청은 전액 환불이 뒤따른다.
-      const refundWon = Number.isFinite(recorded) ? recorded : by === 'customer_request' ? paidAmount : 0;
+      // 손님 직접 취소는 환불 뒤 취소로 바뀌어 금액이 이미 있다.
+      // 업체가 받은 손님 요청은 같은 규정의 환불이 뒤따른다 (업체가 누른 시각 기준).
+      const ratio =
+        by === 'customer_request'
+          ? staffCancelRefundRatio(by, reservation.departureDate, reservation.departureTime, at)
+          : 0;
+      const refundWon = Number.isFinite(recorded) ? recorded : Math.floor(paidAmount * ratio);
       return {
         reason: by === 'customer' ? '직접 취소' : '고객 요청',
         refund: refundWon > 0 ? `${wonLabel(refundWon)} 환불` : '환불 규정상 환불 금액이 없어요',

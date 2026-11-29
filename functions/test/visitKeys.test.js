@@ -1,0 +1,40 @@
+/** 방문 기록 키 — 경로 이름 합치기, 처음 페이지 주소 정리 */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { normalizeVisitSource, landingKey, landingPathFromKey, parseVisitBody, kstDay } = require('../lib/visits/visitKeys.js');
+
+test('ChatGPT·Perplexity 등은 한 이름으로', () => {
+  assert.equal(normalizeVisitSource('chatgpt.com'), 'chatgpt');
+  assert.equal(normalizeVisitSource('chatgpt'), 'chatgpt');
+  assert.equal(normalizeVisitSource('perplexity.ai'), 'perplexity');
+  assert.equal(normalizeVisitSource('guide_terminal2-valet'), 'guide_terminal2-valet');
+  assert.equal(normalizeVisitSource(''), null);
+});
+
+test('처음 페이지 주소 → 키', () => {
+  assert.equal(landingKey('/'), 'home');
+  assert.equal(landingKey('/guides/terminal2-valet/'), 'guides>terminal2-valet');
+  assert.equal(landingKey('/partners/wawa/index.html'), 'partners>wawa');
+  assert.equal(landingKey('/pricing/?utm_source=chatgpt.com'), 'pricing');
+  assert.equal(landingKey('/again/T2-outdoor-202612100930-202612131800'), 'again>t2-outdoor-202612100930-202612131800');
+  assert.equal(landingKey('/a/b/c/d/e/'), null);
+  assert.equal(landingKey('https://evil.example/'), null);
+  assert.equal(landingKey('/<script>/'), null);
+  assert.equal(landingPathFromKey('guides>terminal2-valet'), '/guides/terminal2-valet/');
+  assert.equal(landingPathFromKey('home'), '/');
+});
+
+test('요청 본문', () => {
+  assert.deepEqual(parseVisitBody('{"source":"chatgpt.com","path":"/guides/valet-price/","kind":"visit"}'), {
+    source: 'chatgpt',
+    landing: 'guides>valet-price',
+    kind: 'visit',
+  });
+  assert.equal(parseVisitBody({ source: 'chatgpt', path: '???', kind: 'landing' }), null);
+  assert.deepEqual(parseVisitBody({ source: 'google', path: '???' }), { source: 'google', landing: null, kind: 'visit' });
+  assert.equal(parseVisitBody('not json'), null);
+});
+
+test('KST 날짜', () => {
+  assert.equal(kstDay(new Date('2026-11-29T15:30:00Z')), '2026-11-30');
+});

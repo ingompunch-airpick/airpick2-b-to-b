@@ -3,13 +3,12 @@ import * as admin from 'firebase-admin';
 
 import {
   currentPaymentMode,
-  FULL_REFUND_HOURS,
   isPaymentRequired,
-  LATE_REFUND_RATIO,
   PAYMENT_HOLD_MINUTES,
   portoneStoreIdParam,
 } from './config';
 import { cancelPortonePayment, getPortonePayment } from './portoneApi';
+export { customerRefundRatio, parseKstCheckIn } from './refundPolicy';
 import { checkB2cReservationPrice } from '../reservations/priceCheck';
 import { settlePointSpendOnCreate } from '../points/ledger';
 import { enforceHourlyCapacityOnCreate } from '../hourlyCapacity';
@@ -294,24 +293,6 @@ export async function settlePayment(
   });
   await refundWholePayment(paymentId, amount, '결제 시간 초과 후 자리 마감 자동 취소', apiSecret);
   return { state: 'refunded_late', reservationId };
-}
-
-/** 맡기는 시간(KST) */
-export function parseKstCheckIn(departureDate: unknown, departureTime: unknown): Date | null {
-  const date = String(departureDate ?? '').trim().slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-  const rawTime = String(departureTime ?? '').trim();
-  const time = /^\d{2}:\d{2}$/.test(rawTime) ? rawTime : '00:00';
-  const dt = new Date(`${date}T${time}:00+09:00`);
-  return Number.isNaN(dt.getTime()) ? null : dt;
-}
-
-/** 손님 취소 환불 비율 — 24시간 전 100%, 맡기기 전 50%, 그 뒤 null(셀프 취소 불가) */
-export function customerRefundRatio(checkIn: Date, at = new Date()): number | null {
-  const t = at.getTime();
-  if (t <= checkIn.getTime() - FULL_REFUND_HOURS * 60 * 60 * 1000) return 1;
-  if (t < checkIn.getTime()) return LATE_REFUND_RATIO;
-  return null;
 }
 
 /**

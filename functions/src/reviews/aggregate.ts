@@ -1,4 +1,5 @@
 import * as admin from 'firebase-admin';
+import { publicCarMask } from '../utils/carNumber';
 
 /** published 후기만으로 companies.rating / reviews_count 재계산 */
 export async function recomputeCompanyRating(
@@ -40,7 +41,7 @@ export async function recomputeCompanyRating(
         ? row.photoUrls.map((url) => String(url || '').trim()).filter(Boolean).slice(0, 3)
         : [];
       const body = String(row.body || '').trim().slice(0, 200);
-      const carMask = String(row.carMask || '').trim();
+      const carMask = publicCarMask(String(row.carMask || ''));
       return {
         id: docSnap.id,
         rating: score,

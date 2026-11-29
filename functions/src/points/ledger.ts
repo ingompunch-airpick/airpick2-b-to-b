@@ -1,4 +1,5 @@
 import * as admin from 'firebase-admin';
+import { staffCancelRefundRatio } from '../payments/refundPolicy';
 
 /** 사용 단위. 클라이언트 접수 화면과 같아야 한다. */
 export const POINT_STEP_WON = 5000;
@@ -172,10 +173,13 @@ async function refundSpend(reservationId: string): Promise<void> {
     if (data.pointRefunded === true) return;
 
     // 결제 예약을 부분 환불했으면 포인트도 같은 비율만 (대표 결정 2026-11-27)
+    // 업체가 받은 손님 요청 취소는 결제 환불이 이 직후에 기록되므로 같은 규정으로 미리 계산한다
     const refundRatio =
       typeof data.paymentRefund?.ratio === 'number'
         ? Math.max(0, Math.min(1, data.paymentRefund.ratio))
-        : 1;
+        : data.payment?.status === 'paid'
+          ? staffCancelRefundRatio(data.cancelledBy, data.departureDate, data.departureTime)
+          : 1;
     const spent = Math.floor((Math.floor(Number(data.pointSpentWon) || 0) * refundRatio));
     const uid = kakaoUid(data);
     if (uid && spent > 0) {

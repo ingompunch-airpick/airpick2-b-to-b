@@ -53,6 +53,7 @@ import { getIcnAirportLive } from './api/icnAirportLive';
 import { getDriveEta } from './api/driveEta';
 import { claimGuestReservations } from './members/claimGuestReservations';
 export { deleteMyAccount } from './members/deleteMyAccount';
+export { recordVisit } from './visits/recordVisit';
 import { dispatchErrorReports, reportClientError } from './ops/errorReports';
 
 export {

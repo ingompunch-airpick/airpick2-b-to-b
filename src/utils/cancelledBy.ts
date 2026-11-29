@@ -6,8 +6,8 @@ export const STAFF_CANCEL_CHOICES: {
   label: string;
   hint: string;
 }[] = [
-  { by: 'customer_request', label: '손님 요청', hint: '손님이 전화·문자로 취소를 부탁함' },
-  { by: 'partner', label: '업체 사정', hint: '자리 부족·기사 부족 등 업체 사정' },
+  { by: 'customer_request', label: '손님 요청', hint: '손님이 전화·문자로 부탁함 · 결제했으면 손님 취소와 같은 환불 (누른 시각이 맡기기 24시간 전이면 전액, 그 뒤 50%)' },
+  { by: 'partner', label: '업체 사정', hint: '자리 부족·기사 부족 등 업체 사정 · 결제했으면 전액 환불' },
   { by: 'flight_cancelled', label: '출국편 결항', hint: '손님이 보낸 결항 문자 확인 · 결제했으면 전액 환불 · 점수 영향 없음' },
   { by: 'void', label: '테스트·잘못 등록', hint: '실제 예약이 아님' },
 ];

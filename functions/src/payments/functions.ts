@@ -13,6 +13,7 @@ import {
   settlePayment,
 } from './reservationPayment';
 import { verifyPortoneWebhook } from './webhookVerify';
+import { staffCancelRefundRatio } from './refundPolicy';
 
 async function uidFromBearer(header: unknown): Promise<string> {
   const raw = typeof header === 'string' ? header : '';
@@ -133,7 +134,8 @@ export const expireAwaitingPaymentsJob = onSchedule(
 );
 
 /**
- * 업체·본사가 결제 완료 예약을 취소하면 전액 환불 (대표 결정 2026-11-27).
+ * 업체·본사가 결제 완료 예약을 취소하면 환불 (대표 결정 2026-11-27).
+ * 업체 사정·결항은 전액, 손님 요청은 손님 취소와 같은 규정 (2026-11-29).
  * 손님 셀프 취소는 취소 API 가 먼저 환불하므로 여기서 건너뛴다.
  */
 export const refundOnPartnerCancel = onDocumentUpdated(
@@ -149,14 +151,26 @@ export const refundOnPartnerCancel = onDocumentUpdated(
     if (String(before.status || '') === 'cancelled' || String(after.status || '') !== 'cancelled') return;
     const p = (after.payment || {}) as { status?: string };
     if (p.status !== 'paid' || after.paymentRefund || after.cancelledBy === 'customer') return;
+    const ratio = staffCancelRefundRatio(
+      after.cancelledBy,
+      after.departureDate,
+      after.departureTime,
+      new Date(event.time || Date.now())
+    );
+    const reason =
+      after.cancelledBy === 'flight_cancelled'
+        ? '출국편 결항 전액 환불'
+        : after.cancelledBy === 'customer_request'
+          ? ratio >= 1
+            ? '손님 요청 취소 전액 환불'
+            : ratio > 0
+              ? '손님 요청 취소 50% 환불'
+              : '손님 요청 취소 · 맡기는 시각 지나 환불 없음'
+          : '업체 취소 전액 환불';
     try {
       const out = await refundReservationPayment(
         event.params.reservationId,
-        {
-          ratio: 1,
-          reason: after.cancelledBy === 'flight_cancelled' ? '출국편 결항 전액 환불' : '업체 취소 전액 환불',
-          source: 'partner',
-        },
+        { ratio, reason, source: 'partner' },
         portoneApiSecret.value()
       );
       logger.info('refundOnPartnerCancel', { id: event.params.reservationId, out });

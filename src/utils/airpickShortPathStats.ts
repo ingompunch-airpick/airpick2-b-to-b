@@ -37,13 +37,62 @@ const ORGANIC_SOURCE_LABELS: Record<string, string> = {
   naver_blog: '네이버 블로그',
   naver_cafe: '네이버 카페',
   google: '구글',
-  chatgpt: 'ChatGPT',
+  chatgpt: 'ChatGPT 답변',
+  chatgpt_ad: 'ChatGPT 광고',
   ai_agent: 'AI 비서·에이전트',
   perplexity: 'Perplexity',
+  claude: 'Claude',
+  gemini: 'Gemini',
+  copilot: 'Copilot',
   youtube: '유튜브',
   kakao: '카카오',
   direct: '직접 방문',
 };
+
+/**
+ * 같은 곳을 가리키는 이름을 하나로 (B2C acquisition.ts 와 같은 표).
+ * ChatGPT 답변은 utm_source=chatgpt.com(→chatgpt_com)과 referrer(chatgpt) 두 줄로 갈라졌었다.
+ * ChatGPT 광고(chatgpt_ad)는 따로 센다 — 11/29 전에는 광고 방문도 chatgpt 에 섞여 있다.
+ */
+const SOURCE_ALIASES: Record<string, string> = {
+  chatgpt_com: 'chatgpt',
+  chat_openai_com: 'chatgpt',
+  openai_com: 'chatgpt',
+  ref_chatgpt_com: 'chatgpt',
+  perplexity_ai: 'perplexity',
+  www_perplexity_ai: 'perplexity',
+  ref_www_perplexity_ai: 'perplexity',
+  claude_ai: 'claude',
+  ref_claude_ai: 'claude',
+  gemini_google_com: 'gemini',
+  ref_gemini_google_com: 'gemini',
+  copilot_microsoft_com: 'copilot',
+  ref_copilot_microsoft_com: 'copilot',
+};
+
+export function canonicalShortPathSource(source: string): string {
+  return SOURCE_ALIASES[source] || source;
+}
+
+/**
+ * 예약의 경로 키. 예전 예약은 광고도 chatgpt 로 남았지만 광고 클릭 번호(oppref)가
+ * acquisitionClickId 에 있으므로 광고로 다시 나눈다.
+ */
+export function reservationSourceKey(r: Pick<Reservation, 'acquisitionSource' | 'acquisitionClickId'>): string {
+  const source = canonicalShortPathSource(String(r.acquisitionSource || '').trim());
+  if (source === 'chatgpt' && String(r.acquisitionClickId || '').trim()) return 'chatgpt_ad';
+  return source;
+}
+
+/** 방문 수 표의 별칭 키를 합친다 */
+export function mergeSourceCounts(bySource: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [key, n] of Object.entries(bySource)) {
+    const k = canonicalShortPathSource(key);
+    out[k] = (out[k] || 0) + n;
+  }
+  return out;
+}
 
 export function shortPathLabel(source: string): string {
   if (!source || source === SHORT_PATH_NONE) return '경로 없음';
@@ -86,7 +135,7 @@ export function aggregateAirpickShortPaths(
 ): ShortPathStats {
   const todayYmd = opts.todayYmd || getKSTDateOnlyString();
   const { fromYmd, toYmd } = shortPathRange(opts.period, opts.monthPrefix, todayYmd);
-  const visitBySource = opts.visitBySource || {};
+  const visitBySource = mergeSourceCounts(opts.visitBySource || {});
   const counts = new Map<string, number>();
   let total = 0;
   let withPath = 0;
@@ -97,7 +146,7 @@ export function aggregateAirpickShortPaths(
     if (!isAirpickB2CBooking(r.createdBy)) continue;
     const ymd = toKSTDateOnlyString(r.createdAt);
     if (!ymd || ymd < fromYmd || ymd > toYmd) continue;
-    const raw = String(r.acquisitionSource || '').trim();
+    const raw = reservationSourceKey(r);
     const heard = String(r.heardFrom || '').trim();
     const key = raw || (heard ? `heard_${heard}` : SHORT_PATH_NONE);
     counts.set(key, (counts.get(key) || 0) + 1);
@@ -185,4 +234,115 @@ export function aggregatePowerLinkQueries(
         b.bookings - a.bookings ||
         a.query.localeCompare(b.query, 'ko')
     );
+}
+
+/** 처음 들어온 페이지 키 (Functions visits/visitKeys.ts 와 같은 규칙) */
+export function landingKeyFromPath(rawPath: string | undefined | null): string | null {
+  let path = String(rawPath ?? '').trim();
+  if (!path.startsWith('/')) return null;
+  path = path.split(/[?#]/)[0];
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    return null;
+  }
+  path = path.toLowerCase().replace(/\/index\.html$/, '/').replace(/\/+/g, '/');
+  const trimmed = path.replace(/^\/|\/$/g, '');
+  if (!trimmed) return 'home';
+  if (trimmed.length > 80) return null;
+  if (!/^[a-z0-9가-힣_-]+(\/[a-z0-9가-힣_-]+){0,3}$/.test(trimmed)) return null;
+  return trimmed.replace(/\//g, '>');
+}
+
+/** 화면 표시 — `guides>valet-price` → 「가이드 · valet-price」 */
+export function landingLabel(key: string): string {
+  if (key === 'home') return '홈 (앱 첫 화면)';
+  const parts = key.split('>');
+  const head: Record<string, string> = {
+    guides: '가이드',
+    partners: '업체 소개',
+    pricing: '요금표',
+    faq: '자주 묻는 질문',
+    about: '에어픽 소개',
+    facts: '에어픽 사실',
+    verified: '확인 항목',
+    refund: '환불 규정',
+    again: '다른 업체 보기',
+  };
+  const first = head[parts[0]] || `/${parts[0]}`;
+  return parts.length > 1 ? `${first} · ${parts.slice(1).join('/')}` : first;
+}
+
+export type LandingPageRow = { key: string; label: string; visits: number; bookings: number };
+export type LandingSourceGroup = {
+  source: string;
+  label: string;
+  visits: number;
+  bookings: number;
+  pages: LandingPageRow[];
+};
+
+/**
+ * 경로별로 처음 들어온 페이지 — 방문(정적 페이지·앱 첫 화면)과 그 페이지로 시작한 예약.
+ * 직접 방문은 뺀다 (처음 페이지를 알 수 없는 경우가 대부분).
+ */
+export function aggregateLandingPages(
+  reservations: Reservation[],
+  opts: {
+    period: ShortPathPeriod;
+    monthPrefix: string;
+    todayYmd?: string;
+    landingDays: { date: string; bySource: Record<string, Record<string, number>> }[];
+    maxGroups?: number;
+    maxPages?: number;
+  }
+): LandingSourceGroup[] {
+  const todayYmd = opts.todayYmd || getKSTDateOnlyString();
+  const { fromYmd, toYmd } = shortPathRange(opts.period, opts.monthPrefix, todayYmd);
+  const groups = new Map<string, Map<string, { visits: number; bookings: number }>>();
+  const cell = (source: string, key: string) => {
+    let pages = groups.get(source);
+    if (!pages) groups.set(source, (pages = new Map()));
+    let c = pages.get(key);
+    if (!c) pages.set(key, (c = { visits: 0, bookings: 0 }));
+    return c;
+  };
+
+  for (const day of opts.landingDays) {
+    if (day.date < fromYmd || day.date > toYmd) continue;
+    for (const [rawSource, pages] of Object.entries(day.bySource)) {
+      const source = canonicalShortPathSource(rawSource);
+      if (source === 'direct') continue;
+      for (const [key, n] of Object.entries(pages)) cell(source, key).visits += n;
+    }
+  }
+
+  for (const r of reservations) {
+    if (isCancelled(r.status)) continue;
+    if (!isAirpickB2CBooking(r.createdBy)) continue;
+    const ymd = toKSTDateOnlyString(r.createdAt);
+    if (!ymd || ymd < fromYmd || ymd > toYmd) continue;
+    const source = reservationSourceKey(r);
+    if (!source || source === 'direct') continue;
+    const key = landingKeyFromPath(r.acquisitionLandingPath);
+    if (!key) continue;
+    cell(source, key).bookings += 1;
+  }
+
+  const maxPages = opts.maxPages ?? 8;
+  return [...groups.entries()]
+    .map(([source, pages]) => {
+      const rows = [...pages.entries()]
+        .map(([key, c]) => ({ key, label: landingLabel(key), ...c }))
+        .sort((a, b) => b.visits + b.bookings - (a.visits + a.bookings) || a.key.localeCompare(b.key));
+      return {
+        source,
+        label: shortPathLabel(source),
+        visits: rows.reduce((s, x) => s + x.visits, 0),
+        bookings: rows.reduce((s, x) => s + x.bookings, 0),
+        pages: rows.slice(0, maxPages),
+      };
+    })
+    .sort((a, b) => b.visits + b.bookings - (a.visits + a.bookings) || a.source.localeCompare(b.source))
+    .slice(0, opts.maxGroups ?? 8);
 }

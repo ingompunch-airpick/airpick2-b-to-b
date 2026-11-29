@@ -2,13 +2,16 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Reservation } from '../types';
 import {
   aggregateAirpickShortPaths,
+  aggregateLandingPages,
   aggregatePowerLinkQueries,
   type ShortPathPeriod,
 } from '../utils/airpickShortPathStats';
 import { getKSTDateOnlyString } from '../utils/kstDate';
 import {
+  fetchB2cLandingDays,
   fetchB2cShortPathDays,
   sumB2cShortPathVisits,
+  type B2cLandingDayStat,
   type B2cShortPathDayStat,
 } from '../lib/b2cShortPathStatsFirestore';
 
@@ -39,6 +42,8 @@ export default function HqAirpickShortPaths({
   const [periodLocal, setPeriodLocal] = useState<ShortPathPeriod>('month');
   const period = periodProp ?? periodLocal;
   const [visitDays, setVisitDays] = useState<B2cShortPathDayStat[] | null>(null);
+  const [landingDays, setLandingDays] = useState<B2cLandingDayStat[]>([]);
+  const [openLanding, setOpenLanding] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -48,6 +53,14 @@ export default function HqAirpickShortPaths({
       })
       .catch(() => {
         if (!cancelled) setVisitDays([]);
+      });
+    // 규칙 배포 전이면 읽기가 막힌다 — 빈 표로 둔다
+    fetchB2cLandingDays(todayYmd)
+      .then((rows) => {
+        if (!cancelled) setLandingDays(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setLandingDays([]);
       });
     return () => {
       cancelled = true;
@@ -81,6 +94,17 @@ export default function HqAirpickShortPaths({
         visitByQuery: visitSum.byNQuery,
       }),
     [reservations, period, monthPrefix, todayYmd, visitSum]
+  );
+
+  const landingGroups = useMemo(
+    () =>
+      aggregateLandingPages(reservations, {
+        period,
+        monthPrefix,
+        todayYmd,
+        landingDays,
+      }),
+    [reservations, period, monthPrefix, todayYmd, landingDays]
   );
 
   return (
@@ -190,6 +214,64 @@ export default function HqAirpickShortPaths({
           ))}
         </div>
       )}
+
+      <div className="space-y-2 pt-2 border-t border-neutral-800">
+        <p className="text-[13px] text-fuchsia-300/80 font-black tracking-wider">처음 들어온 페이지</p>
+        <p className="text-[13px] text-zinc-500 font-bold leading-relaxed">
+          경로마다 손님이 처음 본 페이지와, 그 페이지로 시작해 예약한 수. 가이드·업체·요금 페이지 방문은 11/29부터 셉니다.
+        </p>
+        {landingGroups.length === 0 ? (
+          <p className="text-[13px] text-zinc-600 font-bold">아직 모인 기록이 없습니다.</p>
+        ) : (
+          landingGroups.map((group) => {
+            const open = openLanding === group.source;
+            return (
+              <div key={group.source} className="rounded-xl bg-neutral-900/60 border border-neutral-800">
+                <button
+                  type="button"
+                  onClick={() => setOpenLanding(open ? null : group.source)}
+                  aria-expanded={open}
+                  className="w-full grid grid-cols-[1fr_3.25rem_3.25rem] gap-1 items-center px-3 py-2 text-left"
+                >
+                  <span className="text-[13px] text-zinc-200 font-black truncate min-w-0">
+                    {open ? '▾ ' : '▸ '}
+                    {group.label}
+                  </span>
+                  <span className="text-[13px] font-mono font-black text-right text-amber-400">
+                    {group.visits > 0 ? group.visits : '—'}
+                  </span>
+                  <span className="text-[13px] font-mono font-black text-right text-fuchsia-300">
+                    {group.bookings > 0 ? group.bookings : '—'}
+                  </span>
+                </button>
+                {open ? (
+                  <div className="px-3 pb-2 space-y-1">
+                    {group.pages.map((page) => (
+                      <div key={page.key} className="grid grid-cols-[1fr_3.25rem_3.25rem] gap-1 items-center">
+                        <span className="text-[13px] text-zinc-400 font-bold truncate min-w-0">{page.label}</span>
+                        <span
+                          className={`text-[13px] font-mono font-black text-right ${
+                            page.visits > 0 ? 'text-amber-400/80' : 'text-zinc-700'
+                          }`}
+                        >
+                          {page.visits > 0 ? page.visits : '—'}
+                        </span>
+                        <span
+                          className={`text-[13px] font-mono font-black text-right ${
+                            page.bookings > 0 ? 'text-fuchsia-300/80' : 'text-zinc-700'
+                          }`}
+                        >
+                          {page.bookings > 0 ? page.bookings : '—'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })
+        )}
+      </div>
 
       {powerLinkRows.length > 0 ? (
         <div className="space-y-2 pt-2 border-t border-neutral-800">

@@ -83,3 +83,34 @@ export function sumB2cShortPathVisits(
   }
   return { pageViews, bySource, byNQuery };
 }
+
+/** 처음 들어온 페이지 — 날짜별 { 경로 이름: { 페이지 키: 수 } } (Functions recordVisit 이 씀) */
+export type B2cLandingDayStat = {
+  date: string;
+  bySource: Record<string, Record<string, number>>;
+};
+
+export async function fetchB2cLandingDays(
+  todayYmd = getKSTDateOnlyString()
+): Promise<B2cLandingDayStat[]> {
+  await ensurePlatformAdminAuth();
+  const start = shiftYmd(todayYmd, -62);
+  const snap = await getDocs(
+    query(
+      collection(db, 'b2cShortPathStats', 'airpick', 'landings'),
+      where(documentId(), '>=', start),
+      where(documentId(), '<=', todayYmd)
+    )
+  );
+  return snap.docs.map((item) => {
+    const raw = (item.data() as { bySource?: unknown }).bySource;
+    const bySource: Record<string, Record<string, number>> = {};
+    if (raw && typeof raw === 'object') {
+      for (const [source, pages] of Object.entries(raw as Record<string, unknown>)) {
+        const counts = sourcesFromUnknown(pages);
+        if (Object.keys(counts).length) bySource[source] = counts;
+      }
+    }
+    return { date: item.id, bySource };
+  });
+}
