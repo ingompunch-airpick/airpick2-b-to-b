@@ -79,7 +79,7 @@ export function pushHomepageReservationComplete(opts: {
     transaction_id: transactionId,
   });
 
-  // Google Ads 완료 전환 — index.html 에 완료 라벨이 있는 업체(현재 주차벅스)만.
+  // Google Ads 완료 전환 — index.html 에 완료 라벨이 있는 업체(현재 와와·주차벅스)만.
   // GTM(GTM-MSRW3JFT 「예약 전환」) 태그는 라벨 오타(iYQuCIb → iYQuClb)로 2026-11-21부터 Ads에 0건.
   // 그래서 정확한 라벨로 코드에서 직접 보낸다. GTM 태그는 끄거나 지울 것 (라벨만 고치면 이중 집계).
   const sendTo = String(window.__airpickAdsComplete || '').trim();
