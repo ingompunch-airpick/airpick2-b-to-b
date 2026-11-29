@@ -2,23 +2,30 @@ import { useEffect, useMemo, useState } from 'react';
 import { useReservationRange, rangeAroundToday, monthRange } from '../contexts/ReservationRangeContext';
 import type { Company, Reservation } from '../types';
 import { adminUpsertCompany } from '../lib/adminCompanyApi';
-import { fetchPartnerHomepageDays } from '../lib/partnerHomepageStatsFirestore';
+import {
+  fetchPartnerHomepageDays,
+  fetchPartnerHomepageLandings,
+} from '../lib/partnerHomepageStatsFirestore';
 import { SHORT_PATH_NONE } from '../utils/airpickShortPathStats';
 import { formatPartnerDisplayName } from '../utils/companyDisplay';
 import { getKSTDateOnlyString } from '../utils/kstDate';
 import { aggregateHomepageBookings } from '../utils/homepageBookingStats';
 import {
+  aggregatePartnerLandings,
   channelsFromCounts,
   homepageChannelUrl,
-  homepageOtherCount,
+  homepageSourceLabel,
   homepageStatsCompanyIds,
+  homepageUnsourcedCount,
   homepageVisitRange,
   HOMEPAGE_CHANNEL_PRESETS,
   sanitizeHomepageVisitChannels,
   sumHomepageSourceCounts,
   sumHomepageVisits,
   type HomepageDayStat,
+  type HomepageLandingDay,
   type HomepageVisitChannel,
+  type PartnerLandingGroup,
 } from '../utils/partnerHomepageStats';
 import HqAirpickShortPaths from './HqAirpickShortPaths';
 import type { ShortPathPeriod } from '../utils/airpickShortPathStats';
@@ -63,6 +70,7 @@ function PartnerCompanyCard({
   channels,
   visitCounts,
   bookingLinks,
+  landings,
   saving,
   error,
   onSave,
@@ -74,6 +82,7 @@ function PartnerCompanyCard({
   channels: HomepageVisitChannel[];
   visitCounts: Record<string, number>;
   bookingLinks: { key: string; label: string; count: number }[];
+  landings: PartnerLandingGroup[];
   saving?: boolean;
   error?: string;
   onSave: (next: HomepageVisitChannel[]) => void;
@@ -84,8 +93,9 @@ function PartnerCompanyCard({
   const [key, setKey] = useState('');
   const [formError, setFormError] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
+  const [openLanding, setOpenLanding] = useState<string | null>(null);
 
-  const otherVisits = homepageOtherCount(pageViews, visitCounts, channels);
+  const otherVisits = homepageUnsourcedCount(pageViews, visitCounts);
   const used = new Set(channels.map((c) => c.key));
   const bookingBySource = useMemo(() => {
     const map = new Map<string, { label: string; count: number }>();
@@ -113,10 +123,21 @@ function PartnerCompanyCard({
         bookings: bookingBySource.get(ch.key)?.count || 0,
       });
     }
+    // 링크 없이 들어온 방문 — 네이버 검색·구글·블로그 등 자동 분류
+    for (const [vk, n] of Object.entries(visitCounts)) {
+      if (seen.has(vk) || n <= 0) continue;
+      seen.add(vk);
+      rows.push({
+        key: vk,
+        label: homepageSourceLabel(vk, channels),
+        visits: n,
+        bookings: bookingBySource.get(vk)?.count || 0,
+      });
+    }
     if (otherVisits > 0) {
       rows.push({
         key: '__other_visits__',
-        label: '그 외 방문',
+        label: '출처 기록 전 방문',
         visits: otherVisits,
         bookings: 0,
       });
@@ -126,7 +147,7 @@ function PartnerCompanyCard({
       if (bk === SHORT_PATH_NONE) continue;
       rows.push({
         key: bk,
-        label: meta.label,
+        label: meta.label === bk ? homepageSourceLabel(bk, channels) : meta.label,
         visits: visitCounts[bk] || 0,
         bookings: meta.count,
       });
@@ -261,6 +282,49 @@ function PartnerCompanyCard({
             })
           )}
 
+          <div className="space-y-1.5 pt-2 border-t border-neutral-800">
+            <p className="text-[13px] text-sky-300/80 font-black">처음 들어온 페이지</p>
+            {landings.length === 0 ? (
+              <p className="text-[13px] text-zinc-600 font-bold">아직 모인 기록이 없습니다.</p>
+            ) : (
+              landings.map((group) => {
+                const isOpen = openLanding === group.source;
+                return (
+                  <div key={group.source} className="rounded-xl bg-neutral-900/60 border border-neutral-800">
+                    <button
+                      type="button"
+                      onClick={() => setOpenLanding(isOpen ? null : group.source)}
+                      aria-expanded={isOpen}
+                      className="w-full grid grid-cols-[1fr_3.25rem] gap-1 items-center px-3 py-2 text-left"
+                    >
+                      <span className="text-[13px] text-zinc-200 font-black truncate min-w-0">
+                        {isOpen ? '▾ ' : '▸ '}
+                        {group.label}
+                      </span>
+                      <span className="text-[13px] font-mono font-black text-right text-amber-400">
+                        {group.visits}
+                      </span>
+                    </button>
+                    {isOpen ? (
+                      <div className="px-3 pb-2 space-y-1">
+                        {group.pages.map((page) => (
+                          <div key={page.key} className="grid grid-cols-[1fr_3.25rem] gap-1 items-center">
+                            <span className="text-[13px] text-zinc-400 font-bold truncate min-w-0">
+                              {page.label}
+                            </span>
+                            <span className="text-[13px] font-mono font-black text-right text-amber-400/80">
+                              {page.visits}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
           <div className="space-y-2 pt-1">
             {!adding ? (
               <button
@@ -349,6 +413,7 @@ export default function HqAcquisitionView({
     useReservationRange(af, at);
   }
   const [days, setDays] = useState<HomepageDayStat[] | null>(null);
+  const [landingDays, setLandingDays] = useState<HomepageLandingDay[]>([]);
   const [error, setError] = useState('');
   const [overrides, setOverrides] = useState<Record<string, HomepageVisitChannel[]>>({});
   const [savingId, setSavingId] = useState('');
@@ -368,6 +433,13 @@ export default function HqAcquisitionView({
       })
       .catch(() => {
         if (!cancelled) setError('방문 수를 불러오지 못했습니다.');
+      });
+    fetchPartnerHomepageLandings(today, statsCompanyIds)
+      .then((rows) => {
+        if (!cancelled) setLandingDays(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setLandingDays([]);
       });
     return () => {
       cancelled = true;
@@ -407,17 +479,19 @@ export default function HqAcquisitionView({
         : null;
       const summed = sumHomepageSourceCounts(loaded, companyId, range.start, range.end);
       const booking = bookingByCompany.get(companyId);
+      const channels = overrides[companyId] ?? explicit ?? channelsFromCounts(summed.counts);
       return {
         id: companyId,
         name: companyLabel(companyId, companies),
         pageViews: sumHomepageVisits(loaded, companyId, range.start, range.end).pageViews,
         visitCounts: summed.counts,
-        channels: overrides[companyId] ?? explicit ?? channelsFromCounts(summed.counts),
+        channels,
         bookingTotal: booking?.count || 0,
         bookingLinks: booking?.links || [],
+        landings: aggregatePartnerLandings(landingDays, companyId, range.start, range.end, channels),
       };
     });
-  }, [days, companyIds, companies, range.start, range.end, overrides, bookingByCompany]);
+  }, [days, landingDays, companyIds, companies, range.start, range.end, overrides, bookingByCompany]);
 
   const allVisits = partnerRows.reduce((s, r) => s + r.pageViews, 0);
   const allBookings = bookingStats.total;
@@ -531,6 +605,7 @@ export default function HqAcquisitionView({
               channels={row.channels}
               visitCounts={row.visitCounts}
               bookingLinks={row.bookingLinks}
+              landings={row.landings}
               saving={savingId === row.id}
               error={saveError[row.id]}
               onSave={(next) => void saveChannels(row.id, next)}

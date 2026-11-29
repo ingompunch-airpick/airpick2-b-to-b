@@ -35,6 +35,18 @@ test('요청 본문', () => {
   assert.equal(parseVisitBody('not json'), null);
 });
 
+test('업체 홈 방문 (scope)', () => {
+  assert.deepEqual(parseVisitBody({ source: 'naver_search', path: '/fees', scope: 'wawa', kind: 'visit' }), {
+    source: 'naver_search',
+    landing: 'fees',
+    kind: 'landing',
+    scope: 'wawa',
+  });
+  assert.equal(parseVisitBody({ source: 'google', path: '???', scope: 'wawa' }), null);
+  assert.equal(parseVisitBody({ source: 'google', path: '/', scope: '../etc' }), null);
+  assert.equal(parseVisitBody({ source: 'google', path: '/', scope: 'airpick' }), null);
+});
+
 test('KST 날짜', () => {
   assert.equal(kstDay(new Date('2026-11-29T15:30:00Z')), '2026-11-30');
 });

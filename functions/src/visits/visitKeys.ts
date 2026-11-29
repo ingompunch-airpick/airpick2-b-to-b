@@ -63,7 +63,15 @@ export function kstDay(at = new Date()): string {
   return new Date(at.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
-export type VisitBody = { source: string; landing: string | null; kind: 'visit' | 'landing' };
+export type VisitBody = {
+  source: string;
+  landing: string | null;
+  kind: 'visit' | 'landing';
+  /** 업체 홈(wawavalet.com 등) 방문이면 업체 id. 없으면 에어픽 */
+  scope?: string;
+};
+
+const SCOPE_RE = /^[a-z0-9_]{1,64}$/;
 
 /** 요청 본문 → 기록할 값. 쓸 수 없으면 null */
 export function parseVisitBody(body: unknown): VisitBody | null {
@@ -79,8 +87,11 @@ export function parseVisitBody(body: unknown): VisitBody | null {
   const obj = data as Record<string, unknown>;
   const source = normalizeVisitSource(obj.source);
   if (!source) return null;
-  const kind = obj.kind === 'landing' ? 'landing' : 'visit';
+  const rawScope = obj.scope == null ? '' : String(obj.scope).trim().toLowerCase();
+  if (rawScope && (!SCOPE_RE.test(rawScope) || rawScope === 'airpick')) return null;
+  // 업체 홈은 방문 수를 홈이 직접 세므로 처음 페이지만 받는다
+  const kind = rawScope || obj.kind === 'landing' ? 'landing' : 'visit';
   const landing = landingKey(obj.path);
   if (kind === 'landing' && !landing) return null;
-  return { source, landing, kind };
+  return rawScope ? { source, landing, kind, scope: rawScope } : { source, landing, kind };
 }

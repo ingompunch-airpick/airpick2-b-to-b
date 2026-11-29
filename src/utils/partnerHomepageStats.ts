@@ -1,4 +1,5 @@
 import { shiftYmd } from './kstDate';
+import { shortPathLabel } from './airpickShortPathStats';
 
 /** 예전 기본값 — 홈 공개 업체가 없을 때만 폴백 */
 export const HOMEPAGE_STATS_FALLBACK_IDS = ['gayu', 'hi', 'season', 'wawa'] as const;
@@ -209,7 +210,7 @@ export function channelsFromCounts(counts: Record<string, number>): HomepageVisi
   const labels = new Map(HOMEPAGE_CHANNEL_PRESETS.map((channel) => [channel.key, channel.label]));
   const presetOrder = HOMEPAGE_CHANNEL_PRESETS.map((channel) => channel.key);
   return Object.keys(counts)
-    .filter((key) => (counts[key] || 0) > 0)
+    .filter((key) => (counts[key] || 0) > 0 && !isAutoHomepageSource(key))
     .sort((a, b) => {
       const ia = presetOrder.indexOf(a);
       const ib = presetOrder.indexOf(b);
@@ -249,4 +250,126 @@ export function homepageOtherCount(
   let named = 0;
   for (const channel of channels) named += counts[channel.key] || 0;
   return Math.max(0, pageViews - named);
+}
+
+/**
+ * 업체 홈이 링크 없이 자동으로 나눈 출처 (partner-homepage src/lib/autoSource.ts 와 같은 키).
+ * 이 키는 「주소」 복사 링크가 아니다.
+ */
+const AUTO_HOMEPAGE_SOURCES = new Set([
+  'naver_ad',
+  'naver_search',
+  'naver_blog',
+  'naver_cafe',
+  'naver',
+  'daum',
+  'bing',
+  'google',
+  'chatgpt',
+  'chatgpt_ad',
+  'perplexity',
+  'claude',
+  'gemini',
+  'copilot',
+  'youtube',
+  'instagram',
+  'facebook',
+  'kakao',
+  'airpick',
+  'direct',
+]);
+
+const EXTRA_SOURCE_LABELS: Record<string, string> = {
+  naver: '네이버 (기타)',
+  daum: '다음',
+  bing: '빙',
+  instagram: '인스타그램',
+  facebook: '페이스북',
+  airpick: '에어픽에서',
+};
+
+/** 링크(src·/place)가 아니라 자동으로 나뉜 출처인지. 링크 목록에 있는 키는 링크로 본다. */
+export function isAutoHomepageSource(key: string, channels: HomepageVisitChannel[] = []): boolean {
+  if (channels.some((c) => c.key === key)) return false;
+  if (HOMEPAGE_CHANNEL_PRESETS.some((c) => c.key === key)) return false;
+  return AUTO_HOMEPAGE_SOURCES.has(key) || key.startsWith('ref_');
+}
+
+/** 화면 이름 — 링크 이름 → 자동 출처 이름 → 키 */
+export function homepageSourceLabel(key: string, channels: HomepageVisitChannel[] = []): string {
+  const channel = channels.find((c) => c.key === key) || HOMEPAGE_CHANNEL_PRESETS.find((c) => c.key === key);
+  if (channel) return channel.label;
+  if (EXTRA_SOURCE_LABELS[key]) return EXTRA_SOURCE_LABELS[key];
+  return shortPathLabel(key);
+}
+
+/** 출처 기록 없이 센 방문 (자동 분류 전 날짜 등) */
+export function homepageUnsourcedCount(pageViews: number, counts: Record<string, number>): number {
+  let named = 0;
+  for (const n of Object.values(counts)) named += n || 0;
+  return Math.max(0, pageViews - named);
+}
+
+export type HomepageLandingDay = {
+  companyId: string;
+  date: string;
+  bySource: Record<string, Record<string, number>>;
+};
+
+const PARTNER_PAGE_LABELS: Record<string, string> = {
+  home: '홈',
+  intro: '업체 소개',
+  guide: '이용 안내',
+  fees: '요금',
+  faq: '자주 묻는 질문',
+};
+
+/** 업체 홈 처음 페이지 이름 — `fees` → 「요금」 */
+export function partnerLandingLabel(key: string): string {
+  return PARTNER_PAGE_LABELS[key] || `/${key.replace(/>/g, '/')}`;
+}
+
+export type PartnerLandingGroup = {
+  source: string;
+  label: string;
+  visits: number;
+  pages: { key: string; label: string; visits: number }[];
+};
+
+/** 업체 하나 · 기간 안의 처음 들어온 페이지를 출처별로. 직접 방문은 맨 뒤. */
+export function aggregatePartnerLandings(
+  days: HomepageLandingDay[],
+  companyId: string,
+  start: string,
+  end: string,
+  channels: HomepageVisitChannel[] = []
+): PartnerLandingGroup[] {
+  const groups = new Map<string, Map<string, number>>();
+  for (const day of days) {
+    if (day.companyId !== companyId || day.date < start || day.date > end) continue;
+    for (const [source, pages] of Object.entries(day.bySource)) {
+      let map = groups.get(source);
+      if (!map) groups.set(source, (map = new Map()));
+      for (const [key, n] of Object.entries(pages)) map.set(key, (map.get(key) || 0) + (n || 0));
+    }
+  }
+  return [...groups.entries()]
+    .map(([source, map]) => {
+      const pages = [...map.entries()]
+        .map(([key, visits]) => ({ key, label: partnerLandingLabel(key), visits }))
+        .filter((p) => p.visits > 0)
+        .sort((a, b) => b.visits - a.visits || a.label.localeCompare(b.label, 'ko'));
+      return {
+        source,
+        label: homepageSourceLabel(source, channels),
+        visits: pages.reduce((sum, p) => sum + p.visits, 0),
+        pages,
+      };
+    })
+    .filter((g) => g.visits > 0)
+    .sort((a, b) => {
+      if (a.source === 'direct') return 1;
+      if (b.source === 'direct') return -1;
+      return b.visits - a.visits || a.label.localeCompare(b.label, 'ko');
+    });
 }

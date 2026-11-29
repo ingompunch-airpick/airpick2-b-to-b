@@ -618,6 +618,12 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // 업체 홈 처음 들어온 페이지 — recordVisit 함수만 쓴다. 조회는 본사 Admin만.
+    match /partnerHomepageStats/{companyId}/landings/{dayId} {
+      allow read: if isPlatformAdmin();
+      allow write: if false;
+    }
+
     // ── b2cShortPathStats (에어픽.kr/long1 등 짧은 경로 방문) ─────────────
     // B2C 공개 페이지 increment. 조회는 본사 Admin만. scopeId 고정 airpick.
     match /b2cShortPathStats/{scopeId}/days/{dayId} {
