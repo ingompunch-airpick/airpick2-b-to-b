@@ -2,7 +2,7 @@ import * as admin from 'firebase-admin';
 import { onRequest } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 import type { Request } from 'firebase-functions/v2/https';
-import { kstDay, parseVisitBody, type VisitBody } from './visitKeys';
+import { kstDay, parseFunnelBody, parseVisitBody, type FunnelBody, type VisitBody } from './visitKeys';
 
 /** 하루 문서 하나가 너무 커지지 않게 — 넘으면 이미 있는 키만 센다 */
 const MAX_SOURCES_PER_DAY = 70;
@@ -39,10 +39,40 @@ async function countVisit(base: string, visit: VisitBody) {
   });
 }
 
-function readVisit(req: Request): VisitBody | null {
+function readBody(req: Request): unknown {
   if (req.method !== 'POST') return null;
-  const raw = req.body && Object.keys(req.body).length ? req.body : req.rawBody?.toString('utf8');
-  return parseVisitBody(raw);
+  return req.body && Object.keys(req.body).length ? req.body : req.rawBody?.toString('utf8');
+}
+
+function readVisit(req: Request): VisitBody | null {
+  const raw = readBody(req);
+  return raw == null ? null : parseVisitBody(raw);
+}
+
+/** 하루 소스가 너무 많아지지 않게 — 넘으면 단계 합계만 센다 */
+const MAX_FUNNEL_SOURCES_PER_DAY = 60;
+
+/**
+ * 예약 창 단계 → b2cShortPathStats/airpick/funnel/{날짜}
+ * steps.{단계}, bySource.{경로}.{단계}, invalid.{칸}, auto.{단계}
+ */
+async function countFunnel(funnel: FunnelBody) {
+  const db = admin.firestore();
+  const ref = db.doc(`b2cShortPathStats/airpick/funnel/${kstDay()}`);
+  const inc = admin.firestore.FieldValue.increment(1);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const bySource = (snap.get('bySource') || {}) as Record<string, unknown>;
+    const sourceOk = funnel.source in bySource || Object.keys(bySource).length < MAX_FUNNEL_SOURCES_PER_DAY;
+    const patch: Record<string, unknown> = {
+      updatedAt: new Date().toISOString(),
+      steps: { [funnel.step]: inc },
+    };
+    if (sourceOk) patch.bySource = { [funnel.source]: { [funnel.step]: inc } };
+    if (funnel.fields.length) patch.invalid = Object.fromEntries(funnel.fields.map((f) => [f, inc]));
+    if (funnel.auto) patch.auto = { [funnel.step]: inc };
+    tx.set(ref, patch, { merge: true });
+  });
 }
 
 /**
@@ -54,6 +84,17 @@ function readVisit(req: Request): VisitBody | null {
 export const recordVisit = onRequest(
   { region: 'asia-northeast3', memory: '256MiB', timeoutSeconds: 10, maxInstances: 5 },
   async (req, res) => {
+    // 예약 창 단계 기록 (B2C bookingFunnel) — 방문 수에는 넣지 않는다
+    const funnel = parseFunnelBody(readBody(req));
+    if (funnel) {
+      try {
+        await countFunnel(funnel);
+      } catch (err) {
+        logger.warn('recordFunnel_failed', { err: String(err).slice(0, 200) });
+      }
+      res.status(204).end();
+      return;
+    }
     const visit = readVisit(req);
     // 업체 홈 기록(scope)은 recordPartnerVisit 만 받는다
     if (visit && !visit.scope) {

@@ -50,3 +50,21 @@ test('업체 홈 방문 (scope)', () => {
 test('KST 날짜', () => {
   assert.equal(kstDay(new Date('2026-11-29T15:30:00Z')), '2026-11-30');
 });
+
+test('예약 창 단계 기록 (funnel)', () => {
+  const { parseFunnelBody } = require('../lib/visits/visitKeys.js');
+  assert.deepEqual(
+    parseFunnelBody('{"kind":"funnel","step":"invalid","from":"chatgpt.com","fields":["tel","car_number","tel","phone_value"],"auto":true}'),
+    { step: 'invalid', source: 'chatgpt', fields: ['tel', 'car_number'], auto: true }
+  );
+  assert.deepEqual(parseFunnelBody({ kind: 'funnel', step: 'open' }), {
+    step: 'open',
+    source: 'direct',
+    fields: [],
+    auto: false,
+  });
+  assert.equal(parseFunnelBody({ kind: 'funnel', step: 'hack' }), null);
+  assert.equal(parseFunnelBody({ source: 'google', path: '/' }), null);
+  // 단계 기록은 source 가 없어서 방문으로 세지지 않는다
+  assert.equal(parseVisitBody({ kind: 'funnel', step: 'open', from: 'chatgpt' }), null);
+});

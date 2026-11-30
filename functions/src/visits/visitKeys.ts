@@ -95,3 +95,55 @@ export function parseVisitBody(body: unknown): VisitBody | null {
   if (kind === 'landing' && !landing) return null;
   return rawScope ? { source, landing, kind, scope: rawScope } : { source, landing, kind };
 }
+
+/** 예약 창 단계 — B2C src/lib/bookingFunnel.ts 와 같다 */
+const FUNNEL_STEPS = ['open', 'invalid', 'confirm', 'done', 'fail'] as const;
+export type FunnelStep = (typeof FUNNEL_STEPS)[number];
+
+/** 틀린 칸 이름 — B2C src/utils/bookingFormCheck.ts 와 같다 */
+const FUNNEL_FIELDS = new Set([
+  'name',
+  'tel',
+  'departure_airline',
+  'departure_flight',
+  'return_airline',
+  'return_flight',
+  'car_number',
+  'car_model',
+]);
+
+export type FunnelBody = {
+  step: FunnelStep;
+  /** 유입 경로 (방문 표와 같은 이름) */
+  source: string;
+  /** invalid 일 때 틀린 칸들 */
+  fields: string[];
+  /** 브라우저가 자동화 도구로 움직이는 중 (navigator.webdriver) */
+  auto: boolean;
+};
+
+/**
+ * 예약 창 단계 기록 본문. 유입 경로는 `from` 으로 온다 —
+ * `source` 로 보내면 예전 함수가 방문으로 세어 버리기 때문.
+ * 손님 값(이름·번호)은 받지 않는다.
+ */
+export function parseFunnelBody(body: unknown): FunnelBody | null {
+  let data: unknown = body;
+  if (typeof data === 'string') {
+    try {
+      data = JSON.parse(data);
+    } catch {
+      return null;
+    }
+  }
+  if (!data || typeof data !== 'object') return null;
+  const obj = data as Record<string, unknown>;
+  if (obj.kind !== 'funnel') return null;
+  const step = String(obj.step ?? '') as FunnelStep;
+  if (!FUNNEL_STEPS.includes(step)) return null;
+  const source = normalizeVisitSource(obj.from) || 'direct';
+  const fields = Array.isArray(obj.fields)
+    ? [...new Set(obj.fields.map((f) => String(f)).filter((f) => FUNNEL_FIELDS.has(f)))].slice(0, 8)
+    : [];
+  return { step, source, fields: step === 'invalid' ? fields : [], auto: obj.auto === true };
+}
