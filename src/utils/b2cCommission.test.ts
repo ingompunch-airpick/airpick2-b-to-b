@@ -129,3 +129,42 @@ test('월별 = 현장 결제 건, 반월 = 온라인 결제 건 (출고일 15일
     ['c']
   );
 });
+
+test('업체 행: 12월 건당은 부가세 더하고, 19.5%는 부가세 포함', () => {
+  // 12월 건당 2건(10,000 + 부가세 1,000) + 1월 19.5% 1건(40,000 → 7,800, 부가세 포함 709)
+  const rows = buildB2cCommissionRows(
+    [
+      booking({ id: 'a', createdAt: kst('2026-12-20T10:00'), arrivalDate: '2027-01-08' }),
+      booking({ id: 'b', createdAt: kst('2026-12-21T10:00'), arrivalDate: '2027-01-09', signupCouponWon: 5000 }),
+      booking({ id: 'c', arrivalDate: '2027-01-10' }),
+    ],
+    monthPeriod('2027-01')
+  );
+  assert.equal(rows.length, 1);
+  const r = rows[0];
+  assert.equal(r.feeWon, 17800);
+  assert.equal(r.flatFeeWon, 10000);
+  assert.equal(r.rateFeeWon, 7800);
+  assert.equal(r.chargeWon, 18800);
+  assert.equal(r.vatWon, 1000 + 709);
+  assert.equal(r.billWon, 18800 - 5000);
+  assert.equal(r.billReceivableWon, 13800);
+  assert.equal(r.partnerPayoutWon, 120000 - 18800);
+});
+
+test('업체 행: 쿠폰·포인트가 수수료(부가세 포함)보다 크면 에어픽이 줄 돈', () => {
+  const rows = buildB2cCommissionRows(
+    [
+      booking({
+        createdAt: kst('2026-12-20T10:00'),
+        arrivalDate: '2027-01-08',
+        signupCouponWon: 5000,
+        pointSpentWon: 2000,
+      }),
+    ],
+    monthPeriod('2027-01')
+  );
+  // 건당 5,000 + 부가세 500 − 7,000 = −1,500
+  assert.equal(rows[0].billWon, -1500);
+  assert.equal(rows[0].billPayableWon, 1500);
+});

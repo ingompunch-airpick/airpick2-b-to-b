@@ -656,6 +656,20 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // 본사 수수료 정산 — 업체별 청구·입금 확인 기록. 본사 관리자만.
+    match /hqSettlements/{docId} {
+      allow read: if isPlatformAdmin();
+      allow create, update: if isPlatformAdmin()
+        && docId.size() <= 160
+        && request.resource.data.keys().hasOnly([
+          'periodKey', 'companyId', 'billedAt', 'billedWon', 'paidAt', 'paidWon', 'updatedAt', 'updatedBy'
+        ])
+        && request.resource.data.periodKey is string
+        && request.resource.data.companyId is string
+        && docId == request.resource.data.periodKey + '__' + request.resource.data.companyId;
+      allow delete: if false;
+    }
+
     // 예약 창 단계 (열기·칸 오류·확인·완료·실패). Functions recordVisit 만 씀. 손님 값은 없음.
     match /b2cShortPathStats/{scopeId}/funnel/{dayId} {
       allow read: if isPlatformAdmin();

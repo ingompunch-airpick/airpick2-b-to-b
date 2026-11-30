@@ -156,6 +156,11 @@ export type HqTodayCompanyRow = {
   airpick: number;
   homepage: number;
   onsite: number;
+  /** 위 숫자 중 에어픽(B2C) 예약분 — 홈·현장 = 전체 − 에어픽 */
+  admittedAirpick: number;
+  exitedAirpick: number;
+  parkedAirpick: number;
+  salesAirpick: number;
 };
 
 function companyIdAndName(r: Reservation): { id: string; name: string } {
@@ -197,6 +202,10 @@ export function buildHqTodayCompanyRows(
     airpick: 0,
     homepage: 0,
     onsite: 0,
+    admittedAirpick: 0,
+    exitedAirpick: 0,
+    parkedAirpick: 0,
+    salesAirpick: 0,
   });
   const map = new Map<string, HqTodayCompanyRow>();
   for (const c of partnerDirectory(companies)) {
@@ -214,21 +223,30 @@ export function buildHqTodayCompanyRows(
   for (const r of reservations) {
     if (r.status === 'cancelled') continue;
     const row = ensure(r);
+    const src = resolveBookingSourceFromReservation(r);
+    const isApp = src === 'airpick-b2c';
     if (inRange(toKSTDateOnlyString(r.createdAt))) {
       row.received += 1;
-      const src = resolveBookingSourceFromReservation(r);
-      if (src === 'airpick-b2c') row.airpick += 1;
+      if (isApp) row.airpick += 1;
       else if (src === 'homepage') row.homepage += 1;
       else row.onsite += 1;
     }
     if (inRange(normalizeDateString(r.departureDate))) {
       row.sales += r.totalPrice || 0;
-      if (isAdmitted(r.status)) row.admitted += 1;
+      if (isApp) row.salesAirpick += r.totalPrice || 0;
+      if (isAdmitted(r.status)) {
+        row.admitted += 1;
+        if (isApp) row.admittedAirpick += 1;
+      }
     }
     if (inRange(exitDateYmd(r)) && r.status === 'completed_out') {
       row.exited += 1;
+      if (isApp) row.exitedAirpick += 1;
     }
-    if (isParked(r.status)) row.parked += 1;
+    if (isParked(r.status)) {
+      row.parked += 1;
+      if (isApp) row.parkedAirpick += 1;
+    }
   }
 
   return [...map.values()].sort((a, b) => {

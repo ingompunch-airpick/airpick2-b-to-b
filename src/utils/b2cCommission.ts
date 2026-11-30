@@ -17,7 +17,7 @@ export const B2C_COMMISSION_START_YMD = '2026-11-01';
 export const B2C_FLAT_FEE_LAST_YMD = '2026-12-31';
 /** 건당 고정 수수료 — 부가세 별도 */
 export const B2C_FLAT_FEE_WON = 5000;
-/** 기본 요율 — 부가세 별도 19.5%. 2027-01-01 접수분부터 */
+/** 기본 요율 — 19.5% (부가세 포함, 2026-12-01 대표 결정). 2027-01-01 접수분부터 */
 export const B2C_COMMISSION_RATE = 0.195;
 /**
  * 예전 입력 칸 기본값(15%). 업체 정보를 저장하면 자동으로 들어갔던 값이라
@@ -261,7 +261,25 @@ export type B2cCommissionTotals = {
   payableWon: number;
   /** 받을 돈 − 줄 돈 */
   netWon: number;
+  /**
+   * 업체 몫 — 업체 행·합계에서는 정가 − 부가세 포함 수수료 (계약서 제17조 ②).
+   * 예약 1건(computeCommission)에서는 부가세 전: 정가 − 수수료.
+   */
   partnerPayoutWon: number;
+  /** 12월 건당 수수료 합 (부가세 별도) */
+  flatFeeWon: number;
+  /** 요율 수수료 합 (부가세 포함) */
+  rateFeeWon: number;
+  /** 부가세를 더한 수수료 = 수수료 + 12월 건당분 부가세 (요율분은 이미 포함) */
+  chargeWon: number;
+  /** 수수료 안의 부가세 — 건당분은 10% 더함(원 미만 버림), 요율분은 포함액에서 나눔 */
+  vatWon: number;
+  /** 청구 합계 = 부가세 포함 수수료 − 쿠폰 − 포인트. 음수면 에어픽이 업체에 줄 돈 */
+  billWon: number;
+  /** 청구 합계가 양수일 때 (에어픽이 받을 돈, 부가세 포함) */
+  billReceivableWon: number;
+  /** 청구 합계가 음수일 때 양수로 (에어픽이 줄 돈) */
+  billPayableWon: number;
 };
 
 export type B2cCommissionCompanyRow = B2cCommissionTotals & {
@@ -284,7 +302,36 @@ function emptyTotals(): B2cCommissionTotals {
     payableWon: 0,
     netWon: 0,
     partnerPayoutWon: 0,
+    flatFeeWon: 0,
+    rateFeeWon: 0,
+    chargeWon: 0,
+    vatWon: 0,
+    billWon: 0,
+    billReceivableWon: 0,
+    billPayableWon: 0,
   };
+}
+
+/** 부가세 별도 금액의 부가세 — 10%, 원 미만 버림 (12월 건당 수수료) */
+export function commissionVatWon(feeWon: number): number {
+  return Math.floor(Math.max(0, feeWon) / 10);
+}
+
+/** 부가세 포함 금액 안의 부가세 — 포함액 − 공급가액(포함액 ÷ 1.1, 반올림) (요율 수수료) */
+export function includedVatWon(grossWon: number): number {
+  const g = Math.max(0, grossWon);
+  return g - Math.round(g / 1.1);
+}
+
+/** 업체 행 마무리 — 세금계산서 한 장(업체·기간) 기준 부가세·청구 합계·업체 몫 */
+function finalizeCompanyRow(row: B2cCommissionTotals): void {
+  const flatVat = commissionVatWon(row.flatFeeWon);
+  row.chargeWon = row.feeWon + flatVat;
+  row.vatWon = flatVat + includedVatWon(row.rateFeeWon);
+  row.billWon = row.chargeWon - row.couponWon - row.pointWon;
+  row.billReceivableWon = Math.max(0, row.billWon);
+  row.billPayableWon = Math.max(0, -row.billWon);
+  row.partnerPayoutWon = Math.max(0, row.listRevenue - row.chargeWon);
 }
 
 function addBreakdown(acc: B2cCommissionTotals, c: CommissionBreakdown): void {
@@ -293,6 +340,8 @@ function addBreakdown(acc: B2cCommissionTotals, c: CommissionBreakdown): void {
   else acc.rateCount += 1;
   acc.listRevenue += c.baseWon;
   acc.feeWon += c.feeWon;
+  if (c.kind === 'flat') acc.flatFeeWon += c.feeWon;
+  else acc.rateFeeWon += c.feeWon;
   acc.couponWon += c.couponWon;
   acc.pointWon += c.pointWon;
   acc.receivableWon += c.receivableWon;
@@ -331,6 +380,8 @@ export function buildB2cCommissionRows(
     addBreakdown(row, computeCommission(r, rate));
   }
 
+  for (const row of map.values()) finalizeCompanyRow(row);
+
   return [...map.values()]
     .filter((r) => r.count > 0)
     .sort(
@@ -353,6 +404,13 @@ export function sumB2cCommissionRows(rows: B2cCommissionCompanyRow[]): B2cCommis
     acc.payableWon += r.payableWon;
     acc.netWon += r.netWon;
     acc.partnerPayoutWon += r.partnerPayoutWon;
+    acc.flatFeeWon += r.flatFeeWon;
+    acc.rateFeeWon += r.rateFeeWon;
+    acc.chargeWon += r.chargeWon;
+    acc.vatWon += r.vatWon;
+    acc.billWon += r.billWon;
+    acc.billReceivableWon += r.billReceivableWon;
+    acc.billPayableWon += r.billPayableWon;
   }
   return acc;
 }

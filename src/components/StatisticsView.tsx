@@ -29,7 +29,7 @@ import {
   statusToLabel,
 } from '../utils/reservationStatus';
 import { normalizeDateString } from '../utils/reservationNormalize';
-import { getKSTDateOnlyString, kstBusinessDay, shiftYmd, toKSTDateOnlyString } from '../utils/kstDate';
+import { getKSTDateOnlyString, shiftYmd, toKSTDateOnlyString } from '../utils/kstDate';
 import {
   companyMonthSnapshotId,
   fetchCompanyMonthSnapshot,
@@ -142,12 +142,29 @@ interface StatisticsViewProps {
   onEditReservation?: (res: Reservation) => void;
 }
 
-/** 본사 현황 표 칸 — 예약 경로별 */
-const HQ_SOURCE_COLS = [
-  { key: 'airpick-b2c', label: '에어픽', tone: 'text-fuchsia-300' },
-  { key: 'homepage', label: '홈페이지', tone: 'text-sky-300' },
-  { key: 'b2b', label: '현장', tone: 'text-amber-300' },
-] as const;
+/** 숫자 아래 「에어픽 N · 홈·현장 M」 — 좁은 칸이면 두 줄 */
+function SourceSplit({
+  airpick,
+  other,
+  money,
+  stacked,
+}: {
+  airpick: number;
+  other: number;
+  money?: boolean;
+  stacked?: boolean;
+}) {
+  const fmt = (n: number) => (money ? `${n.toLocaleString()}원` : n.toLocaleString());
+  return (
+    <span
+      className={`text-[12px] font-bold font-mono ${stacked ? 'flex flex-col leading-tight mt-0.5' : 'block'}`}
+    >
+      <span className={airpick > 0 ? 'text-fuchsia-300' : 'text-zinc-600'}>에어픽 {fmt(airpick)}</span>
+      {stacked ? null : <span className="text-zinc-600"> · </span>}
+      <span className={other > 0 ? 'text-sky-300' : 'text-zinc-600'}>홈·현장 {fmt(other)}</span>
+    </span>
+  );
+}
 
 export default function StatisticsView({ 
   reservations = [], 
@@ -206,9 +223,9 @@ export default function StatisticsView({
   const [todayStr, setTodayStr] = useState(() => getKSTDateString());
   /** CRM 조회일 — 기본 오늘, 사용자가 다른 날 선택 가능 */
   const [crmDate, setCrmDate] = useState(() => getKSTDateString());
-  /** 본사 「현황」 기간 — 기본은 영업일 하루(새벽 5시 전에는 전날). 하루·기간 모두 */
+  /** 본사 「현황」 기간 — 기본은 오늘 하루(자정에 날이 바뀜, 업체 앱과 같게). 하루·기간 모두 */
   const [hqRange, setHqRange] = useState(() => {
-    const d = kstBusinessDay();
+    const d = getKSTDateOnlyString();
     return { from: d, to: d };
   });
   const hqDayDefaultRef = useRef(hqRange.from);
@@ -227,7 +244,7 @@ export default function StatisticsView({
   // 본사 일별: 기본 날짜(영업일)가 바뀌면, 그 날을 보고 있을 때만 따라간다 — 지난 날을 보는 중이면 유지
   useEffect(() => {
     const id = setInterval(() => {
-      const next = kstBusinessDay();
+      const next = getKSTDateOnlyString();
       const prevDefault = hqDayDefaultRef.current;
       if (next === prevDefault) return;
       hqDayDefaultRef.current = next;
@@ -416,7 +433,7 @@ export default function StatisticsView({
     const hqTo = hqRange.to;
     const hqInRange = (ymd: string) => !!ymd && ymd >= hqFrom && ymd <= hqTo;
     const hqIsSingleDay = hqFrom === hqTo;
-    const hqBusinessDay = hqDayDefaultRef.current;
+    const hqDefaultDay = hqDayDefaultRef.current;
 
     // 기간에 오늘 이후가 있으면: 아직 안 들어온·안 나간 예정 대수
     const hqPlannedIn = masterActiveRes.filter((r) => {
@@ -431,7 +448,7 @@ export default function StatisticsView({
     /** 오늘(또는 새벽 영업일)이 들어간 기간일 때만 「주차중」 같은 지금 숫자를 보여준다 */
     const hqDayIsLive =
       (hqFrom <= todayStr && hqTo >= todayStr) ||
-      (hqFrom <= hqBusinessDay && hqTo >= hqBusinessDay);
+      (hqFrom <= hqDefaultDay && hqTo >= hqDefaultDay);
     const hqDayLabel = hqIsSingleDay
       ? hqFrom === todayStr
         ? '오늘'
@@ -464,44 +481,32 @@ export default function StatisticsView({
             );
     const hqTodayFocusRows = hqTodayFocusAll.slice(0, HQ_FOCUS_MAX);
 
-    // 경로별(에어픽·홈페이지·현장) 표 — 합계는 세 칸을 더한 값
-    type HqSrcKey = (typeof HQ_SOURCE_COLS)[number]['key'];
-    const hqZero = (): Record<HqSrcKey, number> => ({ 'airpick-b2c': 0, homepage: 0, b2b: 0 });
-    const hqBySource = {
-      received: hqZero(),
-      admitted: hqZero(),
-      exited: hqZero(),
-      parked: hqZero(),
-      sales: hqZero(),
-    };
-    for (const r of masterActiveRes) {
-      const raw = resolveBookingSourceFromReservation(r);
-      const src: HqSrcKey = raw === 'airpick-b2c' ? 'airpick-b2c' : raw === 'homepage' ? 'homepage' : 'b2b';
-      const dep = normalizeDateString(r.departureDate);
-      if (hqInRange(toKSTDateOnlyString(r.createdAt))) hqBySource.received[src] += 1;
-      if (hqInRange(dep)) {
-        hqBySource.sales[src] += r.totalPrice || 0;
-        if (isAdmitted(r.status)) hqBySource.admitted[src] += 1;
-      }
-      if (hqInRange(exitDateYmd(r)) && r.status === 'completed_out') hqBySource.exited[src] += 1;
-      if (isParked(r.status)) hqBySource.parked[src] += 1;
-    }
-    const hqSourceTableRows: {
-      label: string;
-      values: Record<HqSrcKey, number> | null;
-      money?: boolean;
-    }[] = [
-      { label: hqIsSingleDay ? '당일 예약' : '예약', values: hqBySource.received },
-      { label: '입차', values: hqBySource.admitted },
-      { label: '출차', values: hqBySource.exited },
-      { label: '주차중', values: hqDayIsLive ? hqBySource.parked : null },
-      { label: '매출', values: hqBySource.sales, money: true },
+    // 위 카드 = 업체 행 합. 각 숫자 아래 에어픽 / 홈·현장 나눠 보기
+    const hqSum = (pick: (r: (typeof hqTodayCompanyRows)[number]) => number) =>
+      hqTodayCompanyRows.reduce((acc, r) => acc + pick(r), 0);
+    const hqSummaryCards: { label: string; unit: string; total: number | null; airpick: number }[] = [
+      {
+        label: hqIsSingleDay ? '당일 예약' : '예약 (접수일)',
+        unit: '건',
+        total: hqSum((r) => r.received),
+        airpick: hqSum((r) => r.airpick),
+      },
+      { label: '입차', unit: '대', total: hqSum((r) => r.admitted), airpick: hqSum((r) => r.admittedAirpick) },
+      { label: '출차', unit: '대', total: hqSum((r) => r.exited), airpick: hqSum((r) => r.exitedAirpick) },
+      {
+        label: '주차중 (지금)',
+        unit: '대',
+        total: hqDayIsLive ? hqSum((r) => r.parked) : null,
+        airpick: hqSum((r) => r.parkedAirpick),
+      },
     ];
+    const hqSalesTotal = hqSum((r) => r.sales);
+    const hqSalesAirpick = hqSum((r) => r.salesAirpick);
 
     const hqMaxYmd = hqMonthEnd(todayStr);
     const hqMinYmd = shiftYmd(todayStr, -365);
     const hqPresets: HqRangePreset[] = [
-      { id: 'today', label: '일별', from: hqBusinessDay, to: hqBusinessDay },
+      { id: 'today', label: '일별', from: hqDefaultDay, to: hqDefaultDay },
       { id: 'month', label: '이번 달', from: `${todayStr.slice(0, 7)}-01`, to: hqMaxYmd },
     ];
     /** 한 번에 최대 93일 — 길게 고르면 끝 날짜 기준으로 줄인다 */
@@ -562,45 +567,30 @@ export default function StatisticsView({
         {hqTab === 'today' && (
           <div className="space-y-3">
             {hqDayPicker}
-            {hqIsSingleDay && hqFrom === hqBusinessDay && hqBusinessDay !== todayStr ? (
-              <p className="px-1 text-[13px] font-bold text-zinc-500">
-                새벽 5시 전이라 어제 영업을 보여줘요. 5시가 지나면 오늘로 넘어가요.
-              </p>
-            ) : null}
-            <div className="bg-[#121214] border border-neutral-800/80 rounded-2xl px-4 py-3.5 space-y-2.5">
-              <div className="grid grid-cols-[4.25rem_repeat(4,minmax(0,1fr))] items-center gap-x-2 gap-y-2.5">
-                <span className="text-[13px] text-zinc-500 font-bold">{hqDayLabel}</span>
-                {HQ_SOURCE_COLS.map((c) => (
-                  <span key={c.key} className={`text-right text-[13px] font-black ${c.tone}`}>
-                    {c.label}
+            <div className="grid grid-cols-2 gap-2.5">
+              {hqSummaryCards.map((card) => (
+                <div
+                  key={card.label}
+                  className="bg-[#121214] border border-neutral-800/80 rounded-2xl px-4 py-3.5"
+                >
+                  <span className="text-[13px] text-zinc-500 font-bold block">{card.label}</span>
+                  <span className="text-xl font-black text-amber-400 font-mono tracking-tight">
+                    {card.total == null ? '—' : `${card.total.toLocaleString()}${card.unit}`}
                   </span>
-                ))}
-                <span className="text-right text-[13px] font-black text-white">합계</span>
-                {hqSourceTableRows.map((row) => (
-                  <React.Fragment key={row.label}>
-                    <span className="text-[13px] text-zinc-400 font-bold">{row.label}</span>
-                    {HQ_SOURCE_COLS.map((c) => (
-                      <span
-                        key={c.key}
-                        className={`text-right font-mono tabular-nums font-black ${
-                          row.money ? 'text-[12px]' : 'text-[15px]'
-                        } ${row.values == null || row.values[c.key] === 0 ? 'text-zinc-600' : 'text-zinc-200'}`}
-                      >
-                        {row.values == null ? '—' : row.values[c.key].toLocaleString()}
-                      </span>
-                    ))}
-                    <span
-                      className={`text-right font-mono tabular-nums font-black ${
-                        row.money ? 'text-[12px] text-white' : 'text-[16px] text-amber-400'
-                      }`}
-                    >
-                      {row.values == null
-                        ? '—'
-                        : HQ_SOURCE_COLS.reduce((sum, c) => sum + row.values![c.key], 0).toLocaleString()}
-                    </span>
-                  </React.Fragment>
-                ))}
+                  {card.total != null ? (
+                    <SourceSplit airpick={card.airpick} other={card.total - card.airpick} />
+                  ) : null}
+                </div>
+              ))}
+            </div>
+            <div className="bg-[#121214] border border-neutral-800/80 rounded-2xl px-4 py-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] text-zinc-500 font-bold">{hqDayLabel} 매출 · 입고일 기준</span>
+                <span className="text-lg font-black text-white font-mono">
+                  {hqSalesTotal.toLocaleString()}원
+                </span>
               </div>
+              <SourceSplit airpick={hqSalesAirpick} other={hqSalesTotal - hqSalesAirpick} money />
               {hqPlannedIn > 0 || hqPlannedOut > 0 ? (
                 <p className="text-[13px] font-bold text-amber-300/80">
                   앞으로 입차 예정 {hqPlannedIn}대 · 출차 예정 {hqPlannedOut}대
@@ -628,10 +618,14 @@ export default function StatisticsView({
                 {hqTodayCompanyRows.map((row) => {
                   const open = hqTodayFocusId === row.id;
                   const metrics = [
-                    { label: hqIsSingleDay ? '당일 예약' : '예약', value: row.received },
-                    { label: '입차', value: row.admitted },
-                    { label: '출차', value: row.exited },
-                    { label: '주차중', value: hqDayIsLive ? row.parked : null },
+                    { label: hqIsSingleDay ? '당일 예약' : '예약', value: row.received, app: row.airpick },
+                    { label: '입차', value: row.admitted, app: row.admittedAirpick },
+                    { label: '출차', value: row.exited, app: row.exitedAirpick },
+                    {
+                      label: '주차중',
+                      value: hqDayIsLive ? row.parked : null,
+                      app: row.parkedAirpick,
+                    },
                   ];
                   return (
                     <div
@@ -658,9 +652,6 @@ export default function StatisticsView({
                           {row.sales.toLocaleString()}원
                         </span>
                       </button>
-                      <p className="text-[13px] text-zinc-500 font-bold">
-                        접수 앱 {row.airpick} · 홈 {row.homepage} · 현장 {row.onsite}
-                      </p>
                       {(() => {
                         const mix = hqRangeMix.get(row.id);
                         const newC = mix?.newCustomers ?? 0;
@@ -692,6 +683,9 @@ export default function StatisticsView({
                             >
                               {m.value ?? '—'}
                             </span>
+                            {m.value != null ? (
+                              <SourceSplit airpick={m.app} other={m.value - m.app} stacked />
+                            ) : null}
                           </div>
                         ))}
                       </div>
