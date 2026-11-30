@@ -89,12 +89,14 @@ export function aggregateHomepageBookings(
     period: HomepageBookingPeriod;
     monthPrefix: string;
     todayYmd?: string;
+    /** period=range 일 때 시작 날짜 */
+    fromYmd?: string;
     companies?: Company[];
   }
 ): HomepageBookingStats {
   const todayYmd = opts.todayYmd || getKSTDateOnlyString();
   const companies = opts.companies || [];
-  const { fromYmd, toYmd } = shortPathRange(opts.period, opts.monthPrefix, todayYmd);
+  const { fromYmd, toYmd } = shortPathRange(opts.period, opts.monthPrefix, todayYmd, opts.fromYmd);
 
   /** companyId → linkKey → { label, count } */
   const nested = new Map<string, Map<string, { label: string; count: number }>>();

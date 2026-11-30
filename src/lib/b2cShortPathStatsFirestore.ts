@@ -61,13 +61,14 @@ export function sumB2cShortPathVisits(
   days: B2cShortPathDayStat[],
   period: ShortPathPeriod,
   monthPrefix: string,
-  todayYmd = getKSTDateOnlyString()
+  todayYmd = getKSTDateOnlyString(),
+  rangeFromYmd?: string
 ): {
   pageViews: number;
   bySource: Record<string, number>;
   byNQuery: Record<string, number>;
 } {
-  const { fromYmd, toYmd } = shortPathRange(period, monthPrefix, todayYmd);
+  const { fromYmd, toYmd } = shortPathRange(period, monthPrefix, todayYmd, rangeFromYmd);
   const bySource: Record<string, number> = {};
   const byNQuery: Record<string, number> = {};
   let pageViews = 0;

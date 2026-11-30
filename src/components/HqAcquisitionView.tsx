@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useReservationRange, rangeAroundToday, monthRange } from '../contexts/ReservationRangeContext';
+import { useReservationRange } from '../contexts/ReservationRangeContext';
 import type { Company, Reservation } from '../types';
 import { adminUpsertCompany } from '../lib/adminCompanyApi';
 import {
@@ -30,18 +30,37 @@ import {
 import HqAirpickShortPaths from './HqAirpickShortPaths';
 import type { ShortPathPeriod } from '../utils/airpickShortPathStats';
 
-const PERIODS: { id: ShortPathPeriod; label: string }[] = [
-  { id: 'last7', label: '최근 7일' },
-  { id: 'month', label: '이번 달' },
-  { id: 'day', label: '일별' },
-];
-
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
 function dayLabel(ymd: string): string {
   const [y, m, d] = ymd.split('-').map(Number);
   const w = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
   return `${m}/${d} (${w})`;
+}
+
+/** 두 날짜 사이 일수 (같은 날 = 1) */
+function spanDays(fromYmd: string, toYmd: string): number {
+  const a = Date.parse(`${fromYmd}T00:00:00Z`);
+  const b = Date.parse(`${toYmd}T00:00:00Z`);
+  return Math.round((b - a) / 86_400_000) + 1;
+}
+
+function monthEnd(ymd: string): string {
+  const [y, m] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+}
+
+type RangePreset = { id: string; label: string; from: string; to: string };
+
+function rangePresets(today: string): RangePreset[] {
+  const prev = shiftYmd(`${today.slice(0, 7)}-01`, -1);
+  return [
+    { id: 'today', label: '오늘', from: today, to: today },
+    { id: 'yesterday', label: '어제', from: shiftYmd(today, -1), to: shiftYmd(today, -1) },
+    { id: 'last7', label: '최근 7일', from: shiftYmd(today, -6), to: today },
+    { id: 'month', label: '이번 달', from: `${today.slice(0, 7)}-01`, to: today },
+    { id: 'prevMonth', label: '지난달', from: `${prev.slice(0, 7)}-01`, to: prev },
+  ];
 }
 
 const NAME_FALLBACK: Record<string, string> = {
@@ -57,11 +76,6 @@ function companyLabel(companyId: string, companies: Company[]): string {
   const named = formatPartnerDisplayName(found?.name, companyId);
   if (named && named !== companyId) return named;
   return NAME_FALLBACK[companyId] || named || companyId;
-}
-
-function shortDate(ymd: string): string {
-  const [, month, day] = ymd.split('-');
-  return `${Number(month)}/${Number(day)}`;
 }
 
 type MergedLink = {
@@ -416,19 +430,30 @@ export default function HqAcquisitionView({
 }) {
   const today = getKSTDateOnlyString();
   const monthPrefix = today.slice(0, 7);
-  const [period, setPeriod] = useState<ShortPathPeriod>('month');
-  /** 일별에서 고른 날 — 불러온 방문 기록(지난달 1일~오늘) 안에서만 */
-  const [dayYmd, setDayYmd] = useState(today);
-  const minDayYmd = homepageVisitRange(today, 'prevMonth').start;
-  {
-    const [af, at] =
-      period === 'last7'
-        ? rangeAroundToday(today, 7)
-        : period === 'day'
-          ? monthRange(dayYmd.slice(0, 7), 0)
-          : monthRange(monthPrefix, 0);
-    useReservationRange(af, at);
-  }
+  /** 고른 기간 — 하루면 시작=끝. 방문 기록을 불러온 지난달 1일~오늘 안에서만 */
+  const minYmd = homepageVisitRange(today, 'prevMonth').start;
+  const [fromYmd, setFromYmd] = useState(`${monthPrefix}-01`);
+  const [toYmd, setToYmd] = useState(today);
+  const presets = useMemo(() => rangePresets(today), [today]);
+  const clampYmd = (v: string) => (v < minYmd ? minYmd : v > today ? today : v);
+  const setRange = (from: string, to: string) => {
+    const a = clampYmd(from);
+    const b = clampYmd(to);
+    setFromYmd(a <= b ? a : b);
+    setToYmd(a <= b ? b : a);
+  };
+  const span = spanDays(fromYmd, toYmd);
+  /** ◀ ▶ — 같은 길이만큼 앞뒤로 */
+  const shiftRange = (dir: -1 | 1) => {
+    const from = shiftYmd(fromYmd, dir * span);
+    const to = shiftYmd(toYmd, dir * span);
+    if (from < minYmd || to > today) return;
+    setFromYmd(from);
+    setToYmd(to);
+  };
+  const period: ShortPathPeriod = 'range';
+  // 예약은 입고일 기준으로 불러온다 — 고른 기간이 걸친 달 전체 (이전 「이번 달」과 같은 범위)
+  useReservationRange(`${fromYmd.slice(0, 7)}-01`, monthEnd(toYmd));
   const [days, setDays] = useState<HomepageDayStat[] | null>(null);
   const [landingDays, setLandingDays] = useState<HomepageLandingDay[]>([]);
   const [error, setError] = useState('');
@@ -436,10 +461,7 @@ export default function HqAcquisitionView({
   const [savingId, setSavingId] = useState('');
   const [saveError, setSaveError] = useState<Record<string, string>>({});
 
-  const range =
-    period === 'day'
-      ? { start: dayYmd, end: dayYmd }
-      : homepageVisitRange(today, period === 'last7' ? 'week' : 'month');
+  const range = { start: fromYmd, end: toYmd };
   const statsCompanyIds = useMemo(() => homepageStatsCompanyIds(companies), [companies]);
 
   useEffect(() => {
@@ -470,10 +492,11 @@ export default function HqAcquisitionView({
       aggregateHomepageBookings(reservations, {
         period,
         monthPrefix,
-        todayYmd: period === 'day' ? dayYmd : today,
+        todayYmd: toYmd,
+        fromYmd,
         companies,
       }),
-    [reservations, period, monthPrefix, today, dayYmd, companies]
+    [reservations, period, monthPrefix, fromYmd, toYmd, companies]
   );
 
   const bookingByCompany = useMemo(() => {
@@ -547,70 +570,72 @@ export default function HqAcquisitionView({
 
   return (
     <div className="space-y-4">
-      <div className="flex p-1 bg-[#1C1C1E] rounded-xl border border-neutral-800/40 select-none">
-        {PERIODS.map((item) => (
+      <div className="space-y-2">
+        <div className="flex flex-wrap gap-1.5 select-none">
+          {presets.map((p) => {
+            const active = p.from === fromYmd && p.to === toYmd;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                disabled={p.from < minYmd}
+                onClick={() => setRange(p.from, p.to)}
+                className={`px-3 py-1.5 rounded-lg text-[13px] font-black border transition-all disabled:opacity-30 ${
+                  active
+                    ? 'bg-amber-500 text-neutral-950 border-amber-500'
+                    : 'bg-[#1C1C1E] text-zinc-400 border-neutral-800 hover:text-white'
+                }`}
+              >
+                {p.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-1.5">
           <button
-            key={item.id}
             type="button"
-            onClick={() => setPeriod(item.id)}
-            className={`flex-1 py-2 rounded-lg text-[13px] font-black transition-all ${
-              period === item.id ? 'bg-neutral-800 text-white' : 'text-zinc-500 hover:text-white'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-      {period === 'day' ? (
-        <div className="flex items-center gap-2 px-1">
-          <button
-            type="button"
-            aria-label="전날"
-            disabled={dayYmd <= minDayYmd}
-            onClick={() => setDayYmd((d) => shiftYmd(d, -1))}
-            className="px-3 py-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-[13px] font-black text-zinc-200 disabled:opacity-30"
+            aria-label="이전 기간"
+            disabled={shiftYmd(fromYmd, -span) < minYmd}
+            onClick={() => shiftRange(-1)}
+            className="shrink-0 px-2.5 py-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-[13px] font-black text-zinc-200 disabled:opacity-30"
           >
             ◀
           </button>
           <input
             type="date"
-            value={dayYmd}
-            min={minDayYmd}
+            value={fromYmd}
+            min={minYmd}
             max={today}
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v && v >= minDayYmd && v <= today) setDayYmd(v);
-            }}
-            aria-label="날짜 고르기"
-            className="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-[13px] font-black text-white text-center [color-scheme:dark]"
+            onChange={(e) => e.target.value && setRange(e.target.value, toYmd)}
+            aria-label="시작 날짜"
+            className="flex-1 min-w-0 px-1.5 py-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-[13px] font-black text-white text-center [color-scheme:dark]"
+          />
+          <span className="shrink-0 text-zinc-500 font-black">~</span>
+          <input
+            type="date"
+            value={toYmd}
+            min={minYmd}
+            max={today}
+            onChange={(e) => e.target.value && setRange(fromYmd, e.target.value)}
+            aria-label="끝 날짜"
+            className="flex-1 min-w-0 px-1.5 py-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-[13px] font-black text-white text-center [color-scheme:dark]"
           />
           <button
             type="button"
-            aria-label="다음 날"
-            disabled={dayYmd >= today}
-            onClick={() => setDayYmd((d) => shiftYmd(d, 1))}
-            className="px-3 py-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-[13px] font-black text-zinc-200 disabled:opacity-30"
+            aria-label="다음 기간"
+            disabled={shiftYmd(toYmd, span) > today}
+            onClick={() => shiftRange(1)}
+            className="shrink-0 px-2.5 py-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-[13px] font-black text-zinc-200 disabled:opacity-30"
           >
             ▶
           </button>
-          <button
-            type="button"
-            disabled={dayYmd === today}
-            onClick={() => setDayYmd(today)}
-            className="px-2.5 py-1.5 rounded-lg text-[12px] font-black text-amber-400 border border-amber-500/25 bg-amber-500/10 disabled:opacity-30"
-          >
-            오늘
-          </button>
         </div>
-      ) : null}
-      {period === 'day' ? (
-        <p className="px-1 text-[13px] text-zinc-500 font-bold">{dayLabel(dayYmd)} 하루</p>
-      ) : (
         <p className="px-1 text-[13px] text-zinc-500 font-bold">
-          {shortDate(range.start)} – {shortDate(range.end)}
-          {period === 'last7' ? ' · 오늘 기준' : ''}
+          {fromYmd === toYmd
+            ? `${dayLabel(fromYmd)} 하루`
+            : `${dayLabel(fromYmd)} – ${dayLabel(toYmd)} · ${span}일`}
         </p>
-      )}
+      </div>
       {nonePathBookings > 0 ? (
         <p className="px-1 text-[13px] text-amber-400/90 font-bold">
           경로 없는 홈 예약 {nonePathBookings}건
@@ -621,7 +646,7 @@ export default function HqAcquisitionView({
         reservations={reservations}
         monthPrefix={monthPrefix}
         period={period}
-        dayYmd={dayYmd}
+        range={{ fromYmd, toYmd }}
         hidePeriodToggle
       />
 

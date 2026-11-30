@@ -7,8 +7,8 @@ import { isAirpickB2CBooking } from './bookingSource';
 import { getKSTDateOnlyString, shiftYmd, toKSTDateOnlyString } from './kstDate';
 import { isCancelled } from './reservationStatus';
 
-/** day = 하루 (todayYmd 자리에 고른 날짜를 넘긴다) */
-export type ShortPathPeriod = 'last7' | 'month' | 'day';
+/** range = 고른 기간 (fromYmd ~ todayYmd 자리의 끝 날짜). 하루면 둘이 같다 */
+export type ShortPathPeriod = 'last7' | 'month' | 'range';
 
 export const SHORT_PATH_NONE = '(경로 없음)';
 
@@ -108,10 +108,12 @@ export function shortPathLabel(source: string): string {
 export function shortPathRange(
   period: ShortPathPeriod,
   monthPrefix: string,
-  todayYmd = getKSTDateOnlyString()
+  todayYmd = getKSTDateOnlyString(),
+  rangeFromYmd?: string
 ): { fromYmd: string; toYmd: string } {
-  if (period === 'day') {
-    return { fromYmd: todayYmd, toYmd: todayYmd };
+  if (period === 'range') {
+    const from = rangeFromYmd && rangeFromYmd <= todayYmd ? rangeFromYmd : todayYmd;
+    return { fromYmd: from, toYmd: todayYmd };
   }
   if (period === 'last7') {
     return { fromYmd: shiftYmd(todayYmd, -6), toYmd: todayYmd };
@@ -135,12 +137,14 @@ export function aggregateAirpickShortPaths(
     period: ShortPathPeriod;
     monthPrefix: string;
     todayYmd?: string;
+    /** period=range 일 때 시작 날짜 */
+    fromYmd?: string;
     visitBySource?: Record<string, number>;
     visitTotal?: number;
   }
 ): ShortPathStats {
   const todayYmd = opts.todayYmd || getKSTDateOnlyString();
-  const { fromYmd, toYmd } = shortPathRange(opts.period, opts.monthPrefix, todayYmd);
+  const { fromYmd, toYmd } = shortPathRange(opts.period, opts.monthPrefix, todayYmd, opts.fromYmd);
   const visitBySource = mergeSourceCounts(opts.visitBySource || {});
   const counts = new Map<string, number>();
   let total = 0;
@@ -208,11 +212,13 @@ export function aggregatePowerLinkQueries(
     period: ShortPathPeriod;
     monthPrefix: string;
     todayYmd?: string;
+    /** period=range 일 때 시작 날짜 */
+    fromYmd?: string;
     visitByQuery?: Record<string, number>;
   }
 ): PowerLinkQueryRow[] {
   const todayYmd = opts.todayYmd || getKSTDateOnlyString();
-  const { fromYmd, toYmd } = shortPathRange(opts.period, opts.monthPrefix, todayYmd);
+  const { fromYmd, toYmd } = shortPathRange(opts.period, opts.monthPrefix, todayYmd, opts.fromYmd);
   const visitByQuery = opts.visitByQuery || {};
   const bookings = new Map<string, number>();
 
@@ -298,13 +304,15 @@ export function aggregateLandingPages(
     period: ShortPathPeriod;
     monthPrefix: string;
     todayYmd?: string;
+    /** period=range 일 때 시작 날짜 */
+    fromYmd?: string;
     landingDays: { date: string; bySource: Record<string, Record<string, number>> }[];
     maxGroups?: number;
     maxPages?: number;
   }
 ): LandingSourceGroup[] {
   const todayYmd = opts.todayYmd || getKSTDateOnlyString();
-  const { fromYmd, toYmd } = shortPathRange(opts.period, opts.monthPrefix, todayYmd);
+  const { fromYmd, toYmd } = shortPathRange(opts.period, opts.monthPrefix, todayYmd, opts.fromYmd);
   const groups = new Map<string, Map<string, { visits: number; bookings: number }>>();
   const cell = (source: string, key: string) => {
     let pages = groups.get(source);
