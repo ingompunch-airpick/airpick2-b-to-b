@@ -20,7 +20,6 @@ import {
   buildReceiptUrl,
   buildReviewUrl,
   resolveReceiptPathCode,
-  buildAgainUrl,
 } from './receiptUrl';
 import { renderTemplateBody } from './ncpTemplates';
 import {
@@ -93,17 +92,8 @@ function resolveAlimtalkButtons(
   reservation: ReservationSnapshot
 ): AlimtalkButton[] | null {
   if (eventType === 'cancel') {
-    // 콘솔 버튼: https://www.에어픽.kr/again/#{검색}
-    const againUrl = buildAgainUrl(reservation);
-    return [
-      {
-        ordering: 1,
-        type: 'WL',
-        name: '다른 업체 보기',
-        linkMo: againUrl,
-        linkPc: againUrl,
-      },
-    ];
+    // 버튼 없음 — 「다른 업체 보기」는 광고성이라 카카오 검수 반려(2026-11-30). 다시 예약 안내는 브랜드메시지로.
+    return null;
   }
 
   if (eventType === 'checkout') {
@@ -380,7 +370,8 @@ async function sendEventsForReservation(args: {
         : undefined
       : resolveAlimtalkButtons(eventType, reservationForSend) || undefined;
 
-    if (!partnerTemplate && (!buttons || buttons.length === 0)) {
+    // 취소 알림톡은 버튼 없는 템플릿 — 버튼이 없어도 보낸다
+    if (!partnerTemplate && eventType !== 'cancel' && (!buttons || buttons.length === 0)) {
       console.warn('[alimtalk] skipped — button link empty', { reservationId, eventType });
       await markAlimtalkSent(reservationId, eventType, {
         templateCode,
