@@ -1,4 +1,5 @@
 ﻿import React, { useState, useEffect, useMemo } from 'react';
+import { displayBookingNo } from '../utils/bookingNo';
 import { 
   Settings, 
   ShieldCheck, 
@@ -169,8 +170,8 @@ export default function AdminReservationEditModal({
           {/* Reservation Header */}
           <div className="p-3.5 bg-neutral-950 border border-neutral-850 rounded-2xl flex items-center justify-between gap-3">
             <div className="space-y-0.5 min-w-0">
-              <span className="text-[13px] text-zinc-500 font-semibold block">접수 번호</span>
-              <span className="text-[13px] font-black text-white font-mono">{targetReservationForEdit.receiptCode || targetReservationForEdit.id}</span>
+              <span className="text-[13px] text-zinc-500 font-semibold block">{displayBookingNo(targetReservationForEdit) ? '예약번호' : '접수 번호'}</span>
+              <span className="text-[13px] font-black text-white font-mono">{displayBookingNo(targetReservationForEdit) || targetReservationForEdit.receiptCode || targetReservationForEdit.id}</span>
             </div>
             {operatorBrandLabel ? (
               <MetaField label="업체" value={operatorBrandLabel} className="shrink-0 text-right" />

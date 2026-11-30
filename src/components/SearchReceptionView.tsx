@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { displayBookingNo } from '../utils/bookingNo';
 import { useReservationRange, rangeAroundToday } from '../contexts/ReservationRangeContext';
 import { 
   ArrowLeft,
@@ -710,7 +711,7 @@ export default function SearchReceptionView({
               <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500" />
               <input 
                 type="text"
-                placeholder="고객명, 예약번호, 또는 차량 뒷자리로 검색..."
+                placeholder="고객명, 차량 뒷자리, 연락처, 예약번호(AP-…)"
                 value={receptionSearchText}
                 onChange={e => setReceptionSearchText(e.target.value)}
                 className="w-full pl-10 pr-4 py-3 bg-neutral-900 border border-neutral-850 rounded-2xl text-[13px] sm:text-[13px] font-bold text-white focus:outline-none focus:border-amber-500 placeholder-zinc-650"
@@ -754,7 +755,7 @@ export default function SearchReceptionView({
                   <div className="bg-neutral-900/50 p-10 rounded-3xl border border-neutral-850 text-center space-y-2">
                     <Search size={22} className="mx-auto text-zinc-500 mb-1" />
                     <p className="text-[13px] text-white font-black">검색된 일치 차량 정보가 존재하지 않습니다.</p>
-                    <p className="text-[13px] text-zinc-500">고객명, 정확한 차량번호 또는 연락처 뒷자리를 다시 확인해 주십시오.</p>
+                    <p className="text-[13px] text-zinc-500">고객명, 차량번호, 연락처 뒷자리 또는 예약번호(AP-MMDD-XXXX)를 다시 확인해 주십시오.</p>
                   </div>
                 );
               }
@@ -1325,8 +1326,8 @@ export default function SearchReceptionView({
             <div className="overflow-y-auto p-5 flex-1 space-y-4 text-[13px] font-sans">
               <div className="p-3 bg-neutral-950 border border-neutral-850/60 rounded-2xl flex items-center justify-between font-sans">
                 <div>
-                  <span className="text-[13px] text-zinc-500 block">고객 고유 예약 코드</span>
-                  <span className="text-[13px] font-black text-white font-mono">{editingSearchedRes.receiptCode || editingSearchedRes.id}</span>
+                  <span className="text-[13px] text-zinc-500 block">{displayBookingNo(editingSearchedRes) ? '예약번호' : '고객 고유 예약 코드'}</span>
+                  <span className="text-[13px] font-black text-white font-mono">{displayBookingNo(editingSearchedRes) || editingSearchedRes.receiptCode || editingSearchedRes.id}</span>
                   {(() => {
                     const source = resolveBookingSourceFromReservation(editingSearchedRes);
                     if (source !== 'airpick-b2c') return null;

@@ -1,4 +1,5 @@
 import { normalizePhoneDigits } from './phone';
+import { bookingNoMatches } from './bookingNo';
 
 /** 차량번호 검색용 — 공백·하이픈 제거 */
 export function normalizePlateForSearch(plate: string | undefined | null): string {
@@ -7,7 +8,7 @@ export function normalizePlateForSearch(plate: string | undefined | null): strin
     .replace(/[\s-]/g, '');
 }
 
-/** 예약 목록 검색 (이름·번호·전화·모델·영수증) */
+/** 예약 목록 검색 (이름·차량번호·전화·모델·영수증·예약번호 AP-MMDD-XXXX) */
 export function reservationMatchesKeyword(
   res: {
     userName?: string;
@@ -16,6 +17,7 @@ export function reservationMatchesKeyword(
     phone?: string;
     companyName?: string;
     receiptCode?: string;
+    bookingNo?: string;
   },
   keyword: string
 ): boolean {
@@ -28,6 +30,7 @@ export function reservationMatchesKeyword(
   if (res.carModel?.toLowerCase().includes(q)) return true;
   if (res.companyName?.toLowerCase().includes(q)) return true;
   if (res.receiptCode?.toLowerCase().includes(q)) return true;
+  if (bookingNoMatches(res.bookingNo, q)) return true;
 
   const plate = normalizePlateForSearch(res.carNumber);
   if (qPlate && plate.includes(qPlate)) return true;

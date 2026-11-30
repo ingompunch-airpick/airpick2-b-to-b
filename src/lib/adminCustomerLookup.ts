@@ -12,6 +12,7 @@ import type { CustomerVisitDoc } from './customerVisit';
 import type { Reservation } from '../types';
 import { formatPhoneDisplay, normalizePhoneDigits } from '../utils/phone';
 import { normalizeDocsArray } from '../utils/reservationNormalize';
+import { normalizeBookingNoInput } from '../utils/bookingNo';
 
 export type HqCustomerLookupResult = {
   phoneKey: string;
@@ -178,9 +179,49 @@ export async function lookupCustomerByCar(
   };
 }
 
-/** 전화(01…)면 전화, 아니면 차량번호 */
+/** 예약번호 AP-MMDD-XXXX 로 예약 1건 + 같은 손님 예약 */
+export async function lookupCustomerByBookingNo(
+  rawNo: string
+): Promise<HqCustomerLookupResult> {
+  await ensurePlatformAdminAuth();
+  const bookingNo = normalizeBookingNoInput(rawNo);
+  if (!bookingNo) throw new Error('예약번호를 확인해 주세요. (예: AP-1201-K7PQ)');
+
+  const snap = await getDocs(
+    query(collection(db, 'reservations'), where('bookingNo', '==', bookingNo))
+  );
+  const found: Reservation[] = [];
+  for (const d of snap.docs) {
+    const [row] = normalizeDocsArray([{ id: d.id, ...d.data() }]);
+    if (row?.id) found.push(row);
+  }
+  if (found.length === 0) {
+    return { phoneKey: '', phoneDisplay: `예약번호 ${bookingNo}`, customer: null, reservations: [] };
+  }
+
+  const firstPhone = normalizePhoneDigits(String(found[0]?.phone || ''));
+  if (firstPhone.length >= 10 && firstPhone.startsWith('01')) {
+    try {
+      const byPhone = await lookupCustomerByPhone(firstPhone);
+      const rest = byPhone.reservations.filter((r) => !found.some((f) => f.id === r.id));
+      // 찾은 예약을 맨 위에
+      return { ...byPhone, reservations: [...found, ...rest].slice(0, 50) };
+    } catch {
+      /* 전화 조회 실패 시 예약번호 결과만 */
+    }
+  }
+  return {
+    phoneKey: firstPhone,
+    phoneDisplay: firstPhone ? formatPhoneDisplay(firstPhone) : `예약번호 ${bookingNo}`,
+    customer: null,
+    reservations: found,
+  };
+}
+
+/** 예약번호(AP-…)면 예약번호, 전화(01…)면 전화, 아니면 차량번호 */
 export async function lookupHqCustomer(raw: string): Promise<HqCustomerLookupResult> {
   const trimmed = String(raw || '').trim();
+  if (normalizeBookingNoInput(trimmed)) return lookupCustomerByBookingNo(trimmed);
   const phoneDigits = normalizePhoneDigits(trimmed);
   if (phoneDigits.length >= 10 && phoneDigits.startsWith('01')) {
     return lookupCustomerByPhone(trimmed);

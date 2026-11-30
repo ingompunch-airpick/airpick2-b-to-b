@@ -715,6 +715,17 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ── hqInternal (본사 내부 설정 — 테스트 예약 가려낼 내부 전화번호) ──────
+    match /hqInternal/{docId} {
+      allow read: if isPlatformAdmin();
+      allow create, update: if isPlatformAdmin()
+        && docId == 'config'
+        && request.resource.data.keys().hasOnly(['phones', 'updatedAt', 'updatedBy'])
+        && request.resource.data.phones is list
+        && request.resource.data.phones.size() <= 30;
+      allow delete: if false;
+    }
+
     // ── appConfig (본사 설정) ────────────────────────────────────────────
     match /appConfig/{configId} {
       allow get: if isSignedIn();

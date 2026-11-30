@@ -461,6 +461,10 @@ export interface Reservation {
   receiptCode?: string; // e.g. "1770207629_BEIAKF"
   /** 홈페이지 예약 공개 접수증 조회용 토큰 */
   receiptToken?: string;
+  /** 손님용 예약번호 AP-MMDD-XXXX (에어픽 B2C 예약만) */
+  bookingNo?: string;
+  /** 에어픽 사이트를 내부 기기(?internal=1)에서 예약 — 본사 통계에서 뺀다 */
+  internalTest?: boolean;
   /**
    * 알림톡 버튼용 짧은 코드(≤14). 구형 32자 receiptToken 예약에만 부여.
    * 신규 예약은 receiptToken 자체가 12자라 불필요.

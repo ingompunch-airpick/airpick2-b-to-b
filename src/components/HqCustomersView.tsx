@@ -8,6 +8,7 @@ import {
 import { isAirpickHeadquarters } from '../constants/platform';
 import { statusToLabel } from '../utils/reservationStatus';
 import { formatPhoneDisplay } from '../utils/phone';
+import { displayBookingNo } from '../utils/bookingNo';
 function formatWhen(raw?: string): string {
   const t = String(raw || '').trim();
   if (!t) return '-';
@@ -90,7 +91,7 @@ export default function HqCustomersView({
               </span>
             </div>
             <p className="text-[13px] text-zinc-500 mt-0.5">
-              휴대폰 또는 차량번호 끝 4자리. 예약 내역은 앱에 유지됩니다.
+              휴대폰, 차량번호 끝 4자리, 또는 예약번호(AP-1201-K7PQ). 예약 내역은 앱에 유지됩니다.
             </p>
           </div>
         </div>
@@ -107,8 +108,8 @@ export default function HqCustomersView({
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="010-1234-5678 또는 3456"
-              inputMode="tel"
+              placeholder="010-1234-5678 · 3456 · AP-1201-K7PQ"
+              autoCapitalize="characters"
               className="w-full rounded-2xl border border-neutral-800 bg-[#1C1C1E] pl-9 pr-3 py-2.5 text-[15px] text-white placeholder:text-zinc-600 outline-none focus:border-emerald-500/40"
             />
           </div>
@@ -230,7 +231,11 @@ export default function HqCustomersView({
                   </p>
                   <div className="flex items-center gap-2">
                     <p className="text-[13px] text-zinc-600 font-mono truncate mr-auto">
-                      {res.id}
+                      {displayBookingNo(res) ? (
+                        <span className="text-zinc-300 font-bold">{displayBookingNo(res)}</span>
+                      ) : (
+                        res.id
+                      )}
                     </p>
                     {onOpenReservation && (
                       <button

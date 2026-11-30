@@ -1,3 +1,7 @@
+import { reservationMatchesKeyword } from '../utils/reservationSearch';
+import { internalPhoneSet, internalTestReason } from '../utils/internalTest';
+import { subscribeInternalPhones, saveInternalPhones, INTERNAL_PHONES_MAX } from '../lib/hqInternalConfig';
+import { formatPhoneDisplay, normalizePhoneDigits } from '../utils/phone';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useReservationRange, rangeAroundToday, monthRange } from '../contexts/ReservationRangeContext';
 import { 
@@ -202,6 +206,28 @@ export default function StatisticsView({
   const [hqTab, setHqTab] = useState<'today' | 'acquisition' | 'settlement'>('today');
   /** 오늘 탭 · 업체 카드 펼침 */
   const [hqTodayFocusId, setHqTodayFocusId] = useState<string | null>(null);
+  /** 본사 통계에서 뺄 내부 전화번호 (hqInternal/config) */
+  const [internalPhones, setInternalPhones] = useState<string[]>([]);
+  const [internalPanelOpen, setInternalPanelOpen] = useState(false);
+  const [internalPhoneInput, setInternalPhoneInput] = useState('');
+  const [internalSaving, setInternalSaving] = useState(false);
+  const [internalError, setInternalError] = useState('');
+  useEffect(() => {
+    if (!isSuperAdmin) return undefined;
+    return subscribeInternalPhones(setInternalPhones, () => setInternalPhones([]));
+  }, [isSuperAdmin]);
+  const internalPhoneKeys = useMemo(() => internalPhoneSet(internalPhones), [internalPhones]);
+  const updateInternalPhones = async (next: string[]) => {
+    setInternalSaving(true);
+    setInternalError('');
+    try {
+      await saveInternalPhones(next);
+    } catch {
+      setInternalError('저장하지 못했어요. 본사 계정으로 다시 로그인해 주세요.');
+    } finally {
+      setInternalSaving(false);
+    }
+  };
   // Year/Month for the integrated Day Closing Calendar in Partner view
   const [currentYear, setCurrentYear] = useState<number>(() => {
     const kstDate = new Date(Date.now() + 9 * 60 * 60 * 1000);
@@ -427,7 +453,14 @@ export default function StatisticsView({
       }
     });
 
-    const masterActiveRes = localMergedRes.filter(r => r.status !== 'cancelled');
+    // 내부 테스트 예약(내부 기기·데모 업체·내부 번호·이름에 테스트)은 현황·유입·정산에서 뺀다
+    const internalTestRes = localMergedRes.filter(
+      (r) => r.status !== 'cancelled' && internalTestReason(r, internalPhoneKeys) !== null
+    );
+    const internalTestIds = new Set(internalTestRes.map((r) => r.id));
+    const masterActiveRes = localMergedRes.filter(
+      (r) => r.status !== 'cancelled' && !internalTestIds.has(r.id)
+    );
 
     const hqFrom = hqRange.from;
     const hqTo = hqRange.to;
@@ -562,6 +595,83 @@ export default function StatisticsView({
               {t.label}
             </button>
           ))}
+        </div>
+
+        <div className="rounded-xl border border-neutral-800/50 bg-[#1C1C1E]/60 px-3 py-2 text-[13px]">
+          <button
+            type="button"
+            onClick={() => setInternalPanelOpen((v) => !v)}
+            className="w-full flex items-center justify-between gap-2 text-left"
+          >
+            <span className="text-zinc-400 font-semibold">
+              테스트 예약 <span className="text-zinc-200 font-black">{internalTestRes.length}건</span> 빼고 셉니다
+            </span>
+            <span className="text-zinc-500 font-bold shrink-0">
+              내부 번호 {internalPhones.length}개 {internalPanelOpen ? '닫기' : '관리'}
+            </span>
+          </button>
+          {internalPanelOpen && (
+            <div className="mt-2 space-y-2 border-t border-neutral-800/60 pt-2">
+              <p className="text-zinc-500 leading-relaxed">
+                빼는 기준: 내부 기기에서 넣은 예약(에어픽 사이트에 <span className="font-mono text-zinc-300">?internal=1</span>로 한 번 들어온 폰·PC) · 데모 업체 ·
+                아래 내부 번호 · 고객명이나 차량번호에 「테스트」. 내부 기기는 방문 수에도 안 잡혀요.
+              </p>
+              {internalPhones.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {internalPhones.map((p) => (
+                    <span
+                      key={p}
+                      className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-900 px-2 py-1 font-mono text-zinc-200"
+                    >
+                      {formatPhoneDisplay(p)}
+                      <button
+                        type="button"
+                        disabled={internalSaving}
+                        onClick={() => void updateInternalPhones(internalPhones.filter((x) => x !== p))}
+                        className="text-zinc-500 hover:text-rose-400 font-black"
+                        aria-label={`${formatPhoneDisplay(p)} 빼기`}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <form
+                className="flex gap-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const d = normalizePhoneDigits(internalPhoneInput);
+                  if (d.length < 10) {
+                    setInternalError('휴대폰 번호를 확인해 주세요.');
+                    return;
+                  }
+                  if (internalPhones.length >= INTERNAL_PHONES_MAX) {
+                    setInternalError(`최대 ${INTERNAL_PHONES_MAX}개까지 넣을 수 있어요.`);
+                    return;
+                  }
+                  setInternalPhoneInput('');
+                  void updateInternalPhones([...internalPhones, d]);
+                }}
+              >
+                <input
+                  value={internalPhoneInput}
+                  onChange={(e) => setInternalPhoneInput(e.target.value)}
+                  inputMode="tel"
+                  placeholder="내부 번호 추가 (대표·직원 폰)"
+                  className="flex-1 min-w-0 rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-white placeholder:text-zinc-600 outline-none focus:border-amber-500/60"
+                />
+                <button
+                  type="submit"
+                  disabled={internalSaving || !internalPhoneInput.trim()}
+                  className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 font-black text-neutral-950 disabled:opacity-50"
+                >
+                  {internalSaving ? '저장…' : '추가'}
+                </button>
+              </form>
+              {internalError && <p className="text-rose-400 font-bold">{internalError}</p>}
+            </div>
+          )}
         </div>
 
         {hqTab === 'today' && (
@@ -1058,10 +1168,7 @@ export default function StatisticsView({
         const crmFiltered = (() => {
           const q = crmSearch.trim().toLowerCase().replace(/[ㄱ-ㅎㅏ-ㅣ\s]+$/, '');
           if (q) {
-            return activeRes.filter(r =>
-              (r.carNumber || '').toLowerCase().includes(q) ||
-              (r.userName || '').toLowerCase().includes(q)
-            );
+            return activeRes.filter((r) => reservationMatchesKeyword(r, q));
           }
           return activeRes.filter(r => {
             if (crmTab === 'today_reserve') return isTodayReserveRow(r, crmDate);
@@ -1101,7 +1208,7 @@ export default function StatisticsView({
               <Search size={13} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500" />
               <input
                 type="text"
-                placeholder="차량번호 또는 고객명 검색…"
+                placeholder="차량번호 · 고객명 · 전화 · 예약번호(AP-…) 검색"
                 value={crmSearch}
                 onChange={(e) => setCrmSearch(e.target.value)}
                 className="w-full bg-[#1C1C1E] border border-neutral-800/60 text-[13px] rounded-xl pl-9 pr-4 py-2.5 text-white placeholder-zinc-500 outline-none focus:border-amber-500/80 transition-all font-semibold"
