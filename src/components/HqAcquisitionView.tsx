@@ -8,7 +8,7 @@ import {
 } from '../lib/partnerHomepageStatsFirestore';
 import { SHORT_PATH_NONE } from '../utils/airpickShortPathStats';
 import { formatPartnerDisplayName } from '../utils/companyDisplay';
-import { getKSTDateOnlyString } from '../utils/kstDate';
+import { getKSTDateOnlyString, shiftYmd } from '../utils/kstDate';
 import { aggregateHomepageBookings } from '../utils/homepageBookingStats';
 import {
   aggregatePartnerLandings,
@@ -33,7 +33,16 @@ import type { ShortPathPeriod } from '../utils/airpickShortPathStats';
 const PERIODS: { id: ShortPathPeriod; label: string }[] = [
   { id: 'last7', label: '최근 7일' },
   { id: 'month', label: '이번 달' },
+  { id: 'day', label: '일별' },
 ];
+
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+function dayLabel(ymd: string): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const w = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  return `${m}/${d} (${w})`;
+}
 
 const NAME_FALLBACK: Record<string, string> = {
   gayu: '가유',
@@ -408,8 +417,16 @@ export default function HqAcquisitionView({
   const today = getKSTDateOnlyString();
   const monthPrefix = today.slice(0, 7);
   const [period, setPeriod] = useState<ShortPathPeriod>('month');
+  /** 일별에서 고른 날 — 불러온 방문 기록(지난달 1일~오늘) 안에서만 */
+  const [dayYmd, setDayYmd] = useState(today);
+  const minDayYmd = homepageVisitRange(today, 'prevMonth').start;
   {
-    const [af, at] = period === 'last7' ? rangeAroundToday(today, 7) : monthRange(monthPrefix, 0);
+    const [af, at] =
+      period === 'last7'
+        ? rangeAroundToday(today, 7)
+        : period === 'day'
+          ? monthRange(dayYmd.slice(0, 7), 0)
+          : monthRange(monthPrefix, 0);
     useReservationRange(af, at);
   }
   const [days, setDays] = useState<HomepageDayStat[] | null>(null);
@@ -419,8 +436,10 @@ export default function HqAcquisitionView({
   const [savingId, setSavingId] = useState('');
   const [saveError, setSaveError] = useState<Record<string, string>>({});
 
-  const visitPeriod = period === 'last7' ? 'week' : 'month';
-  const range = homepageVisitRange(today, visitPeriod);
+  const range =
+    period === 'day'
+      ? { start: dayYmd, end: dayYmd }
+      : homepageVisitRange(today, period === 'last7' ? 'week' : 'month');
   const statsCompanyIds = useMemo(() => homepageStatsCompanyIds(companies), [companies]);
 
   useEffect(() => {
@@ -451,10 +470,10 @@ export default function HqAcquisitionView({
       aggregateHomepageBookings(reservations, {
         period,
         monthPrefix,
-        todayYmd: today,
+        todayYmd: period === 'day' ? dayYmd : today,
         companies,
       }),
-    [reservations, period, monthPrefix, today, companies]
+    [reservations, period, monthPrefix, today, dayYmd, companies]
   );
 
   const bookingByCompany = useMemo(() => {
@@ -542,10 +561,56 @@ export default function HqAcquisitionView({
           </button>
         ))}
       </div>
-      <p className="px-1 text-[13px] text-zinc-500 font-bold">
-        {shortDate(range.start)} – {shortDate(range.end)}
-        {period === 'last7' ? ' · 오늘 기준' : ''}
-      </p>
+      {period === 'day' ? (
+        <div className="flex items-center gap-2 px-1">
+          <button
+            type="button"
+            aria-label="전날"
+            disabled={dayYmd <= minDayYmd}
+            onClick={() => setDayYmd((d) => shiftYmd(d, -1))}
+            className="px-3 py-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-[13px] font-black text-zinc-200 disabled:opacity-30"
+          >
+            ◀
+          </button>
+          <input
+            type="date"
+            value={dayYmd}
+            min={minDayYmd}
+            max={today}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v && v >= minDayYmd && v <= today) setDayYmd(v);
+            }}
+            aria-label="날짜 고르기"
+            className="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-[13px] font-black text-white text-center [color-scheme:dark]"
+          />
+          <button
+            type="button"
+            aria-label="다음 날"
+            disabled={dayYmd >= today}
+            onClick={() => setDayYmd((d) => shiftYmd(d, 1))}
+            className="px-3 py-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-[13px] font-black text-zinc-200 disabled:opacity-30"
+          >
+            ▶
+          </button>
+          <button
+            type="button"
+            disabled={dayYmd === today}
+            onClick={() => setDayYmd(today)}
+            className="px-2.5 py-1.5 rounded-lg text-[12px] font-black text-amber-400 border border-amber-500/25 bg-amber-500/10 disabled:opacity-30"
+          >
+            오늘
+          </button>
+        </div>
+      ) : null}
+      {period === 'day' ? (
+        <p className="px-1 text-[13px] text-zinc-500 font-bold">{dayLabel(dayYmd)} 하루</p>
+      ) : (
+        <p className="px-1 text-[13px] text-zinc-500 font-bold">
+          {shortDate(range.start)} – {shortDate(range.end)}
+          {period === 'last7' ? ' · 오늘 기준' : ''}
+        </p>
+      )}
       {nonePathBookings > 0 ? (
         <p className="px-1 text-[13px] text-amber-400/90 font-bold">
           경로 없는 홈 예약 {nonePathBookings}건
@@ -556,6 +621,7 @@ export default function HqAcquisitionView({
         reservations={reservations}
         monthPrefix={monthPrefix}
         period={period}
+        dayYmd={dayYmd}
         hidePeriodToggle
       />
 

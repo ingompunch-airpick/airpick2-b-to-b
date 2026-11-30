@@ -7,7 +7,8 @@ import { isAirpickB2CBooking } from './bookingSource';
 import { getKSTDateOnlyString, shiftYmd, toKSTDateOnlyString } from './kstDate';
 import { isCancelled } from './reservationStatus';
 
-export type ShortPathPeriod = 'last7' | 'month';
+/** day = 하루 (todayYmd 자리에 고른 날짜를 넘긴다) */
+export type ShortPathPeriod = 'last7' | 'month' | 'day';
 
 export const SHORT_PATH_NONE = '(경로 없음)';
 
@@ -32,6 +33,8 @@ export type ShortPathStats = {
 };
 
 const ORGANIC_SOURCE_LABELS: Record<string, string> = {
+  partner_page: '에어픽 업체 소개 페이지',
+  'partner-home': '업체 홈페이지 (예전 이름)',
   naver_ad: '네이버 광고',
   naver_search: '네이버 검색',
   naver_blog: '네이버 블로그',
@@ -107,6 +110,9 @@ export function shortPathRange(
   monthPrefix: string,
   todayYmd = getKSTDateOnlyString()
 ): { fromYmd: string; toYmd: string } {
+  if (period === 'day') {
+    return { fromYmd: todayYmd, toYmd: todayYmd };
+  }
   if (period === 'last7') {
     return { fromYmd: shiftYmd(todayYmd, -6), toYmd: todayYmd };
   }

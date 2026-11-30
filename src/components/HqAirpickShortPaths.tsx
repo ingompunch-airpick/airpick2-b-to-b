@@ -30,6 +30,7 @@ export default function HqAirpickShortPaths({
   monthPrefix,
   period: periodProp,
   hidePeriodToggle = false,
+  dayYmd,
 }: {
   reservations: Reservation[];
   /** YYYY-MM — 「이번 달」집계용 */
@@ -37,10 +38,14 @@ export default function HqAirpickShortPaths({
   /** 부모가 기간을 넘기면 토글 숨김 가능 */
   period?: ShortPathPeriod;
   hidePeriodToggle?: boolean;
+  /** period=day 일 때 고른 날짜 (YYYY-MM-DD) */
+  dayYmd?: string;
 }) {
   const todayYmd = getKSTDateOnlyString();
   const [periodLocal, setPeriodLocal] = useState<ShortPathPeriod>('month');
   const period = periodProp ?? periodLocal;
+  /** 집계 끝 날짜 — 일별이면 고른 날, 아니면 오늘. 불러오기는 늘 오늘 기준 */
+  const endYmd = period === 'day' && dayYmd ? dayYmd : todayYmd;
   const [visitDays, setVisitDays] = useState<B2cShortPathDayStat[] | null>(null);
   const [landingDays, setLandingDays] = useState<B2cLandingDayStat[]>([]);
   const [openLanding, setOpenLanding] = useState<string | null>(null);
@@ -69,8 +74,8 @@ export default function HqAirpickShortPaths({
 
   const visitSum = useMemo(
     () =>
-      sumB2cShortPathVisits(visitDays || [], period, monthPrefix, todayYmd),
-    [visitDays, period, monthPrefix, todayYmd]
+      sumB2cShortPathVisits(visitDays || [], period, monthPrefix, endYmd),
+    [visitDays, period, monthPrefix, endYmd]
   );
 
   const stats = useMemo(
@@ -78,11 +83,11 @@ export default function HqAirpickShortPaths({
       aggregateAirpickShortPaths(reservations, {
         period,
         monthPrefix,
-        todayYmd,
+        todayYmd: endYmd,
         visitBySource: visitSum.bySource,
         visitTotal: visitSum.pageViews,
       }),
-    [reservations, period, monthPrefix, todayYmd, visitSum]
+    [reservations, period, monthPrefix, endYmd, visitSum]
   );
 
   const powerLinkRows = useMemo(
@@ -90,10 +95,10 @@ export default function HqAirpickShortPaths({
       aggregatePowerLinkQueries(reservations, {
         period,
         monthPrefix,
-        todayYmd,
+        todayYmd: endYmd,
         visitByQuery: visitSum.byNQuery,
       }),
-    [reservations, period, monthPrefix, todayYmd, visitSum]
+    [reservations, period, monthPrefix, endYmd, visitSum]
   );
 
   const landingGroups = useMemo(
@@ -101,10 +106,10 @@ export default function HqAirpickShortPaths({
       aggregateLandingPages(reservations, {
         period,
         monthPrefix,
-        todayYmd,
+        todayYmd: endYmd,
         landingDays,
       }),
-    [reservations, period, monthPrefix, todayYmd, landingDays]
+    [reservations, period, monthPrefix, endYmd, landingDays]
   );
 
   return (
@@ -137,7 +142,9 @@ export default function HqAirpickShortPaths({
       </div>
 
       <p className="text-[13px] text-zinc-600 font-bold px-0.5">
-        {shortDate(stats.fromYmd)} – {shortDate(stats.toYmd)}
+        {stats.fromYmd === stats.toYmd
+          ? shortDate(stats.fromYmd)
+          : `${shortDate(stats.fromYmd)} – ${shortDate(stats.toYmd)}`}
         {period === 'last7' ? ' · 오늘 기준' : ''}
       </p>
 
