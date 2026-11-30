@@ -1227,7 +1227,7 @@ export default function AdminDashboard({
                             placeholder="19.5"
                           />
                           <p className="mt-1 text-[13px] text-zinc-500 font-semibold leading-relaxed">
-                            에어픽 앱 예약 중 2027-01-01 접수분부터 적용 (2026년 접수분은 건당 5,000원). 홈·현장은 0%. 기본 19.5.
+                            에어픽 앱 예약 중 온라인 결제 건에 적용 (부가세 포함, 입점 차수: 1차 19.5 · 2차 21 · 3차 23). 현장 결제는 건당 5,000원(부가세 별도). 홈·현장 예약은 0%.
                           </p>
                         </div>
                         <div>

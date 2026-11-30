@@ -11,13 +11,13 @@ import { isOnlinePaid } from './paymentStatus';
 export const B2C_COMMISSION_START_YMD = '2026-11-01';
 
 /**
- * 건당 고정 수수료 마지막 접수일 (KST). 이날까지 접수(createdAt)된 예약 = 건당 5,000원.
- * 다음 날(2027-01-01 00:00 KST) 접수부터 기준 정가 × 요율. (2026-11-30 대표 결정)
+ * 수수료는 결제 방식으로 나눈다 (2026-12-01 대표 결정)
+ * - 현장 결제 예약: 건당 5,000원 (부가세 별도)
+ * - 온라인 결제 예약(에어픽 결제): 기준 정가 × 업체 요율 (부가세 포함, 1차 19.5%)
  */
-export const B2C_FLAT_FEE_LAST_YMD = '2026-12-31';
-/** 건당 고정 수수료 — 부가세 별도 */
+/** 현장 결제 건당 수수료 — 부가세 별도 */
 export const B2C_FLAT_FEE_WON = 5000;
-/** 기본 요율 — 19.5% (부가세 포함, 2026-12-01 대표 결정). 2027-01-01 접수분부터 */
+/** 기본 요율 — 19.5% (부가세 포함). 온라인 결제 예약에 적용 */
 export const B2C_COMMISSION_RATE = 0.195;
 /**
  * 예전 입력 칸 기본값(15%). 업체 정보를 저장하면 자동으로 들어갔던 값이라
@@ -104,10 +104,9 @@ export function reservationCreatedKstYmd(r: Reservation): string {
   return toKSTDateOnlyString(r.createdAt) || normalizeDateString(r.departureDate);
 }
 
-/** 2026-12-31(KST)까지 접수 = 건당, 그 뒤 = 요율 */
+/** 현장 결제 = 건당, 온라인 결제 = 요율 */
 export function commissionKind(r: Reservation): CommissionKind {
-  const ymd = reservationCreatedKstYmd(r);
-  return ymd && ymd <= B2C_FLAT_FEE_LAST_YMD ? 'flat' : 'rate';
+  return isOnlinePaid(r) ? 'rate' : 'flat';
 }
 
 export function commissionKindLabel(kind: CommissionKind, rate: number): string {
@@ -138,7 +137,7 @@ export type CommissionBreakdown = {
 
 /**
  * 에어픽 B2C 예약 1건 수수료. 홈페이지·업체 직접 등록 예약은 0.
- * @param companyRate 업체 요율 — 2027년(요율) 접수분에만 적용
+ * @param companyRate 업체 요율 — 온라인 결제 예약에만 적용
  */
 export function computeCommission(
   r: Reservation,
@@ -266,11 +265,11 @@ export type B2cCommissionTotals = {
    * 예약 1건(computeCommission)에서는 부가세 전: 정가 − 수수료.
    */
   partnerPayoutWon: number;
-  /** 12월 건당 수수료 합 (부가세 별도) */
+  /** 현장 결제 건당 수수료 합 (부가세 별도) */
   flatFeeWon: number;
   /** 요율 수수료 합 (부가세 포함) */
   rateFeeWon: number;
-  /** 부가세를 더한 수수료 = 수수료 + 12월 건당분 부가세 (요율분은 이미 포함) */
+  /** 부가세를 더한 수수료 = 수수료 + 현장 결제 건당분 부가세 (요율분은 이미 포함) */
   chargeWon: number;
   /** 수수료 안의 부가세 — 건당분은 10% 더함(원 미만 버림), 요율분은 포함액에서 나눔 */
   vatWon: number;
@@ -285,7 +284,7 @@ export type B2cCommissionTotals = {
 export type B2cCommissionCompanyRow = B2cCommissionTotals & {
   id: string;
   name: string;
-  /** 업체 요율 (2027년 접수분에 적용) */
+  /** 업체 요율 (온라인 결제 예약에 적용) */
   rate: number;
 };
 
@@ -312,7 +311,7 @@ function emptyTotals(): B2cCommissionTotals {
   };
 }
 
-/** 부가세 별도 금액의 부가세 — 10%, 원 미만 버림 (12월 건당 수수료) */
+/** 부가세 별도 금액의 부가세 — 10%, 원 미만 버림 (현장 결제 건당 수수료) */
 export function commissionVatWon(feeWon: number): number {
   return Math.floor(Math.max(0, feeWon) / 10);
 }
