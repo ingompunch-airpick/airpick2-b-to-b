@@ -175,12 +175,17 @@ export function exitDateYmd(r: Reservation): string {
   return normalizeDateString(r.arrivalDate);
 }
 
-/** 오늘 업체별 운영 대수·입고일 매출·오늘 접수 채널 */
+/**
+ * 기간(fromYmd~toYmd, KST) 업체별 접수·입차·출차·입고일 매출. 주차중은 지금 기준.
+ * toYmd를 빼면 하루(fromYmd)만.
+ */
 export function buildHqTodayCompanyRows(
   reservations: Reservation[],
-  todayYmd: string,
-  companies?: Company[]
+  fromYmd: string,
+  companies?: Company[],
+  toYmd: string = fromYmd
 ): HqTodayCompanyRow[] {
+  const inRange = (ymd: string) => !!ymd && ymd >= fromYmd && ymd <= toYmd;
   const empty = (id: string, name: string): HqTodayCompanyRow => ({
     id,
     name,
@@ -209,18 +214,18 @@ export function buildHqTodayCompanyRows(
   for (const r of reservations) {
     if (r.status === 'cancelled') continue;
     const row = ensure(r);
-    if (toKSTDateOnlyString(r.createdAt) === todayYmd) {
+    if (inRange(toKSTDateOnlyString(r.createdAt))) {
       row.received += 1;
       const src = resolveBookingSourceFromReservation(r);
       if (src === 'airpick-b2c') row.airpick += 1;
       else if (src === 'homepage') row.homepage += 1;
       else row.onsite += 1;
     }
-    if (normalizeDateString(r.departureDate) === todayYmd) {
+    if (inRange(normalizeDateString(r.departureDate))) {
       row.sales += r.totalPrice || 0;
       if (isAdmitted(r.status)) row.admitted += 1;
     }
-    if (exitDateYmd(r) === todayYmd && r.status === 'completed_out') {
+    if (inRange(exitDateYmd(r)) && r.status === 'completed_out') {
       row.exited += 1;
     }
     if (isParked(r.status)) row.parked += 1;

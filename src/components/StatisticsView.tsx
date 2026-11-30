@@ -24,20 +24,16 @@ import {
   adminStatusBadgeClass,
   isAdmitted,
   isCompletedOut,
+  isNotYetAdmitted,
   isParked,
   statusToLabel,
 } from '../utils/reservationStatus';
 import { normalizeDateString } from '../utils/reservationNormalize';
 import { getKSTDateOnlyString, kstBusinessDay, shiftYmd, toKSTDateOnlyString } from '../utils/kstDate';
 import {
-  fetchHqMonthSnapshot,
-  monthStillInApp,
-} from '../lib/hqMonthSnapshot';
-import {
   companyMonthSnapshotId,
   fetchCompanyMonthSnapshot,
 } from '../lib/companyMonthSnapshot';
-import type { HqMonthLedger } from '../lib/hqMonthLedgerApi';
 import CustomerVisitBadge from './CustomerVisitBadge';
 import DateNavBar from './DateNavBar';
 import {
@@ -51,23 +47,20 @@ import {
   resolveBookingSourceFromReservation,
 } from '../utils/bookingSource';
 import {
-  attachPerCompanyCustomerMix,
-  buildHqCompanyRows,
   buildHqTodayCompanyRows,
   computePerCompanyCustomerMix,
   exitDateYmd,
   filterAdmittedInMonth,
-  filterSettledInMonth,
   monthLabelFromPrefix,
   shiftMonthPrefix,
 } from '../utils/hqAnalytics';
-import {
-  B2C_COMMISSION_START_YMD,
-  buildB2cCommissionRows,
-  monthPeriod,
-  sumB2cCommissionRows,
-} from '../utils/b2cCommission';
 import HqAcquisitionView from './HqAcquisitionView';
+import HqDateRangePicker, {
+  hqDayLabel as rangeDayLabel,
+  hqMonthEnd,
+  hqSpanDays,
+  type HqRangePreset,
+} from './HqDateRangePicker';
 import HqCommissionSettlementView from './HqCommissionSettlementView';
 import MetaField from './MetaField';
 import {
@@ -184,16 +177,9 @@ export default function StatisticsView({
     onsite: number;
   } | null>(null);
   const [hqMonthPrefix, setHqMonthPrefix] = useState(() => getKSTDateOnlyString().substring(0, 7));
-  const [hqTab, setHqTab] = useState<'today' | 'month' | 'acquisition' | 'settlement'>(
-    'today'
-  );
+  const [hqTab, setHqTab] = useState<'today' | 'acquisition' | 'settlement'>('today');
   /** 오늘 탭 · 업체 카드 펼침 */
   const [hqTodayFocusId, setHqTodayFocusId] = useState<string | null>(null);
-  const [hqSnapshot, setHqSnapshot] = useState<{
-    month: string;
-    status: 'loading' | 'ready' | 'missing';
-    data: HqMonthLedger | null;
-  } | null>(null);
   // Year/Month for the integrated Day Closing Calendar in Partner view
   const [currentYear, setCurrentYear] = useState<number>(() => {
     const kstDate = new Date(Date.now() + 9 * 60 * 60 * 1000);
@@ -215,9 +201,12 @@ export default function StatisticsView({
   const [todayStr, setTodayStr] = useState(() => getKSTDateString());
   /** CRM 조회일 — 기본 오늘, 사용자가 다른 날 선택 가능 */
   const [crmDate, setCrmDate] = useState(() => getKSTDateString());
-  /** 본사 「일별」 탭이 보는 날 — 새벽 5시 전에는 전날. ◀ ▶로 지난 날도 본다 */
-  const [hqDay, setHqDay] = useState(() => kstBusinessDay());
-  const hqDayDefaultRef = useRef(hqDay);
+  /** 본사 「현황」 기간 — 기본은 영업일 하루(새벽 5시 전에는 전날). 하루·기간 모두 */
+  const [hqRange, setHqRange] = useState(() => {
+    const d = kstBusinessDay();
+    return { from: d, to: d };
+  });
+  const hqDayDefaultRef = useRef(hqRange.from);
   // 실시간 창 밖 날짜를 고르면 그 기간만 불러옴 (docs/work/reservation-load-plan.md)
   {
     const [cf, ct] = rangeAroundToday(crmDate, 30, 1);
@@ -226,8 +215,8 @@ export default function StatisticsView({
     useReservationRange(sf, st);
     const [hf, ht] = monthRange(hqMonthPrefix);
     useReservationRange(hf, ht);
-    const [df, dt] = rangeAroundToday(hqDay, 1, 1);
-    useReservationRange(df, dt);
+    // 현황 기간 — 장기 주차 출차·접수 차이를 위해 앞뒤 31일 여유 (월 통계와 같은 방식)
+    useReservationRange(shiftYmd(hqRange.from, -31), shiftYmd(hqRange.to, 31));
   }
 
   // 본사 일별: 기본 날짜(영업일)가 바뀌면, 그 날을 보고 있을 때만 따라간다 — 지난 날을 보는 중이면 유지
@@ -237,7 +226,9 @@ export default function StatisticsView({
       const prevDefault = hqDayDefaultRef.current;
       if (next === prevDefault) return;
       hqDayDefaultRef.current = next;
-      setHqDay((cur) => (cur === prevDefault ? next : cur));
+      setHqRange((cur) =>
+        cur.from === prevDefault && cur.to === prevDefault ? { from: next, to: next } : cur
+      );
     }, 30_000);
     return () => clearInterval(id);
   }, []);
@@ -293,28 +284,6 @@ export default function StatisticsView({
 
   const hqDashboard =
     isSuperAdmin && (!currentCompanyId || isAirpickHeadquarters(currentCompanyId));
-
-  useEffect(() => {
-    if (
-      !hqDashboard ||
-      (hqTab !== 'month' && hqTab !== 'settlement') ||
-      monthStillInApp(hqMonthPrefix, todayStr)
-    )
-      return;
-    let cancelled = false;
-    setHqSnapshot({ month: hqMonthPrefix, status: 'loading', data: null });
-    fetchHqMonthSnapshot(hqMonthPrefix, companies)
-      .then((data) => {
-        if (cancelled) return;
-        setHqSnapshot({ month: hqMonthPrefix, status: data ? 'ready' : 'missing', data });
-      })
-      .catch(() => {
-        if (!cancelled) setHqSnapshot({ month: hqMonthPrefix, status: 'missing', data: null });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [hqDashboard, hqTab, hqMonthPrefix, todayStr, companies]);
 
   useEffect(() => {
     if (hqDashboard) return;
@@ -438,182 +407,125 @@ export default function StatisticsView({
 
     const masterActiveRes = localMergedRes.filter(r => r.status !== 'cancelled');
 
-    // Sum today's total revenue
+    const hqFrom = hqRange.from;
+    const hqTo = hqRange.to;
+    const hqInRange = (ymd: string) => !!ymd && ymd >= hqFrom && ymd <= hqTo;
+    const hqIsSingleDay = hqFrom === hqTo;
+    const hqBusinessDay = hqDayDefaultRef.current;
+
+    // 기간 매출 · 입고일 기준 (예정 포함)
     const masterTodaySales = masterActiveRes
-      .filter(r => reservationDepartureOn(r, hqDay))
+      .filter((r) => hqInRange(normalizeDateString(r.departureDate)))
       .reduce((sum, r) => sum + (r.totalPrice || 0), 0);
 
-    // Sum today's total check-in count
-    const masterTodayAdmitted = masterActiveRes.filter(r =>
-      reservationDepartureOn(r, hqDay) && isAdmitted(r.status)
+    // 기간 입차 — 입고일이 기간 안이고 실제로 들어온 차
+    const masterTodayAdmitted = masterActiveRes.filter(
+      (r) => hqInRange(normalizeDateString(r.departureDate)) && isAdmitted(r.status)
     ).length;
 
-    // Sum today's total check-out count
-    const masterTodayExited = masterActiveRes.filter(r =>
-      reservationExitOn(r, hqDay) && r.status === 'completed_out'
+    // 기간 출차 — 출차 완료일 기준
+    const masterTodayExited = masterActiveRes.filter(
+      (r) => hqInRange(exitDateYmd(r)) && r.status === 'completed_out'
     ).length;
 
-    /** 지금 영업일(또는 달력상 오늘)을 볼 때만 「주차중」 같은 현재 숫자를 보여준다 */
-    const hqDayIsLive = hqDay === hqDayDefaultRef.current || hqDay === todayStr;
-    const hqDayLabel =
-      hqDay === todayStr
+    // 기간에 오늘 이후가 있으면: 아직 안 들어온·안 나간 예정 대수
+    const hqPlannedIn = masterActiveRes.filter((r) => {
+      const d = normalizeDateString(r.departureDate);
+      return hqInRange(d) && d >= todayStr && isNotYetAdmitted(r.status);
+    }).length;
+    const hqPlannedOut = masterActiveRes.filter((r) => {
+      const d = normalizeDateString(r.arrivalDate);
+      return hqInRange(d) && d >= todayStr && (isNotYetAdmitted(r.status) || isParked(r.status));
+    }).length;
+
+    /** 오늘(또는 새벽 영업일)이 들어간 기간일 때만 「주차중」 같은 지금 숫자를 보여준다 */
+    const hqDayIsLive =
+      (hqFrom <= todayStr && hqTo >= todayStr) ||
+      (hqFrom <= hqBusinessDay && hqTo >= hqBusinessDay);
+    const hqDayLabel = hqIsSingleDay
+      ? hqFrom === todayStr
         ? '오늘'
-        : hqDay === shiftYmd(todayStr, -1)
+        : hqFrom === shiftYmd(todayStr, -1)
           ? '어제'
-          : `${Number(hqDay.slice(5, 7))}/${Number(hqDay.slice(8, 10))}`;
+          : rangeDayLabel(hqFrom)
+      : '기간';
     const masterParkedNow = masterActiveRes.filter((r) => isParked(r.status)).length;
 
-    const hqMonthMax = todayStr.substring(0, 7);
-    const hqCanGoNext = hqMonthPrefix < hqMonthMax;
-
-    const hqMonthAdmitted = filterAdmittedInMonth(masterActiveRes, hqMonthPrefix);
-    const hqMonthSettled = filterSettledInMonth(masterActiveRes, hqMonthPrefix);
-
-    const hqMonthSourceMetrics = aggregateGroupedBookingSourceMetrics(hqMonthAdmitted);
-    const hqMonthTotalAdmitted = hqMonthAdmitted.length;
-    const hqMonthTotalSettled = hqMonthSettled.length;
-
-    const hqCompanyRows = attachPerCompanyCustomerMix(
-      buildHqCompanyRows(hqMonthAdmitted, companies, hqMonthSettled),
-      computePerCompanyCustomerMix(masterActiveRes, hqMonthAdmitted)
+    const hqTodayCompanyRows = buildHqTodayCompanyRows(masterActiveRes, hqFrom, companies, hqTo);
+    const hqRangeMix = computePerCompanyCustomerMix(
+      masterActiveRes,
+      masterActiveRes.filter((r) => hqInRange(normalizeDateString(r.departureDate)))
     );
-    const hqCommissionRows =
-      hqMonthPrefix >= B2C_COMMISSION_START_YMD.slice(0, 7)
-        ? buildB2cCommissionRows(masterActiveRes, monthPeriod(hqMonthPrefix), companies)
-        : [];
-    const hqCommissionSum = sumB2cCommissionRows(hqCommissionRows);
-    const hqTodayCompanyRows = buildHqTodayCompanyRows(masterActiveRes, hqDay, companies);
-    const hqTodayFocusRows =
+    const HQ_FOCUS_MAX = 80;
+    const hqTodayFocusAll =
       hqTodayFocusId == null
         ? []
-        : masterActiveRes.filter((r) => {
-            if (!reservationMatchesCompanyId(r, hqTodayFocusId)) return false;
-            return (
-              toKSTDateOnlyString(r.createdAt) === hqDay ||
-              normalizeDateString(r.departureDate) === hqDay ||
-              (exitDateYmd(r) === hqDay && r.status === 'completed_out') ||
-              (hqDayIsLive && isParked(r.status))
+        : masterActiveRes
+            .filter((r) => {
+              if (!reservationMatchesCompanyId(r, hqTodayFocusId)) return false;
+              return (
+                hqInRange(toKSTDateOnlyString(r.createdAt)) ||
+                hqInRange(normalizeDateString(r.departureDate)) ||
+                (hqInRange(exitDateYmd(r)) && r.status === 'completed_out') ||
+                (hqDayIsLive && isParked(r.status))
+              );
+            })
+            .sort((a, b) =>
+              normalizeDateString(a.departureDate).localeCompare(normalizeDateString(b.departureDate))
             );
-          });
+    const hqTodayFocusRows = hqTodayFocusAll.slice(0, HQ_FOCUS_MAX);
     // 상단 접수 = 업체별 접수 합 (집계 기준 불일치로 4 vs 3 나는 것 방지)
     const masterTodayReservations = hqTodayCompanyRows.reduce((s, row) => s + row.received, 0);
 
-    const keptLive = monthStillInApp(hqMonthPrefix, todayStr);
-    const pastReady =
-      !keptLive && hqSnapshot?.month === hqMonthPrefix && hqSnapshot.status === 'ready'
-        ? hqSnapshot.data
-        : null;
-    const pastLoading =
-      !keptLive && (!hqSnapshot || hqSnapshot.month !== hqMonthPrefix || hqSnapshot.status === 'loading');
-    const useLiveTotals = keptLive || (!pastLoading && !pastReady);
-    const shownAdmitted = useLiveTotals
-      ? hqMonthTotalAdmitted
-      : pastReady
-        ? pastReady.admittedCount
-        : pastLoading
-          ? null
-          : 0;
-    const shownSettled = useLiveTotals
-      ? hqMonthTotalSettled
-      : pastReady
-        ? pastReady.settledCount
-        : pastLoading
-          ? null
-          : 0;
-    const shownSourceCounts = useLiveTotals
-      ? {
-          'airpick-b2c': hqMonthSourceMetrics['airpick-b2c'].count,
-          other: hqMonthSourceMetrics.other.count,
-        }
-      : pastReady
-        ? { 'airpick-b2c': pastReady.sources.airpick, other: pastReady.sources.other }
-        : { 'airpick-b2c': 0, other: 0 };
-    const shownCompanyRows = useLiveTotals ? hqCompanyRows : pastReady ? pastReady.companies : [];
-
-    const hqMonthPicker = (
-      <div className="flex items-center gap-1.5 bg-[#1C1C1E] border border-neutral-800/50 rounded-xl p-1">
-        <button
-          type="button"
-          onClick={() => setHqMonthPrefix((p) => shiftMonthPrefix(p, -1))}
-          className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-neutral-800 transition-colors"
-          aria-label="이전 달"
-        >
-          <ChevronLeft size={18} />
-        </button>
-        <input
-          type="month"
-          value={hqMonthPrefix}
-          max={hqMonthMax}
-          onChange={(e) => {
-            const v = e.target.value;
-            if (v) setHqMonthPrefix(v);
-          }}
-          className="bg-transparent text-[15px] font-black text-amber-400 font-mono text-center min-w-[8.5rem] outline-none [color-scheme:dark]"
-        />
-        <button
-          type="button"
-          disabled={!hqCanGoNext}
-          onClick={() => hqCanGoNext && setHqMonthPrefix((p) => shiftMonthPrefix(p, 1))}
-          className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-neutral-800 transition-colors disabled:opacity-30 disabled:pointer-events-none"
-          aria-label="다음 달"
-        >
-          <ChevronRight size={18} />
-        </button>
-      </div>
+    const hqTodaySourceMetrics = aggregateBookingSourceMetrics(masterActiveRes, (r) =>
+      hqInRange(toKSTDateOnlyString(r.createdAt))
     );
 
-    const hqTodaySourceMetrics = aggregateBookingSourceMetrics(
-      masterActiveRes,
-      (r) => toKSTDateOnlyString(r.createdAt) === hqDay
-    );
+    const hqMaxYmd = hqMonthEnd(todayStr);
+    const hqMinYmd = shiftYmd(todayStr, -365);
+    const hqPrevMonthEnd = shiftYmd(`${todayStr.slice(0, 7)}-01`, -1);
+    const hqPresets: HqRangePreset[] = [
+      { id: 'today', label: '오늘', from: hqBusinessDay, to: hqBusinessDay },
+      {
+        id: 'yesterday',
+        label: '어제',
+        from: shiftYmd(hqBusinessDay, -1),
+        to: shiftYmd(hqBusinessDay, -1),
+      },
+      { id: 'last7', label: '최근 7일', from: shiftYmd(hqBusinessDay, -6), to: hqBusinessDay },
+      { id: 'month', label: '이번 달', from: `${todayStr.slice(0, 7)}-01`, to: hqMaxYmd },
+      {
+        id: 'prevMonth',
+        label: '지난달',
+        from: `${hqPrevMonthEnd.slice(0, 7)}-01`,
+        to: hqPrevMonthEnd,
+      },
+    ];
+    /** 한 번에 최대 93일 — 길게 고르면 끝 날짜 기준으로 줄인다 */
+    const setHqRangeClamped = (from: string, to: string) => {
+      const clamp = (v: string) => (v < hqMinYmd ? hqMinYmd : v > hqMaxYmd ? hqMaxYmd : v);
+      let a = clamp(from);
+      const b = clamp(to);
+      if (a > b) a = b;
+      if (hqSpanDays(a, b) > 93) a = shiftYmd(b, -92);
+      setHqRange({ from: a, to: b });
+      setHqTodayFocusId(null);
+    };
 
     const hqDayPicker = (
-      <div className="flex items-center gap-2">
-        <div className="flex flex-1 items-center gap-1.5 bg-[#1C1C1E] border border-neutral-800/50 rounded-xl p-1">
-          <button
-            type="button"
-            onClick={() => setHqDay((d) => shiftYmd(d, -1))}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-neutral-800 transition-colors"
-            aria-label="전날"
-          >
-            <ChevronLeft size={18} />
-          </button>
-          <input
-            type="date"
-            value={hqDay}
-            max={todayStr}
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v) setHqDay(v > todayStr ? todayStr : v);
-            }}
-            aria-label="볼 날짜"
-            className="flex-1 bg-transparent text-[15px] font-black text-amber-400 font-mono text-center outline-none [color-scheme:dark]"
-          />
-          <button
-            type="button"
-            disabled={hqDay >= todayStr}
-            onClick={() => setHqDay((d) => (d >= todayStr ? d : shiftYmd(d, 1)))}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-neutral-800 transition-colors disabled:opacity-30 disabled:pointer-events-none"
-            aria-label="다음 날"
-          >
-            <ChevronRight size={18} />
-          </button>
-        </div>
-        {hqDay !== hqDayDefaultRef.current ? (
-          <button
-            type="button"
-            onClick={() => setHqDay(hqDayDefaultRef.current)}
-            className="shrink-0 rounded-xl border border-neutral-800 bg-[#1C1C1E] px-3 py-2.5 text-[14px] font-black text-zinc-200 hover:text-white"
-          >
-            지금
-          </button>
-        ) : null}
-      </div>
+      <HqDateRangePicker
+        fromYmd={hqFrom}
+        toYmd={hqTo}
+        minYmd={hqMinYmd}
+        maxYmd={hqMaxYmd}
+        todayYmd={todayStr}
+        presets={hqPresets}
+        onChange={setHqRangeClamped}
+      />
     );
 
     const hqTabs = [
-      { id: 'today' as const, label: '일별' },
-      { id: 'month' as const, label: '월간' },
+      { id: 'today' as const, label: '현황' },
       { id: 'acquisition' as const, label: '유입' },
       { id: 'settlement' as const, label: '정산' },
     ];
@@ -647,17 +559,33 @@ export default function StatisticsView({
         {hqTab === 'today' && (
           <div className="space-y-3">
             {hqDayPicker}
-            {hqDay === shiftYmd(todayStr, -1) && hqDayIsLive ? (
+            {hqIsSingleDay && hqFrom === hqBusinessDay && hqBusinessDay !== todayStr ? (
               <p className="px-1 text-[13px] font-bold text-zinc-500">
                 새벽 5시 전이라 어제 영업을 보여줘요. 5시가 지나면 오늘로 넘어가요.
               </p>
             ) : null}
             <div className="grid grid-cols-2 gap-2.5">
               {[
-                { label: '당일 예약', value: `${masterTodayReservations}건` },
-                { label: '입차', value: `${masterTodayAdmitted}대` },
-                { label: '출차', value: `${masterTodayExited}대` },
-                { label: '주차중 (지금)', value: hqDayIsLive ? `${masterParkedNow}대` : '—' },
+                {
+                  label: hqIsSingleDay ? '당일 예약' : '예약 (접수일)',
+                  value: `${masterTodayReservations}건`,
+                  sub: null as string | null,
+                },
+                {
+                  label: '입차',
+                  value: `${masterTodayAdmitted}대`,
+                  sub: hqPlannedIn > 0 ? `예정 ${hqPlannedIn}대 더` : null,
+                },
+                {
+                  label: '출차',
+                  value: `${masterTodayExited}대`,
+                  sub: hqPlannedOut > 0 ? `예정 ${hqPlannedOut}대 더` : null,
+                },
+                {
+                  label: '주차중 (지금)',
+                  value: hqDayIsLive ? `${masterParkedNow}대` : '—',
+                  sub: null,
+                },
               ].map((item) => (
                 <div
                   key={item.label}
@@ -667,6 +595,9 @@ export default function StatisticsView({
                   <span className="text-xl font-black text-amber-400 font-mono tracking-tight">
                     {item.value}
                   </span>
+                  {item.sub ? (
+                    <span className="block text-[13px] font-bold text-zinc-500">{item.sub}</span>
+                  ) : null}
                 </div>
               ))}
             </div>
@@ -706,7 +637,7 @@ export default function StatisticsView({
                 {hqTodayCompanyRows.map((row) => {
                   const open = hqTodayFocusId === row.id;
                   const metrics = [
-                    { label: '당일 예약', value: row.received },
+                    { label: hqIsSingleDay ? '당일 예약' : '예약', value: row.received },
                     { label: '입차', value: row.admitted },
                     { label: '출차', value: row.exited },
                     { label: '주차중', value: hqDayIsLive ? row.parked : null },
@@ -739,6 +670,23 @@ export default function StatisticsView({
                       <p className="text-[13px] text-zinc-500 font-bold">
                         접수 앱 {row.airpick} · 홈 {row.homepage} · 현장 {row.onsite}
                       </p>
+                      {(() => {
+                        const mix = hqRangeMix.get(row.id);
+                        const newC = mix?.newCustomers ?? 0;
+                        const retC = mix?.returningCustomers ?? 0;
+                        const total = newC + retC;
+                        if (total === 0) return null;
+                        return (
+                          <p className="text-[13px] font-bold text-zinc-400">
+                            입고 손님 신규 <span className="text-sky-300 font-mono">{newC}</span>
+                            {' · '}재방문 <span className="text-amber-300 font-mono">{retC}</span>
+                            <span className="text-zinc-500 font-mono">
+                              {' '}
+                              ({Math.round((retC / total) * 100)}%)
+                            </span>
+                          </p>
+                        );
+                      })()}
                       <div className="grid grid-cols-4 gap-1.5">
                         {metrics.map((m) => (
                           <div
@@ -786,6 +734,11 @@ export default function StatisticsView({
                               </button>
                             ))
                           )}
+                          {hqTodayFocusAll.length > hqTodayFocusRows.length ? (
+                            <p className="text-[13px] text-zinc-500 font-bold py-1">
+                              {hqTodayFocusAll.length}건 중 {hqTodayFocusRows.length}건만 보여요. 기간을 줄여 보세요.
+                            </p>
+                          ) : null}
                         </div>
                       ) : null}
                     </div>
@@ -793,166 +746,6 @@ export default function StatisticsView({
                 })}
               </div>
             )}
-          </div>
-        )}
-
-        {hqTab === 'month' && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between px-1 gap-2">
-              <h3 className="text-[15px] font-black text-zinc-400">합계</h3>
-              {hqMonthPicker}
-            </div>
-
-            <div className="bg-[#121214] rounded-[22px] border border-neutral-800/80 p-4 space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <span className="text-[13px] text-zinc-500 font-bold block">입고</span>
-                  <div className="text-3xl font-black text-amber-400 font-mono tracking-tight mt-0.5">
-                    {shownAdmitted == null ? '…' : shownAdmitted}
-                    <span className="text-lg ml-0.5">대</span>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <span className="text-[13px] text-zinc-500 font-bold block">출고</span>
-                  <div className="text-3xl font-black text-emerald-400 font-mono tracking-tight mt-0.5">
-                    {shownSettled == null ? '…' : shownSettled}
-                    <span className="text-lg ml-0.5">건</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                {GROUPED_SOURCE_ROWS.map(({ key, label }) => {
-                  const count = shownSourceCounts[key];
-                  const pct = (shownAdmitted || 0) > 0
-                    ? Math.round((count / (shownAdmitted || 0)) * 100)
-                    : 0;
-                  return (
-                    <div key={key} className="flex items-center gap-2">
-                      <span className="shrink-0 text-[13px] text-zinc-400 font-bold w-12">
-                        {label}
-                      </span>
-                      <div className="flex-1 min-w-0">
-                        <div className="h-1.5 bg-neutral-800 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${
-                              key === 'airpick-b2c' ? 'bg-fuchsia-500' : 'bg-sky-500'
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-                      <span className="text-[13px] text-zinc-400 font-mono w-10 text-right shrink-0">
-                        {count}대
-                      </span>
-                      <span className="text-[13px] text-zinc-300 font-bold font-mono w-[4.5rem] text-right shrink-0">
-                        {pct}%
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="space-y-2.5">
-              {shownCompanyRows.length === 0 ? (
-                <p className="px-4 py-6 text-center text-[15px] text-zinc-500 font-bold">
-                  {pastLoading ? '…' : '등록된 입점업체가 없습니다.'}
-                </p>
-              ) : (
-                shownCompanyRows.map((row) => {
-                  const metrics = [
-                    { label: '에어픽', value: row.airpick, tone: 'text-fuchsia-300' },
-                    { label: '홈', value: row.homepage, tone: 'text-sky-300' },
-                    { label: '현장', value: row.onsite, tone: 'text-zinc-200' },
-                    { label: '입고', value: row.total, tone: 'text-white' },
-                  ];
-                  const newC = row.newCustomers ?? 0;
-                  const retC = row.returningCustomers ?? 0;
-                  const mixTotal = newC + retC;
-                  const showMix = useLiveTotals && mixTotal > 0;
-                  return (
-                    <div
-                      key={row.id}
-                      className="bg-[#121214] border border-neutral-800/80 rounded-2xl px-4 py-3.5 space-y-2.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="text-[15px] font-black text-white block truncate min-w-0">
-                          {row.name}
-                        </span>
-                        <div className="text-right shrink-0">
-                          <span className="text-[13px] text-emerald-500/80 font-bold block">
-                            출고
-                          </span>
-                          <span
-                            className={`text-base font-black font-mono tracking-tight ${
-                              row.settled > 0 ? 'text-emerald-400' : 'text-zinc-600'
-                            }`}
-                          >
-                            {row.settled}
-                            <span className="text-[13px] font-bold ml-0.5">건</span>
-                          </span>
-                        </div>
-                      </div>
-                      {showMix ? (
-                        <p className="text-[13px] font-bold text-zinc-400">
-                          신규{' '}
-                          <span className="text-sky-300 font-mono">{newC}</span>
-                          {' · '}
-                          재방문{' '}
-                          <span className="text-amber-300 font-mono">{retC}</span>
-                          {mixTotal > 0 ? (
-                            <span className="text-zinc-500 font-mono">
-                              {' '}
-                              ({Math.round((retC / mixTotal) * 100)}%)
-                            </span>
-                          ) : null}
-                        </p>
-                      ) : null}
-                      <div className="grid grid-cols-4 gap-1.5">
-                        {metrics.map((m) => (
-                          <div
-                            key={m.label}
-                            className="rounded-xl bg-neutral-900/80 border border-neutral-800 px-2 py-2 text-center"
-                          >
-                            <span className="text-[13px] text-zinc-500 font-bold block">{m.label}</span>
-                            <span
-                              className={`text-base font-black font-mono tracking-tight ${
-                                m.value > 0 ? m.tone : 'text-zinc-600'
-                              }`}
-                            >
-                              {m.value}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setHqTab('settlement')}
-              className="w-full text-left bg-[#121214] border border-fuchsia-500/25 rounded-[22px] p-4 hover:border-fuchsia-500/40 transition-colors"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-[15px] font-black text-fuchsia-300 tracking-wider">B2C 수수료 정산</p>
-                </div>
-                <div className="text-right shrink-0">
-                  <span className="text-lg font-black text-fuchsia-200 font-mono block">
-                    {hqMonthPrefix < B2C_COMMISSION_START_YMD.slice(0, 7)
-                      ? '—'
-                      : `${hqCommissionSum.netWon.toLocaleString()}원`}
-                  </span>
-                  <span className="text-[13px] text-zinc-500 font-bold">
-                    {hqCommissionSum.count}건 · 정산 →
-                  </span>
-                </div>
-              </div>
-            </button>
           </div>
         )}
 

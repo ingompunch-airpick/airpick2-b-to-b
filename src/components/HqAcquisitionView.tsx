@@ -28,31 +28,10 @@ import {
   type PartnerLandingGroup,
 } from '../utils/partnerHomepageStats';
 import HqAirpickShortPaths from './HqAirpickShortPaths';
+import HqDateRangePicker, { hqMonthEnd, type HqRangePreset } from './HqDateRangePicker';
 import type { ShortPathPeriod } from '../utils/airpickShortPathStats';
 
-const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
-
-function dayLabel(ymd: string): string {
-  const [y, m, d] = ymd.split('-').map(Number);
-  const w = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
-  return `${m}/${d} (${w})`;
-}
-
-/** 두 날짜 사이 일수 (같은 날 = 1) */
-function spanDays(fromYmd: string, toYmd: string): number {
-  const a = Date.parse(`${fromYmd}T00:00:00Z`);
-  const b = Date.parse(`${toYmd}T00:00:00Z`);
-  return Math.round((b - a) / 86_400_000) + 1;
-}
-
-function monthEnd(ymd: string): string {
-  const [y, m] = ymd.split('-').map(Number);
-  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-}
-
-type RangePreset = { id: string; label: string; from: string; to: string };
-
-function rangePresets(today: string): RangePreset[] {
+function rangePresets(today: string): HqRangePreset[] {
   const prev = shiftYmd(`${today.slice(0, 7)}-01`, -1);
   return [
     { id: 'today', label: '오늘', from: today, to: today },
@@ -442,18 +421,9 @@ export default function HqAcquisitionView({
     setFromYmd(a <= b ? a : b);
     setToYmd(a <= b ? b : a);
   };
-  const span = spanDays(fromYmd, toYmd);
-  /** ◀ ▶ — 같은 길이만큼 앞뒤로 */
-  const shiftRange = (dir: -1 | 1) => {
-    const from = shiftYmd(fromYmd, dir * span);
-    const to = shiftYmd(toYmd, dir * span);
-    if (from < minYmd || to > today) return;
-    setFromYmd(from);
-    setToYmd(to);
-  };
   const period: ShortPathPeriod = 'range';
   // 예약은 입고일 기준으로 불러온다 — 고른 기간이 걸친 달 전체 (이전 「이번 달」과 같은 범위)
-  useReservationRange(`${fromYmd.slice(0, 7)}-01`, monthEnd(toYmd));
+  useReservationRange(`${fromYmd.slice(0, 7)}-01`, hqMonthEnd(toYmd));
   const [days, setDays] = useState<HomepageDayStat[] | null>(null);
   const [landingDays, setLandingDays] = useState<HomepageLandingDay[]>([]);
   const [error, setError] = useState('');
@@ -570,72 +540,15 @@ export default function HqAcquisitionView({
 
   return (
     <div className="space-y-4">
-      <div className="space-y-2">
-        <div className="flex flex-wrap gap-1.5 select-none">
-          {presets.map((p) => {
-            const active = p.from === fromYmd && p.to === toYmd;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                disabled={p.from < minYmd}
-                onClick={() => setRange(p.from, p.to)}
-                className={`px-3 py-1.5 rounded-lg text-[13px] font-black border transition-all disabled:opacity-30 ${
-                  active
-                    ? 'bg-amber-500 text-neutral-950 border-amber-500'
-                    : 'bg-[#1C1C1E] text-zinc-400 border-neutral-800 hover:text-white'
-                }`}
-              >
-                {p.label}
-              </button>
-            );
-          })}
-        </div>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            aria-label="이전 기간"
-            disabled={shiftYmd(fromYmd, -span) < minYmd}
-            onClick={() => shiftRange(-1)}
-            className="shrink-0 px-2.5 py-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-[13px] font-black text-zinc-200 disabled:opacity-30"
-          >
-            ◀
-          </button>
-          <input
-            type="date"
-            value={fromYmd}
-            min={minYmd}
-            max={today}
-            onChange={(e) => e.target.value && setRange(e.target.value, toYmd)}
-            aria-label="시작 날짜"
-            className="flex-1 min-w-0 px-1.5 py-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-[13px] font-black text-white text-center [color-scheme:dark]"
-          />
-          <span className="shrink-0 text-zinc-500 font-black">~</span>
-          <input
-            type="date"
-            value={toYmd}
-            min={minYmd}
-            max={today}
-            onChange={(e) => e.target.value && setRange(fromYmd, e.target.value)}
-            aria-label="끝 날짜"
-            className="flex-1 min-w-0 px-1.5 py-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-[13px] font-black text-white text-center [color-scheme:dark]"
-          />
-          <button
-            type="button"
-            aria-label="다음 기간"
-            disabled={shiftYmd(toYmd, span) > today}
-            onClick={() => shiftRange(1)}
-            className="shrink-0 px-2.5 py-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-[13px] font-black text-zinc-200 disabled:opacity-30"
-          >
-            ▶
-          </button>
-        </div>
-        <p className="px-1 text-[13px] text-zinc-500 font-bold">
-          {fromYmd === toYmd
-            ? `${dayLabel(fromYmd)} 하루`
-            : `${dayLabel(fromYmd)} – ${dayLabel(toYmd)} · ${span}일`}
-        </p>
-      </div>
+      <HqDateRangePicker
+        fromYmd={fromYmd}
+        toYmd={toYmd}
+        minYmd={minYmd}
+        maxYmd={today}
+        todayYmd={today}
+        presets={presets}
+        onChange={setRange}
+      />
       {nonePathBookings > 0 ? (
         <p className="px-1 text-[13px] text-amber-400/90 font-bold">
           경로 없는 홈 예약 {nonePathBookings}건
