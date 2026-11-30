@@ -4,25 +4,43 @@ import { isAirpickB2CBooking } from './bookingSource';
 import { normalizeDateString } from './reservationNormalize';
 import { exitDateYmd } from './hqAnalytics';
 import { isWawaCompany } from './pricing';
+import { toKSTDateOnlyString } from './kstDate';
+import { isOnlinePaid } from './paymentStatus';
 
-/** 에어픽 B2C 수수료 시작 (KST 달력일) — 지금부터 집계·확인 */
+/** 에어픽 B2C 수수료 집계 시작 (KST 달력일, 입고일 기준) */
 export const B2C_COMMISSION_START_YMD = '2026-11-01';
-/** 기본 요율 — 부가세 별도 15%. 업체 commissionRate 없으면 이것 */
-export const B2C_COMMISSION_RATE = 0.15;
+
+/**
+ * 건당 고정 수수료 마지막 접수일 (KST). 이날까지 접수(createdAt)된 예약 = 건당 5,000원.
+ * 다음 날(2027-01-01 00:00 KST) 접수부터 기준 정가 × 요율. (2026-11-30 대표 결정)
+ */
+export const B2C_FLAT_FEE_LAST_YMD = '2026-12-31';
+/** 건당 고정 수수료 — 부가세 별도 */
+export const B2C_FLAT_FEE_WON = 5000;
+/** 기본 요율 — 부가세 별도 19.5%. 2027-01-01 접수분부터 */
+export const B2C_COMMISSION_RATE = 0.195;
+/**
+ * 예전 입력 칸 기본값(15%). 업체 정보를 저장하면 자동으로 들어갔던 값이라
+ * 15%가 저장돼 있어도 기본 요율로 본다. (2026-11-30 대표 결정)
+ */
+const LEGACY_DEFAULT_RATE = 0.15;
+
+export type CommissionKind = 'flat' | 'rate';
 
 export function reservationListPrice(r: Reservation): number {
   const total = Math.max(0, Math.round(Number(r.totalPrice) || 0));
   const coupon = Math.max(0, Math.round(Number(r.signupCouponWon) || 0));
+  const points = Math.max(0, Math.round(Number(r.pointSpentWon) || 0));
   const listed = Math.max(0, Math.round(Number(r.listPrice) || 0));
   if (listed > 0) return Math.max(listed, total);
-  return total + coupon;
+  return total + coupon + points;
 }
 
 /** 가입 쿠폰 최대 (B2C SIGNUP_COUPON_WON 과 같게) */
 export const SIGNUP_COUPON_MAX_WON = 5000;
 
 /**
- * 수수료 기준 정가 — 서버 금액 검사(priceCheck)가 기본 요금이 더 높다고 했으면 기본 요금.
+ * 수수료 기준 정가(할증 포함) — 서버 금액 검사(priceCheck)가 기본 요금이 더 높다고 했으면 기본 요금.
  * 손님 화면이 보낸 정가가 낮게 들어와도 수수료가 줄지 않게 (2026-11-14 대표 결정: 직접 확인 없이 자동 적용)
  */
 export function reservationCommissionBase(r: Reservation): number {
@@ -31,7 +49,7 @@ export function reservationCommissionBase(r: Reservation): number {
   return r.priceCheck?.ok === false ? Math.max(list, expected) : list;
 }
 
-/** 수수료에서 빼 주는 가입 쿠폰 — 규칙 안 금액만 (카카오 첫 예약 · 최대 5,000원) */
+/** 에어픽이 부담하는 가입 쿠폰 — 규칙 안 금액만 (카카오 첫 예약 · 최대 5,000원) */
 export function reservationSignupCouponWon(r: Reservation): number {
   const coupon = Math.max(0, Math.round(Number(r.signupCouponWon) || 0));
   const capped = Math.min(coupon, SIGNUP_COUPON_MAX_WON);
@@ -40,6 +58,11 @@ export function reservationSignupCouponWon(r: Reservation): number {
     return Math.max(0, Math.min(capped, Math.round(allowed)));
   }
   return capped;
+}
+
+/** 에어픽이 부담하는 포인트 */
+export function reservationPointWon(r: Reservation): number {
+  return Math.max(0, Math.round(Number(r.pointSpentWon) || 0));
 }
 
 /** 서버 기준으로 바꿔 계산했는지 (정산표 「기본 요금 기준」 꼬리표) */
@@ -52,7 +75,7 @@ export function commissionAdjusted(r: Reservation): boolean {
   );
 }
 
-/** 0~1로 정규화. 15 입력 시 0.15. 범위 밖·NaN이면 기본 15% */
+/** 0~1로 정규화. 19.5 입력 시 0.195. 범위 밖·NaN이면 기본 19.5% */
 export function resolveCommissionRate(raw?: number | null): number {
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0) return B2C_COMMISSION_RATE;
@@ -62,32 +85,100 @@ export function resolveCommissionRate(raw?: number | null): number {
   return B2C_COMMISSION_RATE;
 }
 
+/** 업체 요율 — 저장값 없거나 예전 기본값 15%면 기본 19.5% */
 export function companyCommissionRate(company?: Company | null): number {
-  return resolveCommissionRate(company?.commissionRate);
+  const raw = company?.commissionRate;
+  if (raw === undefined || raw === null || (raw as unknown) === '') return B2C_COMMISSION_RATE;
+  const rate = resolveCommissionRate(raw);
+  if (Math.abs(rate - LEGACY_DEFAULT_RATE) < 1e-9) return B2C_COMMISSION_RATE;
+  return rate;
 }
 
 export function rateLabelPercent(rate: number): string {
   const pct = Math.round(resolveCommissionRate(rate) * 1000) / 10;
-  return Number.isInteger(pct) ? String(pct) : String(pct);
+  return String(pct);
 }
 
-/** 기준 정가×요율 − 인정 가입쿠폰(최소 0). 홈·현장은 호출하지 말 것 */
-export function airpickCommissionWon(
-  r: Reservation,
-  rate: number = B2C_COMMISSION_RATE
-): number {
-  const gross = Math.floor(reservationCommissionBase(r) * resolveCommissionRate(rate));
-  return Math.max(0, gross - reservationSignupCouponWon(r));
+/** 예약 접수일 (KST). createdAt 이 없거나 깨졌으면 입고일 */
+export function reservationCreatedKstYmd(r: Reservation): string {
+  return toKSTDateOnlyString(r.createdAt) || normalizeDateString(r.departureDate);
 }
 
-export function partnerPayoutWon(
+/** 2026-12-31(KST)까지 접수 = 건당, 그 뒤 = 요율 */
+export function commissionKind(r: Reservation): CommissionKind {
+  const ymd = reservationCreatedKstYmd(r);
+  return ymd && ymd <= B2C_FLAT_FEE_LAST_YMD ? 'flat' : 'rate';
+}
+
+export function commissionKindLabel(kind: CommissionKind, rate: number): string {
+  return kind === 'flat'
+    ? `건당 ${B2C_FLAT_FEE_WON.toLocaleString()}원`
+    : `${rateLabelPercent(rate)}%`;
+}
+
+export type CommissionBreakdown = {
+  kind: CommissionKind;
+  /** 적용 요율 (건당이면 참고용) */
+  rate: number;
+  /** 기준 정가(할증 포함) */
+  baseWon: number;
+  /** 수수료 — 건당 5,000원 또는 기준 정가 × 요율 */
+  feeWon: number;
+  couponWon: number;
+  pointWon: number;
+  /** 수수료 − 쿠폰 − 포인트. 음수면 에어픽이 업체에 줄 돈 */
+  netWon: number;
+  /** 에어픽 받을 돈 (netWon 이 양수일 때) */
+  receivableWon: number;
+  /** 에어픽이 업체에 줄 돈 (netWon 이 음수일 때, 양수로) */
+  payableWon: number;
+  /** 업체 몫 = 기준 정가 − 수수료 (쿠폰·포인트는 에어픽 부담이라 업체 몫 그대로) */
+  partnerPayoutWon: number;
+};
+
+/**
+ * 에어픽 B2C 예약 1건 수수료. 홈페이지·업체 직접 등록 예약은 0.
+ * @param companyRate 업체 요율 — 2027년(요율) 접수분에만 적용
+ */
+export function computeCommission(
   r: Reservation,
-  rate: number = B2C_COMMISSION_RATE
-): number {
-  return Math.max(
-    0,
-    reservationCommissionBase(r) - airpickCommissionWon(r, rate) - reservationSignupCouponWon(r)
-  );
+  companyRate: number = B2C_COMMISSION_RATE
+): CommissionBreakdown {
+  const kind = commissionKind(r);
+  const rate = resolveCommissionRate(companyRate);
+  const baseWon = reservationCommissionBase(r);
+  if (!isAirpickB2CBooking(r.createdBy)) {
+    return {
+      kind,
+      rate,
+      baseWon,
+      feeWon: 0,
+      couponWon: 0,
+      pointWon: 0,
+      netWon: 0,
+      receivableWon: 0,
+      payableWon: 0,
+      partnerPayoutWon: baseWon,
+    };
+  }
+  // 소수점 오차 없이: 요율을 만분율 정수로 바꿔 계산 (19.5% → 1950)
+  const rateBp = Math.round(rate * 10000);
+  const feeWon = kind === 'flat' ? B2C_FLAT_FEE_WON : Math.floor((baseWon * rateBp) / 10000);
+  const couponWon = reservationSignupCouponWon(r);
+  const pointWon = reservationPointWon(r);
+  const netWon = feeWon - couponWon - pointWon;
+  return {
+    kind,
+    rate,
+    baseWon,
+    feeWon,
+    couponWon,
+    pointWon,
+    netWon,
+    receivableWon: Math.max(0, netWon),
+    payableWon: Math.max(0, -netWon),
+    partnerPayoutWon: Math.max(0, baseWon - feeWon),
+  };
 }
 
 export function companyIdAndName(r: Reservation): { id: string; name: string } {
@@ -108,38 +199,114 @@ function rateByCompanyId(companies: Company[] | undefined, companyId: string): n
   return companyCommissionRate(found);
 }
 
-/** B2C · 해당 월 출고완료 · 수수료 시작일 이후 입고 */
+/**
+ * 정산 기간 (출고 완료일 기준)
+ * - month: 한 달 · 현장 결제 건 (매월 말일 기준 다음 달 5일 청구)
+ * - half: 반월 · 온라인 결제 건 (1~15일분 → 다음 달 1일, 16~말일분 → 다음 달 15일 지급)
+ */
+export type CommissionPeriod =
+  | { kind: 'month'; monthPrefix: string }
+  | { kind: 'half'; monthPrefix: string; half: 1 | 2 };
+
+export function monthPeriod(monthPrefix: string): CommissionPeriod {
+  return { kind: 'month', monthPrefix };
+}
+
+export function periodKey(p: CommissionPeriod): string {
+  return p.kind === 'month' ? p.monthPrefix : `${p.monthPrefix}-H${p.half}`;
+}
+
+/** B2C · 출고완료 · 수수료 시작일 이후 입고 */
+function isCommissionBooking(r: Reservation): boolean {
+  if (r.status !== 'completed_out') return false;
+  if (!isAirpickB2CBooking(r.createdBy)) return false;
+  const dep = normalizeDateString(r.departureDate);
+  if (dep && dep < B2C_COMMISSION_START_YMD) return false;
+  return true;
+}
+
+function exitInPeriod(r: Reservation, p: CommissionPeriod): boolean {
+  const ymd = exitDateYmd(r);
+  if (!ymd.startsWith(p.monthPrefix)) return false;
+  if (p.kind === 'month') return true;
+  const day = parseInt(ymd.slice(8, 10), 10);
+  if (!Number.isFinite(day)) return false;
+  return p.half === 1 ? day <= 15 : day >= 16;
+}
+
+/** 기간 안 수수료 대상 — 월별은 현장 결제 건, 반월은 온라인 결제 건 */
 export function filterB2cCommissionEligible(
   reservations: Reservation[],
-  monthPrefix: string
+  period: CommissionPeriod
 ): Reservation[] {
   return reservations.filter((r) => {
-    if (r.status !== 'completed_out') return false;
-    if (!isAirpickB2CBooking(r.createdBy)) return false;
-    if (!exitDateYmd(r).startsWith(monthPrefix)) return false;
-    const dep = normalizeDateString(r.departureDate);
-    if (dep && dep < B2C_COMMISSION_START_YMD) return false;
-    return true;
+    if (!isCommissionBooking(r)) return false;
+    if (!exitInPeriod(r, period)) return false;
+    const online = isOnlinePaid(r);
+    return period.kind === 'half' ? online : !online;
   });
 }
 
-export type B2cCommissionCompanyRow = {
-  id: string;
-  name: string;
-  rate: number;
+export type B2cCommissionTotals = {
   count: number;
+  flatCount: number;
+  rateCount: number;
   listRevenue: number;
+  feeWon: number;
   couponWon: number;
-  commissionWon: number;
+  pointWon: number;
+  /** 에어픽 받을 돈 합 */
+  receivableWon: number;
+  /** 에어픽이 업체에 줄 돈 합 */
+  payableWon: number;
+  /** 받을 돈 − 줄 돈 */
+  netWon: number;
   partnerPayoutWon: number;
 };
 
+export type B2cCommissionCompanyRow = B2cCommissionTotals & {
+  id: string;
+  name: string;
+  /** 업체 요율 (2027년 접수분에 적용) */
+  rate: number;
+};
+
+function emptyTotals(): B2cCommissionTotals {
+  return {
+    count: 0,
+    flatCount: 0,
+    rateCount: 0,
+    listRevenue: 0,
+    feeWon: 0,
+    couponWon: 0,
+    pointWon: 0,
+    receivableWon: 0,
+    payableWon: 0,
+    netWon: 0,
+    partnerPayoutWon: 0,
+  };
+}
+
+function addBreakdown(acc: B2cCommissionTotals, c: CommissionBreakdown): void {
+  acc.count += 1;
+  if (c.kind === 'flat') acc.flatCount += 1;
+  else acc.rateCount += 1;
+  acc.listRevenue += c.baseWon;
+  acc.feeWon += c.feeWon;
+  acc.couponWon += c.couponWon;
+  acc.pointWon += c.pointWon;
+  acc.receivableWon += c.receivableWon;
+  acc.payableWon += c.payableWon;
+  acc.netWon += c.netWon;
+  acc.partnerPayoutWon += c.partnerPayoutWon;
+}
+
 export function buildB2cCommissionRows(
   reservations: Reservation[],
-  monthPrefix: string,
+  period: CommissionPeriod,
   companies?: Company[]
 ): B2cCommissionCompanyRow[] {
-  const eligible = filterB2cCommissionEligible(reservations, monthPrefix);
+  const eligible = filterB2cCommissionEligible(reservations, period);
   const map = new Map<string, B2cCommissionCompanyRow>();
 
   for (const c of companies || []) {
@@ -149,11 +316,7 @@ export function buildB2cCommissionRows(
       id,
       name: String(c.name || c.id).trim() || c.id,
       rate: companyCommissionRate(c),
-      count: 0,
-      listRevenue: 0,
-      couponWon: 0,
-      commissionWon: 0,
-      partnerPayoutWon: 0,
+      ...emptyTotals(),
     });
   }
 
@@ -162,82 +325,63 @@ export function buildB2cCommissionRows(
     const rate = rateByCompanyId(companies, id);
     let row = map.get(id);
     if (!row) {
-      row = {
-        id,
-        name,
-        rate,
-        count: 0,
-        listRevenue: 0,
-        couponWon: 0,
-        commissionWon: 0,
-        partnerPayoutWon: 0,
-      };
+      row = { id, name, rate, ...emptyTotals() };
       map.set(id, row);
     }
-    const list = reservationCommissionBase(r);
-    const coupon = reservationSignupCouponWon(r);
-    const commission = airpickCommissionWon(r, rate);
-    row.count += 1;
-    row.listRevenue += list;
-    row.couponWon += coupon;
-    row.commissionWon += commission;
-    row.partnerPayoutWon += Math.max(0, list - commission - coupon);
+    addBreakdown(row, computeCommission(r, rate));
   }
 
   return [...map.values()]
     .filter((r) => r.count > 0)
     .sort(
       (a, b) =>
-        b.commissionWon - a.commissionWon ||
-        b.count - a.count ||
-        a.name.localeCompare(b.name, 'ko')
+        b.netWon - a.netWon || b.count - a.count || a.name.localeCompare(b.name, 'ko')
     );
 }
 
-export function sumB2cCommissionRows(rows: B2cCommissionCompanyRow[]): Omit<
-  B2cCommissionCompanyRow,
-  'id' | 'name' | 'rate'
-> {
-  return rows.reduce(
-    (acc, r) => ({
-      count: acc.count + r.count,
-      listRevenue: acc.listRevenue + r.listRevenue,
-      couponWon: acc.couponWon + r.couponWon,
-      commissionWon: acc.commissionWon + r.commissionWon,
-      partnerPayoutWon: acc.partnerPayoutWon + r.partnerPayoutWon,
-    }),
-    { count: 0, listRevenue: 0, couponWon: 0, commissionWon: 0, partnerPayoutWon: 0 }
-  );
+export function sumB2cCommissionRows(rows: B2cCommissionCompanyRow[]): B2cCommissionTotals {
+  const acc = emptyTotals();
+  for (const r of rows) {
+    acc.count += r.count;
+    acc.flatCount += r.flatCount;
+    acc.rateCount += r.rateCount;
+    acc.listRevenue += r.listRevenue;
+    acc.feeWon += r.feeWon;
+    acc.couponWon += r.couponWon;
+    acc.pointWon += r.pointWon;
+    acc.receivableWon += r.receivableWon;
+    acc.payableWon += r.payableWon;
+    acc.netWon += r.netWon;
+    acc.partnerPayoutWon += r.partnerPayoutWon;
+  }
+  return acc;
 }
 
-export type B2cCommissionBookingRow = {
+export type B2cCommissionBookingRow = CommissionBreakdown & {
   id: string;
   companyId: string;
   companyName: string;
+  createdYmd: string;
   exitYmd: string;
   carNumber: string;
-  listPrice: number;
-  couponWon: number;
-  commissionWon: number;
-  partnerPayoutWon: number;
-  rate: number;
+  online: boolean;
   /** signupCouponWon / listPrice 필드가 예약에 없음 */
   estimatedPricing: boolean;
   /** 서버 기본 요금·인정 쿠폰 기준으로 바꿔 계산함 */
   adjusted: boolean;
 };
 
-/** 월간 수수료 건별 — companyId 없으면 전체 */
+/** 기간 수수료 건별 — companyId 없으면 전체 */
 export function listB2cCommissionBookings(
   reservations: Reservation[],
-  monthPrefix: string,
+  period: CommissionPeriod,
   companyId?: string,
   companies?: Company[]
 ): B2cCommissionBookingRow[] {
   const want = String(companyId || '')
     .trim()
     .toLowerCase();
-  return filterB2cCommissionEligible(reservations, monthPrefix)
+  return filterB2cCommissionEligible(reservations, period)
     .filter((r) => {
       if (!want) return true;
       return companyIdAndName(r).id === want;
@@ -245,23 +389,18 @@ export function listB2cCommissionBookings(
     .map((r) => {
       const { id, name } = companyIdAndName(r);
       const rate = rateByCompanyId(companies, id);
-      const list = reservationCommissionBase(r);
-      const coupon = reservationSignupCouponWon(r);
-      const commission = airpickCommissionWon(r, rate);
       const hasList = Number(r.listPrice) > 0;
       const hasCouponField =
         r.signupCouponWon !== undefined && r.signupCouponWon !== null;
       return {
+        ...computeCommission(r, rate),
         id: String(r.id || ''),
         companyId: id,
         companyName: name,
+        createdYmd: reservationCreatedKstYmd(r),
         exitYmd: exitDateYmd(r),
         carNumber: String(r.carNumber || '').trim() || '—',
-        listPrice: list,
-        couponWon: coupon,
-        commissionWon: commission,
-        partnerPayoutWon: Math.max(0, list - commission - coupon),
-        rate,
+        online: isOnlinePaid(r),
         estimatedPricing: !hasList && !hasCouponField,
         adjusted: commissionAdjusted(r),
       };
@@ -272,54 +411,67 @@ export function listB2cCommissionBookings(
     );
 }
 
-/** 월간 제휴(어필리에이트) 고객 할인 합 — B2C 출고완료 */
+/** 월간 제휴(어필리에이트) 고객 할인 합 — B2C 출고완료 (결제 방식 무관) */
 export function sumAffiliateCustomerDiscountInMonth(
   reservations: Reservation[],
   monthPrefix: string
 ): number {
-  return filterB2cCommissionEligible(reservations, monthPrefix).reduce((sum, r) => {
-    const n = Math.max(0, Math.round(Number(r.affiliateCustomerDiscountWon) || 0));
-    return sum + n;
-  }, 0);
+  const period = monthPeriod(monthPrefix);
+  return reservations
+    .filter((r) => isCommissionBooking(r) && exitInPeriod(r, period))
+    .reduce((sum, r) => {
+      const n = Math.max(0, Math.round(Number(r.affiliateCustomerDiscountWon) || 0));
+      return sum + n;
+    }, 0);
 }
 
 /** 정산 명세 CSV (UTF-8 BOM) */
 export function buildCommissionCsv(
   bookings: B2cCommissionBookingRow[],
-  monthPrefix: string
+  period: CommissionPeriod
 ): string {
   const header = [
-    '월',
+    '기간',
     '업체ID',
     '업체명',
     '예약ID',
     '차량번호',
+    '접수일',
     '출고일',
-    '요율',
+    '결제',
+    '수수료종류',
     '정가',
-    '가입쿠폰',
     '수수료',
+    '가입쿠폰',
+    '포인트',
+    '에어픽받을돈',
+    '에어픽줄돈',
     '업체몫',
   ];
   const lines = [header.join(',')];
   for (const b of bookings) {
     lines.push(
       [
-        monthPrefix,
+        periodKey(period),
         b.companyId,
         csvEscape(b.companyName),
         b.id,
         csvEscape(b.carNumber),
+        b.createdYmd,
         b.exitYmd,
-        rateLabelPercent(b.rate) + '%',
-        b.listPrice,
+        b.online ? '온라인' : '현장',
+        csvEscape(commissionKindLabel(b.kind, b.rate)),
+        b.baseWon,
+        b.feeWon,
         b.couponWon,
-        b.commissionWon,
+        b.pointWon,
+        b.receivableWon,
+        b.payableWon,
         b.partnerPayoutWon,
       ].join(',')
     );
   }
-  return `\uFEFF${lines.join('\n')}`;
+  return `﻿${lines.join('\n')}`;
 }
 
 function csvEscape(value: string): string {

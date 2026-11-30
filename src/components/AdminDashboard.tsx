@@ -59,6 +59,7 @@ import {
 } from '../utils/companyProfile';
 import { preparePartnerProfileUploads } from '../lib/companyPhotos';
 import { reportError } from '../lib/errorReport';
+import { companyCommissionRate, rateLabelPercent } from '../utils/b2cCommission';
 
 const getKSTMonthOnlyString = () => {
   const kstDate = new Date(Date.now() + 9 * 60 * 60 * 1000);
@@ -144,8 +145,8 @@ export default function AdminDashboard({
   const [editPhone, setEditPhone] = useState('');
   const [editPassword, setEditPassword] = useState('');
   const [editMemo, setEditMemo] = useState('');
-  /** B2C 수수료율 % 표시용 (15 = 15%). 저장 시 0~1로 변환 */
-  const [editCommissionPercent, setEditCommissionPercent] = useState('15');
+  /** B2C 수수료율 % 표시용 (19.5 = 19.5%). 저장 시 0~1로 변환 */
+  const [editCommissionPercent, setEditCommissionPercent] = useState('19.5');
   const [editAlimtalk, setEditAlimtalk] = useState<CompanyAlimtalkEditForm>(
     EMPTY_ALIMTALK_EDIT_FORM
   );
@@ -339,14 +340,9 @@ export default function AdminDashboard({
     setEditMemo(p.settlementMemo || '');
     const company = companies.find((c) => c.id === p.companyId);
     {
-      const rate = Number(company?.commissionRate);
-      const pct =
-        Number.isFinite(rate) && rate > 0
-          ? rate <= 1
-            ? Math.round(rate * 1000) / 10
-            : rate
-          : 15;
-      setEditCommissionPercent(String(pct));
+      // 저장값 없거나 예전 기본값 15%면 19.5 (2026-11-30 대표 결정, b2cCommission.companyCommissionRate 와 같게)
+      const rate = companyCommissionRate(company);
+      setEditCommissionPercent(rateLabelPercent(rate));
     }
     setEditProfile(readPartnerProfileFromCompany(company));
     setEditAlimtalk(readAlimtalkEditForm(company?.alimtalk));
@@ -1228,10 +1224,10 @@ export default function AdminDashboard({
                             value={editCommissionPercent}
                             onChange={(e) => setEditCommissionPercent(e.target.value)}
                             className="w-full px-3 py-2 border border-neutral-700 bg-[#1C1C1E] text-zinc-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-amber-500/40 font-mono font-semibold"
-                            placeholder="15"
+                            placeholder="19.5"
                           />
                           <p className="mt-1 text-[13px] text-zinc-500 font-semibold leading-relaxed">
-                            에어픽 앱 예약만. 홈·현장은 0%. 기본 15.
+                            에어픽 앱 예약 중 2027-01-01 접수분부터 적용 (2026년 접수분은 건당 5,000원). 홈·현장은 0%. 기본 19.5.
                           </p>
                         </div>
                         <div>

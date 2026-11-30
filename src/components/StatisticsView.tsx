@@ -64,6 +64,7 @@ import {
 import {
   B2C_COMMISSION_START_YMD,
   buildB2cCommissionRows,
+  monthPeriod,
   sumB2cCommissionRows,
 } from '../utils/b2cCommission';
 import HqAcquisitionView from './HqAcquisitionView';
@@ -478,7 +479,7 @@ export default function StatisticsView({
     );
     const hqCommissionRows =
       hqMonthPrefix >= B2C_COMMISSION_START_YMD.slice(0, 7)
-        ? buildB2cCommissionRows(masterActiveRes, hqMonthPrefix, companies)
+        ? buildB2cCommissionRows(masterActiveRes, monthPeriod(hqMonthPrefix), companies)
         : [];
     const hqCommissionSum = sumB2cCommissionRows(hqCommissionRows);
     const hqTodayCompanyRows = buildHqTodayCompanyRows(masterActiveRes, hqDay, companies);
@@ -944,7 +945,7 @@ export default function StatisticsView({
                   <span className="text-lg font-black text-fuchsia-200 font-mono block">
                     {hqMonthPrefix < B2C_COMMISSION_START_YMD.slice(0, 7)
                       ? '—'
-                      : `${hqCommissionSum.commissionWon.toLocaleString()}원`}
+                      : `${hqCommissionSum.netWon.toLocaleString()}원`}
                   </span>
                   <span className="text-[13px] text-zinc-500 font-bold">
                     {hqCommissionSum.count}건 · 정산 →

@@ -17,6 +17,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
+    "test": "tsx --test src/**/*.test.ts",
     "firebase:login": "firebase login",
     "firebase:projects": "firebase projects:list",
     "firebase:rules:deploy": "firebase deploy --only firestore:rules",
