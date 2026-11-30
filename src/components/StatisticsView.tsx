@@ -37,9 +37,7 @@ import {
 import CustomerVisitBadge from './CustomerVisitBadge';
 import DateNavBar from './DateNavBar';
 import {
-  aggregateBookingSourceMetrics,
   aggregateGroupedBookingSourceMetrics,
-  bookingSourceLabel,
   groupedBookingSourceBadgeClass,
   groupedBookingSourceLabel,
   GROUPED_SOURCE_ROWS,
@@ -143,6 +141,13 @@ interface StatisticsViewProps {
   /** 당일예약 등 클릭 → 통일 상세(작업대) */
   onEditReservation?: (res: Reservation) => void;
 }
+
+/** 본사 현황 표 칸 — 예약 경로별 */
+const HQ_SOURCE_COLS = [
+  { key: 'airpick-b2c', label: '에어픽', tone: 'text-fuchsia-300' },
+  { key: 'homepage', label: '홈페이지', tone: 'text-sky-300' },
+  { key: 'b2b', label: '현장', tone: 'text-amber-300' },
+] as const;
 
 export default function StatisticsView({ 
   reservations = [], 
@@ -413,21 +418,6 @@ export default function StatisticsView({
     const hqIsSingleDay = hqFrom === hqTo;
     const hqBusinessDay = hqDayDefaultRef.current;
 
-    // 기간 매출 · 입고일 기준 (예정 포함)
-    const masterTodaySales = masterActiveRes
-      .filter((r) => hqInRange(normalizeDateString(r.departureDate)))
-      .reduce((sum, r) => sum + (r.totalPrice || 0), 0);
-
-    // 기간 입차 — 입고일이 기간 안이고 실제로 들어온 차
-    const masterTodayAdmitted = masterActiveRes.filter(
-      (r) => hqInRange(normalizeDateString(r.departureDate)) && isAdmitted(r.status)
-    ).length;
-
-    // 기간 출차 — 출차 완료일 기준
-    const masterTodayExited = masterActiveRes.filter(
-      (r) => hqInRange(exitDateYmd(r)) && r.status === 'completed_out'
-    ).length;
-
     // 기간에 오늘 이후가 있으면: 아직 안 들어온·안 나간 예정 대수
     const hqPlannedIn = masterActiveRes.filter((r) => {
       const d = normalizeDateString(r.departureDate);
@@ -449,7 +439,6 @@ export default function StatisticsView({
           ? '어제'
           : rangeDayLabel(hqFrom)
       : '기간';
-    const masterParkedNow = masterActiveRes.filter((r) => isParked(r.status)).length;
 
     const hqTodayCompanyRows = buildHqTodayCompanyRows(masterActiveRes, hqFrom, companies, hqTo);
     const hqRangeMix = computePerCompanyCustomerMix(
@@ -474,32 +463,46 @@ export default function StatisticsView({
               normalizeDateString(a.departureDate).localeCompare(normalizeDateString(b.departureDate))
             );
     const hqTodayFocusRows = hqTodayFocusAll.slice(0, HQ_FOCUS_MAX);
-    // 상단 접수 = 업체별 접수 합 (집계 기준 불일치로 4 vs 3 나는 것 방지)
-    const masterTodayReservations = hqTodayCompanyRows.reduce((s, row) => s + row.received, 0);
 
-    const hqTodaySourceMetrics = aggregateBookingSourceMetrics(masterActiveRes, (r) =>
-      hqInRange(toKSTDateOnlyString(r.createdAt))
-    );
+    // 경로별(에어픽·홈페이지·현장) 표 — 합계는 세 칸을 더한 값
+    type HqSrcKey = (typeof HQ_SOURCE_COLS)[number]['key'];
+    const hqZero = (): Record<HqSrcKey, number> => ({ 'airpick-b2c': 0, homepage: 0, b2b: 0 });
+    const hqBySource = {
+      received: hqZero(),
+      admitted: hqZero(),
+      exited: hqZero(),
+      parked: hqZero(),
+      sales: hqZero(),
+    };
+    for (const r of masterActiveRes) {
+      const raw = resolveBookingSourceFromReservation(r);
+      const src: HqSrcKey = raw === 'airpick-b2c' ? 'airpick-b2c' : raw === 'homepage' ? 'homepage' : 'b2b';
+      const dep = normalizeDateString(r.departureDate);
+      if (hqInRange(toKSTDateOnlyString(r.createdAt))) hqBySource.received[src] += 1;
+      if (hqInRange(dep)) {
+        hqBySource.sales[src] += r.totalPrice || 0;
+        if (isAdmitted(r.status)) hqBySource.admitted[src] += 1;
+      }
+      if (hqInRange(exitDateYmd(r)) && r.status === 'completed_out') hqBySource.exited[src] += 1;
+      if (isParked(r.status)) hqBySource.parked[src] += 1;
+    }
+    const hqSourceTableRows: {
+      label: string;
+      values: Record<HqSrcKey, number> | null;
+      money?: boolean;
+    }[] = [
+      { label: hqIsSingleDay ? '당일 예약' : '예약', values: hqBySource.received },
+      { label: '입차', values: hqBySource.admitted },
+      { label: '출차', values: hqBySource.exited },
+      { label: '주차중', values: hqDayIsLive ? hqBySource.parked : null },
+      { label: '매출', values: hqBySource.sales, money: true },
+    ];
 
     const hqMaxYmd = hqMonthEnd(todayStr);
     const hqMinYmd = shiftYmd(todayStr, -365);
-    const hqPrevMonthEnd = shiftYmd(`${todayStr.slice(0, 7)}-01`, -1);
     const hqPresets: HqRangePreset[] = [
-      { id: 'today', label: '오늘', from: hqBusinessDay, to: hqBusinessDay },
-      {
-        id: 'yesterday',
-        label: '어제',
-        from: shiftYmd(hqBusinessDay, -1),
-        to: shiftYmd(hqBusinessDay, -1),
-      },
-      { id: 'last7', label: '최근 7일', from: shiftYmd(hqBusinessDay, -6), to: hqBusinessDay },
+      { id: 'today', label: '일별', from: hqBusinessDay, to: hqBusinessDay },
       { id: 'month', label: '이번 달', from: `${todayStr.slice(0, 7)}-01`, to: hqMaxYmd },
-      {
-        id: 'prevMonth',
-        label: '지난달',
-        from: `${hqPrevMonthEnd.slice(0, 7)}-01`,
-        to: hqPrevMonthEnd,
-      },
     ];
     /** 한 번에 최대 93일 — 길게 고르면 끝 날짜 기준으로 줄인다 */
     const setHqRangeClamped = (from: string, to: string) => {
@@ -564,69 +567,57 @@ export default function StatisticsView({
                 새벽 5시 전이라 어제 영업을 보여줘요. 5시가 지나면 오늘로 넘어가요.
               </p>
             ) : null}
-            <div className="grid grid-cols-2 gap-2.5">
-              {[
-                {
-                  label: hqIsSingleDay ? '당일 예약' : '예약 (접수일)',
-                  value: `${masterTodayReservations}건`,
-                  sub: null as string | null,
-                },
-                {
-                  label: '입차',
-                  value: `${masterTodayAdmitted}대`,
-                  sub: hqPlannedIn > 0 ? `예정 ${hqPlannedIn}대 더` : null,
-                },
-                {
-                  label: '출차',
-                  value: `${masterTodayExited}대`,
-                  sub: hqPlannedOut > 0 ? `예정 ${hqPlannedOut}대 더` : null,
-                },
-                {
-                  label: '주차중 (지금)',
-                  value: hqDayIsLive ? `${masterParkedNow}대` : '—',
-                  sub: null,
-                },
-              ].map((item) => (
-                <div
-                  key={item.label}
-                  className="bg-[#121214] border border-neutral-800/80 rounded-2xl px-4 py-3.5"
-                >
-                  <span className="text-[13px] text-zinc-500 font-bold block">{item.label}</span>
-                  <span className="text-xl font-black text-amber-400 font-mono tracking-tight">
-                    {item.value}
+            <div className="bg-[#121214] border border-neutral-800/80 rounded-2xl px-4 py-3.5 space-y-2.5">
+              <div className="grid grid-cols-[4.25rem_repeat(4,minmax(0,1fr))] items-center gap-x-2 gap-y-2.5">
+                <span className="text-[13px] text-zinc-500 font-bold">{hqDayLabel}</span>
+                {HQ_SOURCE_COLS.map((c) => (
+                  <span key={c.key} className={`text-right text-[13px] font-black ${c.tone}`}>
+                    {c.label}
                   </span>
-                  {item.sub ? (
-                    <span className="block text-[13px] font-bold text-zinc-500">{item.sub}</span>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-            <div className="bg-[#121214] border border-neutral-800/80 rounded-2xl px-4 py-3.5 flex items-center justify-between">
-              <span className="text-[13px] text-zinc-500 font-bold">{hqDayLabel} 매출 · 입고일 기준</span>
-              <span className="text-lg font-black text-white font-mono">
-                {masterTodaySales.toLocaleString()}원
-              </span>
-            </div>
-            <div className="bg-[#121214] border border-neutral-800/80 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="text-[13px] text-zinc-500 font-bold">{hqDayLabel} 접수</span>
-              {(
-                [
-                  ['airpick-b2c', 'text-fuchsia-300'],
-                  ['homepage', 'text-sky-300'],
-                  ['b2b', 'text-amber-300'],
-                ] as const
-              ).map(([key, tone]) => (
-                <span key={key} className={`text-[14px] font-black font-mono ${tone}`}>
-                  {bookingSourceLabel(key)} {hqTodaySourceMetrics[key].count}
+                ))}
+                <span className="text-right text-[13px] font-black text-white">합계</span>
+                {hqSourceTableRows.map((row) => (
+                  <React.Fragment key={row.label}>
+                    <span className="text-[13px] text-zinc-400 font-bold">{row.label}</span>
+                    {HQ_SOURCE_COLS.map((c) => (
+                      <span
+                        key={c.key}
+                        className={`text-right font-mono tabular-nums font-black ${
+                          row.money ? 'text-[12px]' : 'text-[15px]'
+                        } ${row.values == null || row.values[c.key] === 0 ? 'text-zinc-600' : 'text-zinc-200'}`}
+                      >
+                        {row.values == null ? '—' : row.values[c.key].toLocaleString()}
+                      </span>
+                    ))}
+                    <span
+                      className={`text-right font-mono tabular-nums font-black ${
+                        row.money ? 'text-[12px] text-white' : 'text-[16px] text-amber-400'
+                      }`}
+                    >
+                      {row.values == null
+                        ? '—'
+                        : HQ_SOURCE_COLS.reduce((sum, c) => sum + row.values![c.key], 0).toLocaleString()}
+                    </span>
+                  </React.Fragment>
+                ))}
+              </div>
+              {hqPlannedIn > 0 || hqPlannedOut > 0 ? (
+                <p className="text-[13px] font-bold text-amber-300/80">
+                  앞으로 입차 예정 {hqPlannedIn}대 · 출차 예정 {hqPlannedOut}대
+                </p>
+              ) : null}
+              <div className="flex items-center gap-3 border-t border-neutral-800 pt-2.5">
+                <span className="text-[13px] text-zinc-500 font-bold">
+                  예약=접수일 · 입차·매출=입고일 · 출차=출차일
                 </span>
-              ))}
-              <button
-                type="button"
-                onClick={() => setHqTab('acquisition')}
-                className="ml-auto text-[13px] font-black text-zinc-500 hover:text-white"
-              >
-                유입 →
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setHqTab('acquisition')}
+                  className="ml-auto shrink-0 text-[13px] font-black text-zinc-500 hover:text-white"
+                >
+                  유입 →
+                </button>
+              </div>
             </div>
             {hqTodayCompanyRows.length === 0 ? (
               <p className="px-4 py-6 text-center text-[15px] text-zinc-500 font-bold">

@@ -32,13 +32,9 @@ import HqDateRangePicker, { hqMonthEnd, type HqRangePreset } from './HqDateRange
 import type { ShortPathPeriod } from '../utils/airpickShortPathStats';
 
 function rangePresets(today: string): HqRangePreset[] {
-  const prev = shiftYmd(`${today.slice(0, 7)}-01`, -1);
   return [
-    { id: 'today', label: '오늘', from: today, to: today },
-    { id: 'yesterday', label: '어제', from: shiftYmd(today, -1), to: shiftYmd(today, -1) },
-    { id: 'last7', label: '최근 7일', from: shiftYmd(today, -6), to: today },
+    { id: 'today', label: '일별', from: today, to: today },
     { id: 'month', label: '이번 달', from: `${today.slice(0, 7)}-01`, to: today },
-    { id: 'prevMonth', label: '지난달', from: `${prev.slice(0, 7)}-01`, to: prev },
   ];
 }
 
