@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { rereadBusinessRegistrations } from '../lib/documentImportApi';
 import { useReservationRange, monthRange } from '../contexts/ReservationRangeContext';
 import { createPortal } from 'react-dom';
 import { 
@@ -147,6 +148,8 @@ export default function AdminDashboard({
   const [editMemo, setEditMemo] = useState('');
   /** 통신판매 신원정보 — 예약 창 「업체 정보 보기」에 손님에게 보인다 (전자상거래법 제20조 제2항) */
   const [editBiz, setEditBiz] = useState({ number: '', address: '', email: '', mailOrderNumber: '' });
+  const [bizReading, setBizReading] = useState(false);
+  const [bizReadMsg, setBizReadMsg] = useState('');
   /** B2C 수수료율 % 표시용 (19.5 = 19.5%). 저장 시 0~1로 변환 */
   const [editCommissionPercent, setEditCommissionPercent] = useState('19.5');
   const [editAlimtalk, setEditAlimtalk] = useState<CompanyAlimtalkEditForm>(
@@ -327,6 +330,52 @@ export default function AdminDashboard({
 
     removePartnerLocalPartitions(companyId, safeStorage);
     showFlash(`[${companyName}] 하위 업체가 삭제되었습니다.`);
+  };
+
+  const BIZ_FIELD_LABEL: Record<string, string> = {
+    name: '상호',
+    number: '사업자등록번호',
+    representative: '대표',
+    address: '사업장 주소',
+  };
+
+  /** 올려 둔 사업자등록증을 다시 읽어 빈 칸만 채운다. targetId 없으면 서류가 있는 모든 업체 */
+  const handleRereadBusiness = async (targetId?: string) => {
+    if (bizReading) return;
+    setBizReading(true);
+    setBizReadMsg(targetId ? '사업자등록증 읽는 중…' : '모든 업체 사업자등록증 읽는 중… (1~2분)');
+    try {
+      const results = await rereadBusinessRegistrations(targetId ? [targetId] : undefined);
+      const byId = new Map(results.filter((r) => r.ok && r.businessRegistration).map((r) => [r.companyId, r]));
+      if (byId.size) {
+        const nextCompanies = companies.map((c) => {
+          const r = byId.get(c.id);
+          return r ? { ...c, businessRegistration: { ...(c.businessRegistration || {}), ...r.businessRegistration } } : c;
+        });
+        onUpdateCompanies(nextCompanies);
+        safeStorage.setItem('companies', JSON.stringify(nextCompanies));
+      }
+      const mine = editingPartner ? byId.get(editingPartner.companyId) : undefined;
+      if (mine?.businessRegistration) {
+        const br = mine.businessRegistration as Record<string, unknown>;
+        setEditBiz((b) => ({
+          ...b,
+          number: b.number.trim() || String(br.number || ''),
+          address: b.address.trim() || String(br.address || ''),
+        }));
+      }
+      const lines = results.map((r) => {
+        const name = companies.find((c) => c.id === r.companyId)?.name || r.companyId;
+        if (!r.ok) return `${name}: ${r.error || '읽지 못했어요'}`;
+        if (!r.filled.length) return `${name}: 채울 빈 칸 없음`;
+        return `${name}: ${r.filled.map((k) => BIZ_FIELD_LABEL[k] || k).join('·')} 채움`;
+      });
+      setBizReadMsg(lines.length ? lines.join('\n') : '사업자등록증이 올라온 업체가 없어요.');
+    } catch (err) {
+      setBizReadMsg(`읽기 실패: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBizReading(false);
+    }
   };
 
   const handleStartEdit = (p: PartnerCompany) => {
@@ -1244,6 +1293,30 @@ export default function AdminDashboard({
                         <p className="text-[13px] font-black text-zinc-300">사업자 정보 (예약 창에 손님에게 보임)</p>
                         <p className="text-[13px] text-zinc-500 font-semibold leading-relaxed">
                           중개자는 예약 전에 업체 신원정보를 보여 줘야 해요(전자상거래법 제20조). 비어 있으면 예약 창에 안 나와요.
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={bizReading}
+                            onClick={() => editingPartner && void handleRereadBusiness(editingPartner.companyId)}
+                            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-[13px] font-bold text-amber-200 disabled:opacity-50"
+                          >
+                            사업자등록증에서 읽어 오기
+                          </button>
+                          <button
+                            type="button"
+                            disabled={bizReading}
+                            onClick={() => void handleRereadBusiness()}
+                            className="rounded-lg border border-neutral-700 px-3 py-1.5 text-[13px] font-bold text-zinc-300 disabled:opacity-50"
+                          >
+                            입점 업체 전체 읽기
+                          </button>
+                        </div>
+                        {bizReadMsg ? (
+                          <p className="whitespace-pre-line text-[13px] font-semibold text-zinc-400">{bizReadMsg}</p>
+                        ) : null}
+                        <p className="text-[12px] text-zinc-600 font-semibold">
+                          빈 칸만 채워요. 상호·대표는 손님 예약 창에 그대로 쓰여요. 이메일·통신판매업 신고번호는 사업자등록증에 없어서 직접 넣어 주세요.
                         </p>
                         <div className="grid grid-cols-2 gap-3">
                         <div>

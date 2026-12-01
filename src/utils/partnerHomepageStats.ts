@@ -165,6 +165,7 @@ const CHANNEL_KEY_RE = /^[a-z0-9_-]{1,40}$/;
 const RESERVED_CHANNEL_KEYS = new Set([
   'admin',
   'intro',
+  'safety',
   'guide',
   'fees',
   'faq',
@@ -319,6 +320,7 @@ export type HomepageLandingDay = {
 const PARTNER_PAGE_LABELS: Record<string, string> = {
   home: '홈',
   intro: '업체 소개',
+  safety: '안심확인',
   guide: '이용 안내',
   fees: '요금',
   faq: '자주 묻는 질문',

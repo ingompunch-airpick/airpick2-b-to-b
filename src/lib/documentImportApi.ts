@@ -150,3 +150,25 @@ export async function inboxPreviewUrl(maskedPath: string): Promise<string> {
   await ensureFirestoreAuth();
   return getDownloadURL(ref(storage, maskedPath));
 }
+
+export type RereadBusinessResult = {
+  companyId: string;
+  ok: boolean;
+  error?: string;
+  /** 이번에 채운 칸: name · number · representative · address */
+  filled: string[];
+  businessRegistration?: Record<string, unknown>;
+};
+
+/** 이미 올린 사업자등록증을 다시 읽어 빈 칸을 채운다 (본사 전용). companyIds 없으면 서류가 있는 모든 업체 */
+export async function rereadBusinessRegistrations(
+  companyIds?: string[],
+  overwrite = false
+): Promise<RereadBusinessResult[]> {
+  await ensureFirestoreAuth();
+  const call = httpsCallable<
+    { companyIds?: string[]; overwrite?: boolean },
+    { results: RereadBusinessResult[] }
+  >(functionsSeoul, 'rereadBusinessRegistrations', { timeout: 300_000 });
+  return (await call({ ...(companyIds?.length ? { companyIds } : {}), overwrite })).data.results;
+}
