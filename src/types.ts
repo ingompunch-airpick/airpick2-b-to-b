@@ -304,6 +304,12 @@ export interface CompanyBusinessRegistration {
   /** 123-45-67890 */
   number?: string;
   representative?: string;
+  /** 사업장 주소 (사업자등록증 소재지) */
+  address?: string;
+  /** 사업자 이메일 */
+  email?: string;
+  /** 통신판매업 신고번호 — 없으면 '해당 없음' */
+  mailOrderNumber?: string;
   updatedAt?: string;
 }
 

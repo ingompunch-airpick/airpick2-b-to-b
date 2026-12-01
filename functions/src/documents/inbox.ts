@@ -95,7 +95,7 @@ interface ApplyItem {
   maskedPath?: unknown;
   docType?: unknown;
   companyIds?: unknown;
-  business?: { name?: unknown; registrationNumber?: unknown; representative?: unknown };
+  business?: { name?: unknown; registrationNumber?: unknown; representative?: unknown; address?: unknown };
   insurance?: {
     provider?: unknown;
     productName?: unknown;
@@ -160,16 +160,20 @@ export const applyInboxDocuments = onCall(
           if (docType === 'business_registration') {
             const b = item.business || {};
             const number = String(b.registrationNumber ?? '').replace(/\D/g, '');
+            // 본사가 직접 넣은 이메일·통신판매업 신고번호는 지우지 않는다 (점 표기로 칸별 갱신)
             await ref.update({
               'verificationDocuments.businessRegistrationUrl': url,
-              businessRegistration: {
-                ...(text(b.name, 80) ? { name: text(b.name, 80) } : {}),
-                ...(number.length === 10
-                  ? { number: `${number.slice(0, 3)}-${number.slice(3, 5)}-${number.slice(5)}` }
-                  : {}),
-                ...(text(b.representative, 40) ? { representative: text(b.representative, 40) } : {}),
-                updatedAt: now,
-              },
+              ...(text(b.name, 80) ? { 'businessRegistration.name': text(b.name, 80) } : {}),
+              ...(number.length === 10
+                ? {
+                    'businessRegistration.number': `${number.slice(0, 3)}-${number.slice(3, 5)}-${number.slice(5)}`,
+                  }
+                : {}),
+              ...(text(b.representative, 40)
+                ? { 'businessRegistration.representative': text(b.representative, 40) }
+                : {}),
+              ...(text(b.address, 160) ? { 'businessRegistration.address': text(b.address, 160) } : {}),
+              'businessRegistration.updatedAt': now,
               updatedAt: now,
             });
           } else {

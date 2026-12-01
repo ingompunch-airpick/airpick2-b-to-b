@@ -145,6 +145,8 @@ export default function AdminDashboard({
   const [editPhone, setEditPhone] = useState('');
   const [editPassword, setEditPassword] = useState('');
   const [editMemo, setEditMemo] = useState('');
+  /** 통신판매 신원정보 — 예약 창 「업체 정보 보기」에 손님에게 보인다 (전자상거래법 제20조 제2항) */
+  const [editBiz, setEditBiz] = useState({ number: '', address: '', email: '', mailOrderNumber: '' });
   /** B2C 수수료율 % 표시용 (19.5 = 19.5%). 저장 시 0~1로 변환 */
   const [editCommissionPercent, setEditCommissionPercent] = useState('19.5');
   const [editAlimtalk, setEditAlimtalk] = useState<CompanyAlimtalkEditForm>(
@@ -339,6 +341,12 @@ export default function AdminDashboard({
     setEditPassword(p.password || '');
     setEditMemo(p.settlementMemo || '');
     const company = companies.find((c) => c.id === p.companyId);
+    setEditBiz({
+      number: company?.businessRegistration?.number || '',
+      address: company?.businessRegistration?.address || '',
+      email: company?.businessRegistration?.email || '',
+      mailOrderNumber: company?.businessRegistration?.mailOrderNumber || '',
+    });
     {
       // 저장값 없거나 예전 기본값 15%면 19.5 (2026-11-30 대표 결정, b2cCommission.companyCommissionRate 와 같게)
       const rate = companyCommissionRate(company);
@@ -453,6 +461,23 @@ export default function AdminDashboard({
       }
       const commissionRate = Math.round(commissionPct * 1000) / 100000; // 15 → 0.15
 
+      const bizDigits = editBiz.number.replace(/\D/g, '');
+      if (bizDigits && bizDigits.length !== 10) {
+        setSaveEditError('사업자등록번호는 숫자 10자리예요. (예: 123-45-67890)');
+        savingEditRef.current = false;
+        setSavingEdit(false);
+        return;
+      }
+      const prevBiz = companies.find((c) => c.id === editingPartner.companyId)?.businessRegistration || {};
+      const bizPatch = {
+        ...prevBiz,
+        number: bizDigits ? `${bizDigits.slice(0, 3)}-${bizDigits.slice(3, 5)}-${bizDigits.slice(5)}` : '',
+        address: editBiz.address.trim().slice(0, 160),
+        email: editBiz.email.trim().slice(0, 120),
+        mailOrderNumber: editBiz.mailOrderNumber.trim().slice(0, 60),
+        updatedAt: new Date().toISOString(),
+      };
+
       const previousId = editingPartner.companyId;
       const updatedPartners = partners.map((p) => {
         if (p.companyId === previousId) {
@@ -482,6 +507,7 @@ export default function AdminDashboard({
             commissionRate,
             commissionMode: 'invoice' as const,
             alimtalk: alimtalkPatch,
+            businessRegistration: { ...(c.businessRegistration || {}), ...bizPatch },
           };
           return applyPartnerProfileToCompany(withBasics, profileToSave);
         }
@@ -505,6 +531,7 @@ export default function AdminDashboard({
             status: editingPartner.status || 'active',
             isOperatorPrimary: true,
             alimtalk: alimtalkPatch,
+            businessRegistration: bizPatch,
             ...profileExtrasForFirestore(profileToSave),
           },
         });
@@ -1210,6 +1237,55 @@ export default function AdminDashboard({
                             placeholder="새 비밀번호"
                           />
                           <p className="mt-1 text-[13px] text-zinc-500 font-semibold">비워 두면 지금 비밀번호를 유지합니다.</p>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-neutral-800 bg-neutral-900/40 p-3 space-y-2">
+                        <p className="text-[13px] font-black text-zinc-300">사업자 정보 (예약 창에 손님에게 보임)</p>
+                        <p className="text-[13px] text-zinc-500 font-semibold leading-relaxed">
+                          중개자는 예약 전에 업체 신원정보를 보여 줘야 해요(전자상거래법 제20조). 비어 있으면 예약 창에 안 나와요.
+                        </p>
+                        <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-[13px] text-zinc-400 block mb-1 font-bold">사업자등록번호</label>
+                          <input
+                            type="text"
+                            value={editBiz.number}
+                            onChange={(e) => setEditBiz((b) => ({ ...b, number: e.target.value }))}
+                            className="w-full px-3 py-2 border border-neutral-700 bg-[#1C1C1E] text-zinc-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-amber-500/40 font-mono font-semibold"
+                            placeholder="123-45-67890"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[13px] text-zinc-400 block mb-1 font-bold">통신판매업 신고번호</label>
+                          <input
+                            type="text"
+                            value={editBiz.mailOrderNumber}
+                            onChange={(e) => setEditBiz((b) => ({ ...b, mailOrderNumber: e.target.value }))}
+                            className="w-full px-3 py-2 border border-neutral-700 bg-[#1C1C1E] text-zinc-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-amber-500/40 font-semibold"
+                            placeholder="없으면 「해당 없음」"
+                          />
+                        </div>
+                        </div>
+                        <div>
+                          <label className="text-[13px] text-zinc-400 block mb-1 font-bold">사업장 주소</label>
+                          <input
+                            type="text"
+                            value={editBiz.address}
+                            onChange={(e) => setEditBiz((b) => ({ ...b, address: e.target.value }))}
+                            className="w-full px-3 py-2 border border-neutral-700 bg-[#1C1C1E] text-zinc-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-amber-500/40 font-semibold"
+                            placeholder="사업자등록증 소재지"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[13px] text-zinc-400 block mb-1 font-bold">이메일</label>
+                          <input
+                            type="text"
+                            value={editBiz.email}
+                            onChange={(e) => setEditBiz((b) => ({ ...b, email: e.target.value }))}
+                            className="w-full px-3 py-2 border border-neutral-700 bg-[#1C1C1E] text-zinc-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-amber-500/40 font-semibold"
+                            placeholder="업체 이메일"
+                          />
                         </div>
                       </div>
 

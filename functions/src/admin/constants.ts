@@ -35,6 +35,8 @@ export const ALLOWED_COMPANY_PATCH_KEYS = [
   'outdoorParkingLng',
   'parkingLots',
   'verificationDocuments',
+  /** 통신판매 신원정보 (상호·사업자등록번호·대표·사업장 주소·이메일·통신판매업 신고번호) — 예약 전 손님에게 표시 */
+  'businessRegistration',
   'insurance',
   'hasInsurance',
   'insuranceProvider',
