@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, RefreshCw, Search, UsersRound } from 'lucide-react';
 import {
+  adjustMemberPoints,
   fetchKakaoMembers,
   fetchPointEntries,
   type KakaoMemberRow,
@@ -28,7 +29,104 @@ const POINT_TYPE_LABEL: Record<string, string> = {
   spend: '예약에 사용',
   refund: '취소로 돌려받음',
   reverse: '출고 되돌림으로 회수',
+  grant: '본사 지급',
+  revoke: '본사 회수',
 };
+
+/** 본사 포인트 지급·회수 — 사유 필수, 회수는 잔액까지 (서버가 다시 확인) */
+function PointAdjustForm({
+  uid,
+  balance,
+  onDone,
+}: {
+  uid: string;
+  balance: number;
+  onDone: (balance: number) => void;
+}) {
+  const [kind, setKind] = useState<'grant' | 'revoke'>('grant');
+  const [won, setWon] = useState(1000);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  const tooMuch = kind === 'revoke' && won > balance;
+  const canSubmit = !busy && won > 0 && reason.trim().length >= 2 && !tooMuch;
+
+  const submit = async () => {
+    if (!canSubmit) return;
+    const label = kind === 'grant' ? '지급' : '회수';
+    if (!window.confirm(`${won.toLocaleString()}P ${label}할까요?\n사유: ${reason.trim()}`)) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const next = await adjustMemberPoints({ uid, kind, won, reason: reason.trim() });
+      setReason('');
+      setMessage(`${label}했어요. 남은 포인트 ${next.toLocaleString()}P`);
+      onDone(next);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : `${label}하지 못했어요.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-2 rounded-xl border border-neutral-800 bg-neutral-950/60 p-2.5 space-y-2">
+      <p className="text-[12px] font-black text-zinc-300">포인트 지급·회수</p>
+      <div className="grid grid-cols-2 gap-1.5">
+        {(['grant', 'revoke'] as const).map((k) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setKind(k)}
+            className={cn(
+              'rounded-lg py-1.5 text-[12px] font-black border',
+              kind === k
+                ? k === 'grant'
+                  ? 'bg-amber-500/15 border-amber-500/50 text-amber-300'
+                  : 'bg-rose-500/15 border-rose-500/50 text-rose-300'
+                : 'border-neutral-800 text-zinc-500'
+            )}
+          >
+            {k === 'grant' ? '지급' : '회수'}
+          </button>
+        ))}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <input
+          type="text"
+          inputMode="numeric"
+          value={won > 0 ? won.toLocaleString() : ''}
+          onChange={(e) => setWon(Number(e.target.value.replace(/\D/g, '').slice(0, 6)) || 0)}
+          className="w-24 rounded-lg border border-neutral-700 bg-[#131315] px-2 py-1.5 text-right text-[13px] font-black text-white tabular-nums outline-none focus:border-amber-500/50"
+          aria-label="포인트"
+        />
+        <span className="text-[12px] font-bold text-zinc-500">P</span>
+        <input
+          type="text"
+          value={reason}
+          onChange={(e) => setReason(e.target.value.slice(0, 100))}
+          placeholder="사유 (예: 허위 후기 삭제)"
+          className="min-w-0 flex-1 rounded-lg border border-neutral-700 bg-[#131315] px-2 py-1.5 text-[12px] font-bold text-white placeholder:text-zinc-600 outline-none focus:border-amber-500/50"
+          aria-label="사유"
+        />
+      </div>
+      {tooMuch ? (
+        <p className="text-[12px] font-bold text-rose-300">남은 포인트({balance.toLocaleString()}P)보다 많이 회수할 수 없어요.</p>
+      ) : null}
+      <button
+        type="button"
+        disabled={!canSubmit}
+        onClick={() => void submit()}
+        className="w-full rounded-lg bg-white py-2 text-[13px] font-black text-neutral-900 disabled:opacity-40"
+      >
+        {busy ? '처리 중…' : kind === 'grant' ? '지급하기' : '회수하기'}
+      </button>
+      {message ? <p className="text-[12px] font-bold text-zinc-300">{message}</p> : null}
+      <p className="text-[11px] text-zinc-600">사유가 포인트 기록에 남아요.</p>
+    </div>
+  );
+}
 
 type EntriesState = { loading: boolean; rows: PointEntryRow[]; error: string };
 
@@ -238,8 +336,8 @@ export default function HqMembersView() {
             {filtered.slice(0, shown).map((m) => {
               const open = openUid === m.uid;
               return (
+                <div key={m.uid}>
                 <button
-                  key={m.uid}
                   type="button"
                   onClick={() => {
                     const next = open ? null : m.uid;
@@ -274,8 +372,9 @@ export default function HqMembersView() {
                       <p className="text-[12px] text-zinc-500">{dotDate(m.createdAt)} 가입</p>
                     </div>
                   </div>
+                </button>
                   {open && (
-                    <div className="mt-2 rounded-xl bg-neutral-900/70 px-3 py-2 text-[12px] text-zinc-400 space-y-0.5">
+                    <div className="mx-4 mb-3 rounded-xl bg-neutral-900/70 px-3 py-2 text-[12px] text-zinc-400 space-y-0.5">
                       <p>차종: {m.carModel || '—'}</p>
                       <p>최근 정보 수정: {dotDate(m.updatedAt)}</p>
                       <p className="text-zinc-600 break-all">회원 id: {m.uid}</p>
@@ -296,6 +395,7 @@ export default function HqMembersView() {
                                 <span className="truncate">
                                   {dotDate(e.at)} · {POINT_TYPE_LABEL[e.type] || e.type}
                                   {e.reservationId ? ` · ${e.reservationId.slice(-6)}` : ''}
+                                  {e.reason ? ` · ${e.reason}` : ''}
                                 </span>
                                 <span className={cn('shrink-0 font-black', e.won >= 0 ? 'text-amber-300' : 'text-zinc-300')}>
                                   {e.won >= 0 ? '+' : ''}
@@ -305,10 +405,20 @@ export default function HqMembersView() {
                             ))}
                           </ul>
                         )}
+                        <PointAdjustForm
+                          uid={m.uid}
+                          balance={m.pointBalance}
+                          onDone={(balance) => {
+                            setRows((prev) =>
+                              prev.map((r) => (r.uid === m.uid ? { ...r, pointBalance: balance } : r))
+                            );
+                            void loadEntries(m.uid);
+                          }}
+                        />
                       </div>
                     </div>
                   )}
-                </button>
+                </div>
               );
             })}
           </div>

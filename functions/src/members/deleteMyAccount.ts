@@ -15,6 +15,8 @@ function won(value: unknown): number {
  * - 진행 중인 예약이 있으면 막는다 (끝난 뒤 탈퇴).
  * - 가입 쿠폰을 쓴 회원만 해시로 남겨 재가입 쿠폰을 막는다.
  * - 회원 정보·광고 동의 기록을 지우고 로그인 계정을 삭제한다.
+ * - 포인트는 소멸한다. 잔액·적립 내역을 지우고, 탈퇴 표시만 남겨 이후 적립이 다시 생기지 않게 한다
+ *   (이용약관 제11조 제7항, 개인정보처리방침 제3조).
  * - 예약·결제 기록은 개인정보처리방침의 보관 기간 동안 남는다 (예약 문서는 건드리지 않음).
  */
 export const deleteMyAccount = onCall({ region: 'asia-northeast3', maxInstances: 5 }, async (request) => {
@@ -57,12 +59,16 @@ export const deleteMyAccount = onCall({ region: 'asia-northeast3', maxInstances:
   const batch = db.batch();
   logs.docs.forEach((d) => batch.delete(d.ref));
   batch.delete(memberRef);
-  batch.set(
-    db.collection('pointAccounts').doc(uid),
-    { memberDeletedAt: new Date().toISOString() },
-    { merge: true }
-  );
+  const pointAccountRef = db.collection('pointAccounts').doc(uid);
+  batch.set(pointAccountRef, { uid, balance: 0, memberDeletedAt: new Date().toISOString() });
   await batch.commit();
+
+  await db.recursiveDelete(pointAccountRef.collection('entries')).catch((err) => {
+    console.error('[deleteMyAccount] point entries delete failed', {
+      uid,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  });
 
   await admin.auth().deleteUser(uid).catch((err) => {
     console.error('[deleteMyAccount] auth delete failed', { uid, err: err instanceof Error ? err.message : String(err) });

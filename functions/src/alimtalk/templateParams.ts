@@ -121,11 +121,21 @@ function nowKstLabel(now: Date = new Date()): string {
   return `${k.getUTCMonth() + 1}월 ${k.getUTCDate()}일 ${hh}:${mm}`;
 }
 
+/** "2026-12-21" + "18:35" → 「12월 21일 18:35」 (주차일시와 같은 꼴) */
+function monthDayTimeLabel(date?: string, time?: string): string {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec((date || '').trim());
+  if (!m) return '-';
+  const t = (time || '').trim();
+  return `${Number(m[2])}월 ${Number(m[3])}일${t ? ` ${t}` : ''}`;
+}
+
 export function buildCheckinParams(
   reservation: ReservationSnapshot,
+  companyPhone: string,
   _receiptUrl: string = buildReceiptUrl(reservation),
   now: Date = new Date()
 ): AlimtalkTemplateParams {
+  const flight = (reservation.arrivalFlight || '').replace(/\s+/g, '').toUpperCase();
   return {
     ...baseParams(reservation),
     고객명: clampAlimtalkValue(reservation.userName?.trim() || '고객'),
@@ -133,6 +143,10 @@ export function buildCheckinParams(
     업체명: firstFilled(reservation.companyName),
     주차일시: nowKstLabel(now),
     보관방식: reservation.isIndoor === false ? '야외' : '실내',
+    귀국일시: monthDayTimeLabel(reservation.arrivalDate, reservation.arrivalTime),
+    귀국터미널: terminalLabel(reservation.arrivalTerminal || reservation.departureTerminal),
+    귀국편: flight || '미등록',
+    업체연락처: firstFilled(companyPhone.replace(/\s+/g, '')),
   };
 }
 

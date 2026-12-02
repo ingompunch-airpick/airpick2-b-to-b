@@ -1,8 +1,8 @@
 import * as admin from 'firebase-admin';
 import { staffCancelRefundRatio } from '../payments/refundPolicy';
 
-/** 사용 단위. 클라이언트 접수 화면과 같아야 한다. */
-export const POINT_STEP_WON = 5000;
+/** 사용 단위. 클라이언트 접수 화면과 같아야 한다. (대표 결정 2026-12-02, 이전 5,000) */
+export const POINT_STEP_WON = 1000;
 
 /** 후기 적립. 카카오 회원 예약 1건당 한 번 (대표 결정 2026-12-01). */
 export const REVIEW_POINT_WON = 1000;
@@ -25,6 +25,11 @@ function kakaoUid(data: FirebaseFirestore.DocumentData): string | null {
 
 function accountRef(uid: string) {
   return admin.firestore().doc(`pointAccounts/${uid}`);
+}
+
+/** 탈퇴한 회원 — 포인트가 소멸했으니 적립·회수·환원을 더 하지 않는다. */
+function isDeletedAccount(acc: FirebaseFirestore.DocumentSnapshot): boolean {
+  return typeof acc.data()?.memberDeletedAt === 'string';
 }
 
 /**
@@ -124,6 +129,7 @@ async function earnOnCheckout(reservationId: string): Promise<void> {
 
     const accRef = accountRef(uid);
     const accSnap = await tx.get(accRef);
+    if (isDeletedAccount(accSnap)) return;
     const balance = Math.floor(Number(accSnap.data()?.balance) || 0);
     const nextBalance = balance + earned;
     const now = new Date().toISOString();
@@ -157,7 +163,7 @@ export async function earnOnReview(reservationId: string): Promise<number> {
     const accRef = accountRef(uid);
     const entryRef = accRef.collection('entries').doc(`review_${reservationId}`);
     const [accSnap, entrySnap] = await Promise.all([tx.get(accRef), tx.get(entryRef)]);
-    if (entrySnap.exists) return 0;
+    if (entrySnap.exists || isDeletedAccount(accSnap)) return 0;
 
     const balance = Math.floor(Number(accSnap.data()?.balance) || 0);
     const nextBalance = balance + REVIEW_POINT_WON;
@@ -189,6 +195,10 @@ async function reverseEarn(reservationId: string): Promise<void> {
     if (uid && earned > 0) {
       const accRef = accountRef(uid);
       const accSnap = await tx.get(accRef);
+      if (isDeletedAccount(accSnap)) {
+        tx.update(ref, { pointsEarnedWon: admin.firestore.FieldValue.delete() });
+        return;
+      }
       const balance = Math.floor(Number(accSnap.data()?.balance) || 0);
       const nextBalance = balance - earned;
       const now = new Date().toISOString();
@@ -227,6 +237,10 @@ async function refundSpend(reservationId: string): Promise<void> {
     if (uid && spent > 0) {
       const accRef = accountRef(uid);
       const accSnap = await tx.get(accRef);
+      if (isDeletedAccount(accSnap)) {
+        tx.update(ref, { pointRefunded: true });
+        return;
+      }
       const balance = Math.floor(Number(accSnap.data()?.balance) || 0);
       const nextBalance = balance + spent;
       const now = new Date().toISOString();

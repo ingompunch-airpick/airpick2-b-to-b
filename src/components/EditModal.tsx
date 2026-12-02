@@ -31,11 +31,67 @@ import {
 } from '../utils/parkingLot';
 import { buildReceiptUrl } from '../utils/receipt';
 import { inferFacilityType } from '../utils/companyProfile';
-import { recalculateReservationPrice } from '../utils/pricing';
+import { getParkingDayCount, recalculateReservationPrice } from '../utils/pricing';
+import { formatPhoneDisplay, formatPhoneInput, normalizePhoneDigits } from '../utils/phone';
 import MetaField from './MetaField';
 import { resolveOperatorBrandLabel } from '../utils/operatorBrandLabel';
 function cn(...classes: (string | boolean | undefined | null)[]) {
   return classes.filter(Boolean).join(' ');
+}
+
+/** 「3박 4일」 — 요금 일수(입·출고일 포함)와 같은 기준 */
+function stayLengthLabel(depDate: string, arrDate: string): string {
+  if (!depDate || !arrDate) return '';
+  const days = getParkingDayCount(depDate, arrDate);
+  const nights = days - 1;
+  return nights > 0 ? `${nights}박 ${days}일` : '당일';
+}
+
+/** 「1835」 → 「18:35」 */
+function hhmmLabel(raw?: string): string {
+  const d = String(raw || '').replace(/\D/g, '');
+  return d.length === 4 ? `${d.slice(0, 2)}:${d.slice(2)}` : '';
+}
+
+function kstHhmmFromIso(iso?: string): string {
+  if (!iso) return '';
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return '';
+  const k = new Date(t + 9 * 60 * 60 * 1000);
+  return `${String(k.getUTCHours()).padStart(2, '0')}:${String(k.getUTCMinutes()).padStart(2, '0')}`;
+}
+
+/**
+ * 입국편 실시간 정보 (서버가 인천공항 도착 정보로 채우는 flightTracking).
+ * 화면의 입국 항공편과 추적 중인 편명이 다르면 보여 주지 않는다.
+ */
+function arrivalFlightStatus(
+  tracking: Reservation['flightTracking'],
+  flightInput: string
+): { text: string; tone: 'ok' | 'warn' | 'bad' | 'done' } | null {
+  if (!tracking) return null;
+  const norm = (v?: string) => String(v || '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+  const tracked = norm(tracking.arrivalFlight);
+  const typed = norm(flightInput);
+  if (!tracked || !typed || tracked.replace(/^([A-Z]+)0+/, '$1') !== typed.replace(/^([A-Z]+)0+/, '$1')) {
+    return null;
+  }
+  const remark = String(tracking.remark || '');
+  const checked = kstHhmmFromIso(tracking.lastCheckedAt);
+  const checkedNote = checked ? ` · ${checked} 확인` : '';
+  if (remark.includes('결항')) return { text: `결항${checkedNote}`, tone: 'bad' };
+  const landed = kstHhmmFromIso(tracking.landedAt);
+  if (landed || remark.includes('도착')) {
+    const at = landed || hhmmLabel(tracking.estimatedHhmm);
+    return { text: `착륙${at ? ` ${at}` : ''}${checkedNote}`, tone: 'done' };
+  }
+  const eta = hhmmLabel(tracking.estimatedHhmm) || hhmmLabel(tracking.scheduleHhmm);
+  if (!eta) return null;
+  const delay = Math.max(0, Number(tracking.delayMinutes) || 0);
+  if (delay >= 15 || remark.includes('지연')) {
+    return { text: `${eta} 도착 예정 · ${delay > 0 ? `${delay}분 ` : ''}지연${checkedNote}`, tone: 'warn' };
+  }
+  return { text: `${eta} 도착 예정 · 정시${checkedNote}`, tone: 'ok' };
 }
 
 interface EditModalProps {
@@ -100,7 +156,11 @@ export default function EditModal({
 
   useEffect(() => {
     if (driverDetailRes) {
-      setDriverEditPhone(driverDetailRes.phone || '');
+      setDriverEditPhone(
+        normalizePhoneDigits(driverDetailRes.phone).length >= 10
+          ? formatPhoneDisplay(driverDetailRes.phone)
+          : driverDetailRes.phone || ''
+      );
       setDriverEditUserName(driverDetailRes.userName || '');
       const requestText =
         (driverDetailRes as any).userRequest ||
@@ -148,11 +208,15 @@ export default function EditModal({
     driverDetailRes?.airport || resolveCompanyAirportId(matchedCompany)
   );
 
+  const pointSpentWon = Math.max(0, Math.floor(Number(driverDetailRes?.pointSpentWon) || 0));
+  const priceDiscountWon =
+    pointSpentWon + Math.max(0, Math.floor(Number(driverDetailRes?.signupCouponWon) || 0));
+
   const recalculatedPrice = useMemo(() => {
     if (!driverDetailRes || !driverEditDepartureDate || !driverEditArrivalDate) {
       return driverDetailRes?.totalPrice ?? 0;
     }
-    return recalculateReservationPrice(driverDetailRes, matchedCompany, {
+    const gross = recalculateReservationPrice(driverDetailRes, matchedCompany, {
       departureDate: driverEditDepartureDate,
       departureTime: driverEditDepartureTime,
       arrivalDate: driverEditArrivalDate,
@@ -161,7 +225,12 @@ export default function EditModal({
       departureTerminal: driverEditDepartureTerminal,
       arrivalTerminal: driverEditArrivalTerminal,
     });
+    // 업체 요금이 비어 있으면 0이 나온다 — 받아 둔 금액을 0으로 덮지 않는다
+    if (gross <= 0) return Number(driverDetailRes.totalPrice) || 0;
+    // 손님이 쓴 포인트·옛 가입 쿠폰은 다시 계산해도 빼 둔다 (저장 때 할인이 사라지지 않게)
+    return Math.max(0, gross - priceDiscountWon);
   }, [
+    priceDiscountWon,
     driverDetailRes,
     matchedCompany,
     driverEditDepartureDate,
@@ -214,6 +283,8 @@ export default function EditModal({
           ? '반납완료'
           : '상태 전환';
   const hasNotesContent = !!(driverEditUserRequest.trim() || driverEditAdminMemo.trim());
+  const stayLength = stayLengthLabel(driverEditDepartureDate, driverEditArrivalDate);
+  const arrivalStatus = arrivalFlightStatus(driverDetailRes.flightTracking, driverEditArrFlight);
   const receiptUrl = buildReceiptUrl(driverDetailRes, window.location.origin);
   /** 같은 /r 페이지 — 상태에 따라 접수증·입고증·출차확인증 제목 */
   const receiptViewLabel = cancelled
@@ -240,7 +311,11 @@ export default function EditModal({
   const handleSave = () => {
     const operatorName = isEmployee ? employeeName : (isSuperAdmin ? '본사 마스터(최고관리자)' : '업체 마스터');
     const updateData: Record<string, unknown> = {
-      phone: driverEditPhone,
+      // 하이픈만 붙여 보여 준 경우 원래 값 그대로 (번호가 바뀐 경우에만 새 값)
+      phone:
+        normalizePhoneDigits(driverEditPhone) === normalizePhoneDigits(driverDetailRes.phone)
+          ? driverDetailRes.phone || ''
+          : driverEditPhone,
       userName: driverEditUserName.trim(),
       userRequest: driverEditUserRequest,
       customerNotes: driverEditUserRequest,
@@ -440,15 +515,25 @@ export default function EditModal({
 
           <div className="relative group">
             <label className="text-[13px] font-black text-zinc-500 block mb-1">전화번호</label>
-            <div className="relative">
+            <div className="flex items-center gap-2">
               <input
-                type="text"
+                type="tel"
+                inputMode="tel"
                 value={driverEditPhone}
-                onChange={(e) => setDriverEditPhone(e.target.value)}
-                className="w-full bg-[#1C1C1E] border-b border-[#2C2C2E] py-1.5 pr-8 text-[14px] text-white font-bold outline-none focus:border-amber-500 transition-colors font-mono"
+                onChange={(e) => setDriverEditPhone(formatPhoneInput(e.target.value))}
+                className="min-w-0 flex-1 bg-[#1C1C1E] border-b border-[#2C2C2E] py-1.5 text-[14px] text-white font-bold outline-none focus:border-amber-500 transition-colors font-mono"
                 placeholder="전화번호를 입력해주세요"
               />
-              <Phone size={14} className="absolute right-1 top-2.5 text-zinc-500" />
+              {normalizePhoneDigits(driverEditPhone).length >= 9 ? (
+                <a
+                  href={`tel:${normalizePhoneDigits(driverEditPhone)}`}
+                  className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 px-3.5 py-2 text-[13px] font-black text-emerald-400 active:bg-emerald-500/25"
+                  aria-label="고객에게 전화"
+                >
+                  <Phone size={14} />
+                  전화
+                </a>
+              ) : null}
             </div>
           </div>
 
@@ -489,51 +574,74 @@ export default function EditModal({
                 />
               </div>
             </div>
+            {stayLength ? (
+              <p className="pl-12 text-[13px] font-black text-amber-400">
+                {stayLength}
+                <span className="ml-1.5 font-bold text-zinc-500">· 요금은 날짜 기준</span>
+              </p>
+            ) : null}
           </div>
 
           {parkingTypeChoices.length > 0 && (
             <div className="space-y-2">
               <label className="text-[13px] font-black text-zinc-500 block">주차 유형</label>
-              <div
-                className={cn(
-                  'grid gap-2 p-1 bg-neutral-950 rounded-xl border border-neutral-800',
-                  parkingTypeChoices.length <= 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'
-                )}
-              >
-                {parkingTypeChoices.map((choice) => {
-                  const active = isParkingTypeChoiceActive(
-                    choice,
-                    driverEditLotId,
-                    driverEditIsIndoor
-                  );
-                  return (
-                    <button
-                      key={`${choice.kind}-${choice.id}`}
-                      type="button"
-                      onClick={() => {
-                        setDriverEditIsIndoor(choice.isIndoor);
-                        if (choice.kind === 'lot') {
-                          setDriverEditLotId(choice.id);
-                        } else {
-                          setDriverEditLotId(
-                            defaultParkingLotId(companyLots, choice.isIndoor, '')
-                          );
-                        }
-                      }}
-                      className={cn(
-                        'py-2.5 rounded-lg text-[13px] font-black transition-all cursor-pointer',
-                        active
-                          ? choice.isIndoor
-                            ? 'bg-[#A855F7] text-white shadow-sm'
-                            : 'bg-[#22C55E] text-white shadow-sm'
-                          : 'text-zinc-500 hover:text-zinc-300'
-                      )}
-                    >
-                      {choice.label}
-                    </button>
-                  );
-                })}
-              </div>
+              {(parkingTypeChoices.length <= 2
+                ? [{ key: 'all', title: '', items: parkingTypeChoices }]
+                : [
+                    { key: 'indoor', title: '실내', items: parkingTypeChoices.filter((c) => c.isIndoor) },
+                    { key: 'outdoor', title: '야외', items: parkingTypeChoices.filter((c) => !c.isIndoor) },
+                  ].filter((g) => g.items.length > 0)
+              ).map((group) => (
+                <div key={group.key} className="flex items-center gap-2">
+                  {group.title ? (
+                    <span className="w-10 shrink-0 text-[12px] font-black text-zinc-500">{group.title}</span>
+                  ) : null}
+                  <div
+                    className={cn(
+                      'flex-1 grid gap-2 p-1 bg-neutral-950 rounded-xl border border-neutral-800',
+                      group.items.length === 1
+                        ? 'grid-cols-1'
+                        : group.items.length === 2
+                          ? 'grid-cols-2'
+                          : 'grid-cols-3'
+                    )}
+                  >
+                    {group.items.map((choice) => {
+                      const active = isParkingTypeChoiceActive(
+                        choice,
+                        driverEditLotId,
+                        driverEditIsIndoor
+                      );
+                      return (
+                        <button
+                          key={`${choice.kind}-${choice.id}`}
+                          type="button"
+                          onClick={() => {
+                            setDriverEditIsIndoor(choice.isIndoor);
+                            if (choice.kind === 'lot') {
+                              setDriverEditLotId(choice.id);
+                            } else {
+                              setDriverEditLotId(
+                                defaultParkingLotId(companyLots, choice.isIndoor, '')
+                              );
+                            }
+                          }}
+                          className={cn(
+                            'py-2.5 rounded-lg text-[13px] font-black transition-all cursor-pointer truncate px-1',
+                            active
+                              ? choice.isIndoor
+                                ? 'bg-[#A855F7] text-white shadow-sm'
+                                : 'bg-[#22C55E] text-white shadow-sm'
+                              : 'text-zinc-500 hover:text-zinc-300'
+                          )}
+                        >
+                          {choice.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
           )}
 
@@ -615,6 +723,22 @@ export default function EditModal({
                 />
               </div>
             </div>
+            {arrivalStatus ? (
+              <div
+                className={cn(
+                  'rounded-xl border px-3 py-2.5 text-[13px] font-black',
+                  arrivalStatus.tone === 'ok' && 'border-sky-500/30 bg-sky-500/10 text-sky-300',
+                  arrivalStatus.tone === 'warn' && 'border-amber-500/40 bg-amber-500/10 text-amber-300',
+                  arrivalStatus.tone === 'bad' && 'border-rose-500/40 bg-rose-500/10 text-rose-300',
+                  arrivalStatus.tone === 'done' && 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                )}
+              >
+                {arrivalStatus.text}
+                <span className="block mt-0.5 text-[12px] font-bold text-zinc-500">
+                  인천공항 도착 정보 기준 · 자동으로 갱신돼요
+                </span>
+              </div>
+            ) : null}
           </div>
 
           <div className="relative group">
@@ -723,18 +847,47 @@ export default function EditModal({
         {/* Bottom: 요금 미리보기 · 저장 · 다음 상태 */}
         <div className="border-t border-neutral-800 shrink-0 bg-[#1C1C1E]">
           <div className="px-5 py-2.5 flex items-center justify-between gap-3 border-b border-neutral-800/80">
-            <span className="text-[13px] font-bold text-zinc-500">주차 요금</span>
+            <span className="text-[13px] font-bold text-zinc-500">
+              <span className="flex items-center gap-1.5">
+                주차 요금
+                {priceManual ? (
+                  <>
+                    <span className="text-[11px] font-black px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                      직접 수정
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPriceManual(false)}
+                      className="text-[12px] font-black text-sky-400 underline-offset-2 hover:underline cursor-pointer"
+                    >
+                      자동 계산으로
+                    </button>
+                  </>
+                ) : (
+                  <span className="text-[11px] font-black px-1.5 py-0.5 rounded bg-neutral-800 text-zinc-400 border border-neutral-700">
+                    자동 계산
+                  </span>
+                )}
+              </span>
+              {pointSpentWon > 0 ? (
+                <span className="block text-[12px] font-bold text-amber-400/90">
+                  {priceManual
+                    ? `포인트 ${pointSpentWon.toLocaleString()}원 사용한 예약`
+                    : `포인트 ${pointSpentWon.toLocaleString()}원 뺀 금액`}
+                </span>
+              ) : null}
+            </span>
             <div className="flex items-center gap-1 shrink-0">
               <input
-                type="number"
+                type="text"
                 inputMode="numeric"
-                min={0}
-                step={1000}
-                value={editTotalPrice}
+                value={editTotalPrice > 0 ? editTotalPrice.toLocaleString('ko-KR') : '0'}
                 onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, '').slice(0, 9);
                   setPriceManual(true);
-                  setEditTotalPrice(Number(e.target.value) || 0);
+                  setEditTotalPrice(Number(digits) || 0);
                 }}
+                onFocus={(e) => e.currentTarget.select()}
                 className="w-[7.5rem] bg-[#131315] border border-neutral-700 rounded-lg px-2 py-1.5 text-right text-[15px] font-black tabular-nums text-amber-400 focus:outline-none focus:border-amber-500/50"
                 aria-label="주차 요금"
               />

@@ -78,7 +78,7 @@ async function resolveTemplateParams(
         : buildRemindParams(reservation, options);
     }
     case 'checkin':
-      return buildCheckinParams(reservation, receiptUrl);
+      return buildCheckinParams(reservation, companyPhone, receiptUrl);
     case 'checkout':
       return buildCheckoutParams(reservation, companyPhone, receiptUrl);
     case 'cancel': {

@@ -1,5 +1,6 @@
 import { collection, doc, getDoc, getDocs, limit, orderBy, query } from 'firebase/firestore';
-import { db } from '../firebase';
+import { httpsCallable } from 'firebase/functions';
+import { db, functionsSeoul } from '../firebase';
 import { ensurePlatformAdminAuth } from './firebaseAuth';
 
 /** B2C 카카오 회원 (Firestore members/{uid}) — 본사만 읽는다 */
@@ -27,6 +28,10 @@ export type PointEntryRow = {
   balanceAfter: number;
   reservationId: string;
   at: string;
+  /** 본사 지급·회수 사유 */
+  reason: string;
+  /** 본사 지급·회수면 'hq' */
+  by: string;
 };
 
 const MAX_MEMBERS = 5000;
@@ -105,6 +110,25 @@ export async function fetchPointEntries(uid: string): Promise<PointEntryRow[]> {
       balanceAfter: Math.floor(Number(data.balanceAfter) || 0),
       reservationId: str(data.reservationId),
       at: str(data.at),
+      reason: str(data.reason),
+      by: str(data.by),
     };
   });
+}
+
+/** 본사 포인트 지급·회수 — 서버(adjustMemberPoints)가 잔액·기록을 함께 바꾼다. 새 잔액을 돌려준다. */
+export async function adjustMemberPoints(input: {
+  uid: string;
+  kind: 'grant' | 'revoke';
+  won: number;
+  reason: string;
+  reservationId?: string;
+}): Promise<number> {
+  await ensurePlatformAdminAuth();
+  const call = httpsCallable<typeof input, { ok: boolean; balance: number }>(
+    functionsSeoul,
+    'adjustMemberPoints'
+  );
+  const res = await call(input);
+  return Math.floor(Number(res.data?.balance) || 0);
 }
