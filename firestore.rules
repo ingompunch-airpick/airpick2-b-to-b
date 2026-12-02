@@ -338,9 +338,19 @@ service cloud.firestore {
             isPartner()
             && request.resource.data.companyId is string
             && partnerCanAccessCompany(request.resource.data.companyId)
+            // 손님 포인트 사용은 손님 사이트에서만
+            && !('pointSpendWon' in request.resource.data)
           )
           || (
             request.resource.data.status == 'pending'
+            // 포인트·회원 확인·접수 통과 표시는 서버만 쓴다 (꾸민 값으로 포인트가 생기지 않게)
+            && !request.resource.data.keys().hasAny([
+              'pointSpentWon', 'pointsEarnedWon', 'pointRefunded', 'pointSpendSettled',
+              'reviewPointsWon', 'userIdLocked', 'acceptedAt'
+            ])
+            // 포인트 사용은 본인 계정으로만
+            && (!('pointSpendWon' in request.resource.data)
+              || request.resource.data.userId == request.auth.uid)
             && !('checkedInAt' in request.resource.data)
             && !('checkedInBy' in request.resource.data)
             && !('checkedOutAt' in request.resource.data)

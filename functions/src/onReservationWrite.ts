@@ -111,8 +111,8 @@ export const onReservationSync = onDocumentWritten(
 
       const dailyRejected = await enforceDailyIntakeOnCreate(reservationId, afterData);
       if (dailyRejected) return;
-      // 손님 사이트 접수는 통과 표시를 붙인다 — 화면이 이걸 보고 「완료」를 띄운다
-      if (String(afterData.createdBy || '').trim() === 'airpick-b2c') {
+      // 손님 사이트·업체 홈페이지 접수는 통과 표시를 붙인다 — 화면이 이걸 보고 「완료」를 띄운다
+      if (['airpick-b2c', 'homepage'].includes(String(afterData.createdBy || '').trim())) {
         try {
           afterData = await stampAccepted(reservationId, afterData);
         } catch (err) {

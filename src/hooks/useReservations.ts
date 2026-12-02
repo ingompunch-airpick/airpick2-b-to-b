@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { staffCancelRefundMessage, staffCancelRefundRatio } from '../utils/staffCancelRefund';
 import { arrayUnion, doc, getDoc, updateDoc } from 'firebase/firestore';
 import { deleteObject, ref as storageRef } from 'firebase/storage';
 import { db, handleFirestoreError, OperationType, auth, storage } from '../firebase';
@@ -441,10 +442,16 @@ export function useReservations({
       const paidTarget = allReservations.find((r) => r.id === resId);
       if (nextStatus === 'cancelled' && paidTarget?.payment?.status === 'paid') {
         const amount = Number(paidTarget.payment.amount) || 0;
-        const ok = await appConfirm(
-          `에어픽에서 결제한 예약입니다.\n취소하면 손님에게 ${amount.toLocaleString()}원이 전액 환불됩니다.`,
-          { okLabel: '취소하고 환불', danger: true }
+        // 손님 요청 취소는 서버가 환불 규정대로 일부만 돌려준다 — 「전액」이라고 잘못 안내하지 않게
+        const ratio = staffCancelRefundRatio(
+          extraFields?.cancelledBy,
+          paidTarget.departureDate,
+          paidTarget.departureTime
         );
+        const ok = await appConfirm(staffCancelRefundMessage(amount, ratio), {
+          okLabel: ratio > 0 ? '취소하고 환불' : '취소',
+          danger: true,
+        });
         if (!ok) return;
       }
       // 미납인 차를 반납하면 — 받은 수단을 한 번 묻는다 (못 받고 차를 내주는 일 막기)

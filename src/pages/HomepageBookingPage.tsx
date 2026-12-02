@@ -678,11 +678,20 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
 
       await persistReservation(id, payload);
 
-      // 서버가 마감·한도로 거절하면 문서를 지우므로, 잠깐 확인 후 성공 화면을 띄운다.
+      // 서버가 마감·한도로 거절하면 문서를 지운다. 통과하면 acceptedAt 을 붙인다.
+      // 예전엔 1.4초만 보고 완료를 띄워, 서버가 늦게 지우면 손님은 예약된 줄 알았다 (손님 사이트와 같게 최대 15초).
       let rejected = false;
-      for (let i = 0; i < 8; i += 1) {
-        await new Promise((resolve) => window.setTimeout(resolve, 350));
-        const snap = await getDoc(doc(db, 'reservations', id));
+      const started = Date.now();
+      let wait = 700;
+      while (Date.now() - started < 15000) {
+        await new Promise((resolve) => window.setTimeout(resolve, wait));
+        wait = Math.min(1500, wait + 200);
+        let snap;
+        try {
+          snap = await getDoc(doc(db, 'reservations', id));
+        } catch {
+          break; // 읽기 실패는 판단하지 않는다 (서버가 마지막에 다시 본다)
+        }
         if (!snap.exists()) {
           rejected = true;
           break;
@@ -692,7 +701,7 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
           rejected = true;
           break;
         }
-        if (i >= 3) break;
+        if (typeof snap.data()?.acceptedAt === 'string') break;
       }
       if (rejected) {
         setFormError(BOOKING_CLOSED_MESSAGE);

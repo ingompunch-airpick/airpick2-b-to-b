@@ -27,6 +27,28 @@ function accountRef(uid: string) {
   return admin.firestore().doc(`pointAccounts/${uid}`);
 }
 
+/** 포인트는 에어픽 사이트 예약에만 쓰고 쌓는다 (업체 앱·홈페이지 예약 제외) */
+function isAirpickB2cBooking(data: FirebaseFirestore.DocumentData): boolean {
+  return String(data.createdBy || '').trim() === 'airpick-b2c';
+}
+
+/**
+ * 실제 카카오 회원인지 members 문서로 확인한다.
+ * 예약 문서의 memberProvider·userId 는 손님 브라우저가 넣는 값이라 그것만 믿으면
+ * 아무 계정이나 「카카오 회원」으로 꾸며 포인트를 쓰거나 받을 수 있다.
+ * 트랜잭션 안에서 쓰기 전에 불러야 한다(읽기 먼저).
+ */
+async function verifiedKakaoUid(
+  tx: FirebaseFirestore.Transaction,
+  data: FirebaseFirestore.DocumentData
+): Promise<string | null> {
+  const uid = kakaoUid(data);
+  if (!uid) return null;
+  const member = await tx.get(admin.firestore().doc(`members/${uid}`));
+  if (!member.exists || String(member.data()?.provider || '') !== 'kakao') return null;
+  return uid;
+}
+
 /** 탈퇴한 회원 — 포인트가 소멸했으니 적립·회수·환원을 더 하지 않는다. */
 function isDeletedAccount(acc: FirebaseFirestore.DocumentSnapshot): boolean {
   return typeof acc.data()?.memberDeletedAt === 'string';
@@ -55,7 +77,13 @@ export async function settlePointSpendOnCreate(
       typeof current.pointsEarnedWon === 'number' ||
       current.pointRefunded === true ||
       requested > 0;
-    if (!forged && !('pointSpendWon' in current) && !('pointsEarnedWon' in current)) {
+    // pointSpentWon(쓴 포인트)도 서버만 쓰는 값 — 손님이 넣어 오면 지운다
+    if (
+      !forged &&
+      !('pointSpendWon' in current) &&
+      !('pointsEarnedWon' in current) &&
+      !('pointSpentWon' in current)
+    ) {
       return current;
     }
 
@@ -67,7 +95,7 @@ export async function settlePointSpendOnCreate(
       updates.pointRefunded = admin.firestore.FieldValue.delete();
     }
 
-    const uid = kakaoUid(current);
+    const uid = isAirpickB2cBooking(current) ? await verifiedKakaoUid(tx, current) : null;
     const gross = Math.max(0, Math.floor(Number(current.totalPrice) || 0));
     const stepOk = requested >= POINT_STEP_WON && requested % POINT_STEP_WON === 0 && requested <= gross;
     let applied = 0;
@@ -122,8 +150,9 @@ async function earnOnCheckout(reservationId: string): Promise<void> {
     const data = snap.data();
     if (!data || String(data.status || '') !== 'completed_out') return;
     if (typeof data.pointsEarnedWon === 'number') return;
+    if (!isAirpickB2cBooking(data)) return;
 
-    const uid = kakaoUid(data);
+    const uid = await verifiedKakaoUid(tx, data);
     const earned = uid ? pointsEarnedWon(Number(data.totalPrice) || 0) : 0;
     if (!uid || earned < 1) return;
 
@@ -156,8 +185,8 @@ export async function earnOnReview(reservationId: string): Promise<number> {
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const data = snap.data();
-    if (!data) return 0;
-    const uid = kakaoUid(data);
+    if (!data || !isAirpickB2cBooking(data)) return 0;
+    const uid = await verifiedKakaoUid(tx, data);
     if (!uid) return 0;
 
     const accRef = accountRef(uid);
@@ -232,8 +261,15 @@ async function refundSpend(reservationId: string): Promise<void> {
         : data.payment?.status === 'paid'
           ? staffCancelRefundRatio(data.cancelledBy, data.departureDate, data.departureTime)
           : 1;
-    const spent = Math.floor((Math.floor(Number(data.pointSpentWon) || 0) * refundRatio));
     const uid = kakaoUid(data);
+    // 실제로 빠져나간 포인트(spend_ 기록)만 돌려준다 — 예약 문서 숫자만 믿으면 꾸민 값으로 포인트가 생긴다
+    let spentRecorded = 0;
+    if (uid) {
+      const spendEntry = await tx.get(accountRef(uid).collection('entries').doc(`spend_${reservationId}`));
+      spentRecorded = spendEntry.exists ? Math.max(0, -Math.floor(Number(spendEntry.data()?.won) || 0)) : 0;
+    }
+    const spentOnDoc = Math.floor(Number(data.pointSpentWon) || 0);
+    const spent = Math.floor(Math.min(spentOnDoc, spentRecorded) * refundRatio);
     if (uid && spent > 0) {
       const accRef = accountRef(uid);
       const accSnap = await tx.get(accRef);
