@@ -51,6 +51,11 @@ export interface Company {
   blockedDatesIndoor?: string[];
   /** 야외만 마감인 날. 없으면 blockedDates가 양쪽 마감이다. */
   blockedDatesOutdoor?: string[];
+  /** 에어픽 사이트 예약만 막기 — 업체 홈페이지·전화 접수는 그대로 받음 */
+  airpickClosed?: boolean;
+  /** 에어픽 사이트 예약만 막는 입고일 (실내·야외 따로) */
+  airpickBlockedDatesIndoor?: string[];
+  airpickBlockedDatesOutdoor?: string[];
   /** B2C 고객 셀프취소 — 입고 N시간 전까지 허용 (미설정 시 B2C 기본값) */
   cancelCutoffHours?: number;
   /** true면 당일(입고일=오늘) 예약은 받지 않음. bookingLeadHours와 같이 켜지 않음 */

@@ -21,6 +21,10 @@ const DEFAULT_PARTNERS: PartnerCompany[] = [];
 
 export interface BookingSettingsInput {
   blockedDates: string[];
+  /** 에어픽 사이트 예약만 막기 (없으면 그대로 둠) */
+  airpickClosed?: boolean;
+  airpickBlockedDatesIndoor?: string[];
+  airpickBlockedDatesOutdoor?: string[];
   blockedDatesIndoor?: string[];
   blockedDatesOutdoor?: string[];
   cancelCutoffHours: number;
@@ -248,7 +252,15 @@ export function useCompanies({
         dailyIntakeCapEnabled,
         maxCarsPerDay,
         scheduleBlocks,
+        airpickClosed,
+        airpickBlockedDatesIndoor,
+        airpickBlockedDatesOutdoor,
       } = settings;
+      const airpickPatch = {
+        ...(typeof airpickClosed === 'boolean' ? { airpickClosed } : {}),
+        ...(Array.isArray(airpickBlockedDatesIndoor) ? { airpickBlockedDatesIndoor } : {}),
+        ...(Array.isArray(airpickBlockedDatesOutdoor) ? { airpickBlockedDatesOutdoor } : {}),
+      };
 
       const indoorDates = blockedDatesIndoor ?? newBlockedDates;
       const outdoorDates = blockedDatesOutdoor ?? newBlockedDates;
@@ -274,6 +286,7 @@ export function useCompanies({
           dailyIntakeCapEnabled,
           maxCarsPerDay,
           scheduleBlocks: cleanBlocks,
+          ...airpickPatch,
         };
         if (idx >= 0) {
           return prev.map((c) => (c.id === targetId ? { ...c, ...patch } : c));
@@ -309,6 +322,7 @@ export function useCompanies({
             dailyIntakeCapEnabled,
             maxCarsPerDay,
             scheduleBlocks: cleanBlocks,
+            ...airpickPatch,
             updatedAt: new Date().toISOString(),
           },
           { merge: true }

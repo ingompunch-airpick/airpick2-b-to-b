@@ -94,6 +94,10 @@ service cloud.firestore {
         'isOpen',
         'blockedDates',
         'blockedDatesIndoor',
+        // 에어픽 사이트 예약만 막기 (업체 홈페이지·전화 접수는 그대로)
+        'airpickClosed',
+        'airpickBlockedDatesIndoor',
+        'airpickBlockedDatesOutdoor',
         'blockedDatesOutdoor',
         'cancelCutoffHours',
         'sameDayBookingBlocked',
@@ -165,7 +169,12 @@ service cloud.firestore {
         && (!('scheduleBlocks' in data)
           || (data.scheduleBlocks is list && data.scheduleBlocks.size() <= 200))
         && (!('parkingProducts' in data)
-          || (data.parkingProducts is list && data.parkingProducts.size() <= 12));
+          || (data.parkingProducts is list && data.parkingProducts.size() <= 12))
+        && (!('airpickClosed' in data) || data.airpickClosed is bool)
+        && (!('airpickBlockedDatesIndoor' in data)
+          || (data.airpickBlockedDatesIndoor is list && data.airpickBlockedDatesIndoor.size() <= 400))
+        && (!('airpickBlockedDatesOutdoor' in data)
+          || (data.airpickBlockedDatesOutdoor is list && data.airpickBlockedDatesOutdoor.size() <= 400));
     }
 
     function isValidReservationId(reservationId) {

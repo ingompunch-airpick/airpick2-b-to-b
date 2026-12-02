@@ -105,11 +105,20 @@ function reservationDepartureInMonthThrough(
   return dep <= throughYmd;
 }
 
-function reservationExitOn(r: Reservation, ymd: string): boolean {
-  const exitDate = r.actualExitTime
+function reservationExitYmd(r: Reservation): string {
+  return r.actualExitTime
     ? normalizeDateString(r.actualExitTime.slice(0, 10))
     : normalizeDateString(r.arrivalDate);
-  return exitDate === ymd;
+}
+
+function reservationExitOn(r: Reservation, ymd: string): boolean {
+  return reservationExitYmd(r) === ymd;
+}
+
+/** 출고(찾는 날·반납 처리일)가 그 달 오늘까지인지 */
+function reservationExitInMonthThrough(r: Reservation, monthPrefix: string, throughYmd: string): boolean {
+  const exitYmd = reservationExitYmd(r);
+  return exitYmd.startsWith(monthPrefix) && exitYmd <= throughYmd;
 }
 
 /** 선택일 실제 입고 처리 — actualParkingTime 또는 checkedInAt(KST) */
@@ -428,20 +437,23 @@ export default function StatisticsView({
     return `${summaryMonthPrefix}-${String(lastDay).padStart(2, '0')}`;
   }, [summaryMonthPrefix, salesMonthIsNow, todayStr]);
 
+  // 유입별도 위 매출과 같은 기준(입고·출고)으로 — 예전엔 출고 기준을 골라도 유입별만 입고 기준이라 합이 안 맞았다
   const todaySourceMetrics = useMemo(
     () =>
       aggregateGroupedBookingSourceMetrics(activeReservations, (r) =>
-        reservationDepartureOn(r, todayStr)
+        salesBasis === 'checkout' ? reservationExitOn(r, todayStr) : reservationDepartureOn(r, todayStr)
       ),
-    [activeReservations, todayStr]
+    [activeReservations, todayStr, salesBasis]
   );
 
   const monthSourceMetrics = useMemo(
     () =>
       aggregateGroupedBookingSourceMetrics(activeReservations, (r) =>
-        reservationDepartureInMonthThrough(r, summaryMonthPrefix, salesMonthThrough)
+        salesBasis === 'checkout'
+          ? reservationExitInMonthThrough(r, summaryMonthPrefix, salesMonthThrough)
+          : reservationDepartureInMonthThrough(r, summaryMonthPrefix, salesMonthThrough)
       ),
-    [activeReservations, summaryMonthPrefix, salesMonthThrough]
+    [activeReservations, summaryMonthPrefix, salesMonthThrough, salesBasis]
   );
 
   // Helper matching reservation list dynamically to each major node
@@ -951,10 +963,7 @@ export default function StatisticsView({
     if (salesBasis !== 'checkout') {
       return reservationDepartureInMonthThrough(r, summaryMonthPrefix, salesMonthThrough);
     }
-    const exitYmd = r.actualExitTime
-      ? normalizeDateString(r.actualExitTime.slice(0, 10))
-      : normalizeDateString(r.arrivalDate);
-    return exitYmd.startsWith(summaryMonthPrefix) && exitYmd <= salesMonthThrough;
+    return reservationExitInMonthThrough(r, summaryMonthPrefix, salesMonthThrough);
   };
 
   const todaySalesRows = activeReservations.filter((r) => salesOnDay(r, todayStr));

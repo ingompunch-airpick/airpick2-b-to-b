@@ -60,6 +60,9 @@ interface BlockoutCalendarModalProps {
     dailyIntakeCapEnabled: boolean;
     maxCarsPerDay: number;
     scheduleBlocks: ScheduleBlockRule[];
+    airpickClosed: boolean;
+    airpickBlockedDatesIndoor: string[];
+    airpickBlockedDatesOutdoor: string[];
   }) => Promise<void>;
   companyIsOpen: boolean;
   onToggleCompanyOpen: (isOpen: boolean) => Promise<void>;
@@ -101,6 +104,17 @@ function blockedDateLine(date: string, side: 'indoor' | 'outdoor' | 'both'): str
   if (side === 'indoor') return `${month}월 ${day}일 실내 입고는 받지 않습니다.`;
   if (side === 'outdoor') return `${month}월 ${day}일 야외 입고는 받지 않습니다.`;
   return `${month}월 ${day}일 입고는 받지 않습니다.`;
+}
+
+function airpickDateLine(date: string, side: 'indoor' | 'outdoor' | 'both'): string {
+  const month = Number(date.slice(5, 7));
+  const day = Number(date.slice(8, 10));
+  const where = side === 'indoor' ? '실내 ' : side === 'outdoor' ? '야외 ' : '';
+  return `${month}월 ${day}일 ${where}입고는 에어픽 사이트 예약만 받지 않습니다.`;
+}
+
+function kstTodayYmd(): string {
+  return new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
 function withDate(dates: string[], date: string, on: boolean): string[] {
@@ -178,6 +192,12 @@ export default function BlockoutCalendarModal({
   const [localBlocks, setLocalBlocks] = useState<ScheduleBlockRule[]>(() =>
     normalizeScheduleBlocks(scheduleBlocks)
   );
+  /** 에어픽 사이트 예약만 막기 — 업체 홈페이지·전화 접수는 그대로 */
+  const [localAirpickClosed, setLocalAirpickClosed] = useState(company?.airpickClosed === true);
+  const [localApIndoor, setLocalApIndoor] = useState<string[]>(() => [...(company?.airpickBlockedDatesIndoor ?? [])]);
+  const [localApOutdoor, setLocalApOutdoor] = useState<string[]>(() => [...(company?.airpickBlockedDatesOutdoor ?? [])]);
+  const [apDate, setApDate] = useState(() => kstTodayYmd());
+  const [apSide, setApSide] = useState<ParkingSide | 'both'>('both');
   const [isSaving, setIsSaving] = useState(false);
   const syncedOpen = useRef(false);
 
@@ -212,6 +232,11 @@ export default function BlockoutCalendarModal({
     setLocalDailyEnabled(dailyIntakeCapEnabled === true);
     setLocalMaxCarsPerDay(normalizeMaxCarsPerDay(maxCarsPerDay) || 20);
     setLocalBlocks(normalizeScheduleBlocks(scheduleBlocks));
+    setLocalAirpickClosed(company?.airpickClosed === true);
+    setLocalApIndoor([...(company?.airpickBlockedDatesIndoor ?? [])]);
+    setLocalApOutdoor([...(company?.airpickBlockedDatesOutdoor ?? [])]);
+    setApDate(kstTodayYmd());
+    setApSide('both');
   }, [
     isOpen,
     blockedDates,
@@ -239,6 +264,12 @@ export default function BlockoutCalendarModal({
       const side = both ? 'both' : indoor.has(date) ? 'indoor' : 'outdoor';
       return { date, text: blockedDateLine(date, side) };
     });
+    const apIndoor = new Set(localApIndoor);
+    const apOutdoor = new Set(localApOutdoor);
+    for (const date of new Set([...apIndoor, ...apOutdoor])) {
+      const side = apIndoor.has(date) && apOutdoor.has(date) ? 'both' : apIndoor.has(date) ? 'indoor' : 'outdoor';
+      lines.push({ date, text: airpickDateLine(date, side) });
+    }
     for (const rule of localBlocks) {
       if (rule.leg === 'intake' && rule.terminal === 'all' && indoor.has(rule.date) && outdoor.has(rule.date)) {
         continue;
@@ -246,7 +277,7 @@ export default function BlockoutCalendarModal({
       lines.push({ date: rule.date, text: scheduleBlockMessage(rule) });
     }
     return lines.sort((a, b) => a.date.localeCompare(b.date) || a.text.localeCompare(b.text));
-  }, [localIndoor, localOutdoor, localBlocks]);
+  }, [localIndoor, localOutdoor, localBlocks, localApIndoor, localApOutdoor]);
 
   if (!isOpen && !embedded) return null;
 
@@ -273,6 +304,9 @@ export default function BlockoutCalendarModal({
         dailyIntakeCapEnabled: localDailyEnabled,
         maxCarsPerDay: Math.max(1, normalizeMaxCarsPerDay(localMaxCarsPerDay) || 1),
         scheduleBlocks: localBlocks,
+        airpickClosed: localAirpickClosed,
+        airpickBlockedDatesIndoor: [...new Set(localApIndoor)].sort(),
+        airpickBlockedDatesOutdoor: [...new Set(localApOutdoor)].sort(),
       });
       alert('저장했어요. 손님 화면에 바로 반영돼요.');
       onClose();
@@ -434,6 +468,88 @@ export default function BlockoutCalendarModal({
                   </span>
                 </button>
               </SettingRow>
+
+              <div className="p-3.5 bg-[#141416]/90 border border-neutral-800/85 rounded-2xl space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-[13px] font-black text-zinc-200">에어픽 사이트 예약</p>
+                    <p className="text-[13px] text-zinc-500 mt-0.5">
+                      막아도 업체 홈페이지·전화 접수는 그대로 받아요. 저장하면 적용돼요.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLocalAirpickClosed((v) => !v)}
+                    className={`px-3 py-1.5 rounded-xl text-[12px] font-black border shrink-0 ${
+                      localAirpickClosed
+                        ? 'bg-red-600 text-white border-red-500/25'
+                        : 'bg-emerald-500 text-neutral-950 border-emerald-600/20'
+                    }`}
+                  >
+                    {localAirpickClosed ? '받지 않음' : '받는 중'}
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-[13px] font-bold text-zinc-300">에어픽만 막는 날 (입고일)</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="date"
+                      value={apDate}
+                      min={kstTodayYmd()}
+                      onChange={(e) => setApDate(e.target.value)}
+                      className="bg-neutral-900 border border-neutral-800 rounded-xl px-2.5 py-1.5 text-[13px] text-white"
+                    />
+                    {offersBoth ? (
+                      <select
+                        value={apSide}
+                        onChange={(e) => setApSide(e.target.value as ParkingSide | 'both')}
+                        className="bg-neutral-900 border border-neutral-800 rounded-xl px-2.5 py-1.5 text-[13px] text-white"
+                      >
+                        <option value="both">실내·야외</option>
+                        <option value="indoor">실내만</option>
+                        <option value="outdoor">야외만</option>
+                      </select>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={!/^\d{4}-\d{2}-\d{2}$/.test(apDate)}
+                      onClick={() => {
+                        const side = offersBoth ? apSide : parkingSides.indoor ? 'indoor' : 'outdoor';
+                        if (side !== 'outdoor') setLocalApIndoor((prev) => withDate(prev, apDate, true));
+                        if (side !== 'indoor') setLocalApOutdoor((prev) => withDate(prev, apDate, true));
+                      }}
+                      className="px-3 py-1.5 rounded-xl text-[12px] font-black bg-amber-500 text-neutral-950 disabled:opacity-40"
+                    >
+                      추가
+                    </button>
+                  </div>
+                  {[...new Set([...localApIndoor, ...localApOutdoor])].sort().map((date) => {
+                    const inIndoor = localApIndoor.includes(date);
+                    const inOutdoor = localApOutdoor.includes(date);
+                    const side = inIndoor && inOutdoor ? 'both' : inIndoor ? 'indoor' : 'outdoor';
+                    return (
+                      <div
+                        key={date}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-neutral-900 border border-neutral-800"
+                      >
+                        <p className="text-[13px] text-zinc-300">{airpickDateLine(date, side)}</p>
+                        <button
+                          type="button"
+                          aria-label="풀기"
+                          onClick={() => {
+                            setLocalApIndoor((prev) => withDate(prev, date, false));
+                            setLocalApOutdoor((prev) => withDate(prev, date, false));
+                          }}
+                          className="text-[12px] font-black text-zinc-400 hover:text-white shrink-0"
+                        >
+                          풀기
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
 
               <div className="p-3.5 bg-[#141416]/90 border border-neutral-800/85 rounded-2xl space-y-2.5">
                 <div>

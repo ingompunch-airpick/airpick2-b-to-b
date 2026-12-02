@@ -10,6 +10,10 @@ type PolicyCompany = {
   sameDayBookingBlocked?: boolean;
   bookingLeadHours?: number;
   scheduleBlocks?: unknown;
+  /** 에어픽 사이트 예약만 막기 — 업체 홈페이지·전화 접수는 그대로 */
+  airpickClosed?: boolean;
+  airpickBlockedDatesIndoor?: unknown;
+  airpickBlockedDatesOutdoor?: unknown;
 };
 
 function closedDates(value: unknown): string[] {
@@ -22,6 +26,13 @@ function sideClosed(company: PolicyCompany, indoor: boolean, day: string): boole
   const dates = split
     ? closedDates(indoor ? company.blockedDatesIndoor : company.blockedDatesOutdoor)
     : closedDates(company.blockedDates);
+  return dates.includes(day);
+}
+
+/** 에어픽 사이트 예약만 막은 날(입고일)인지 — 실내·야외 따로 */
+export function airpickSideClosed(company: PolicyCompany, indoor: boolean, day: string): boolean {
+  if (company.airpickClosed === true) return true;
+  const dates = closedDates(indoor ? company.airpickBlockedDatesIndoor : company.airpickBlockedDatesOutdoor);
   return dates.includes(day);
 }
 
@@ -202,6 +213,18 @@ export async function enforceBookingPolicyOnCreate(
       reservationId,
       'bookingPolicy',
       `blocked company=${companyId} dep=${departureDate}`
+    );
+    return true;
+  }
+
+  if (
+    String(data.createdBy || '').trim() === 'airpick-b2c' &&
+    airpickSideClosed(company, data.isIndoor !== false, departureDate)
+  ) {
+    await rejectNewReservation(
+      reservationId,
+      'bookingPolicy',
+      `airpick-closed company=${companyId} dep=${departureDate}`
     );
     return true;
   }

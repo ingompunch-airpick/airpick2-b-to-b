@@ -1058,6 +1058,24 @@ export default function AdminDashboard({
                                 대표
                               </span>
                             )}
+                            {(() => {
+                              // 업체가 「에어픽 사이트 예약만 막기」를 켰거나 앞으로 막아 둔 날이 있으면 본사에 보이게
+                              const co = companies.find((c) => c.id === p.companyId);
+                              if (!co) return null;
+                              const today = getKSTDateOnlyString();
+                              const upcoming = [
+                                ...(co.airpickBlockedDatesIndoor ?? []),
+                                ...(co.airpickBlockedDatesOutdoor ?? []),
+                              ].filter((d) => d >= today);
+                              if (co.airpickClosed !== true && upcoming.length === 0) return null;
+                              return (
+                                <span className="text-[12px] bg-red-500/15 text-red-300 px-1.5 py-0.5 rounded font-black">
+                                  {co.airpickClosed === true
+                                    ? '에어픽 마감 중'
+                                    : `에어픽만 막은 날 ${new Set(upcoming).size}일`}
+                                </span>
+                              );
+                            })()}
                           </div>
                           <div className="text-[13px] text-zinc-500 font-medium mt-0.5">
                             대표: {p.representative} • {p.phone}
