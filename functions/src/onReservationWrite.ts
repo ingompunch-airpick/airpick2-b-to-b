@@ -20,6 +20,7 @@ import { settlePointSpendOnCreate, syncPointsOnReservationUpdate } from './point
 import { checkB2cReservationPrice, recordPriceCheckIssue } from './reservations/priceCheck';
 import { isUnownedUserId, mergeMemberReservationId, stampKakaoOwner } from './members/reservationIds';
 import { ensureReceiptLinkCode, isReceiptLinkStampOnlyChange } from './reservations/receiptLink';
+import { isAcceptedStampOnlyChange, stampAccepted } from './reservations/acceptStamp';
 import { isAwaitingPayment } from './payments/config';
 import { ensureAwaitingPayment } from './payments/reservationPayment';
 import {
@@ -70,6 +71,7 @@ export const onReservationSync = onDocumentWritten(
 
     if (isPasswordStripOnlyChange(beforeData, afterData)) return;
     if (isReceiptLinkStampOnlyChange(beforeData, afterData)) return;
+    if (isAcceptedStampOnlyChange(beforeData, afterData)) return;
 
     // 손님 화면이 예약 목록 대신 읽는 시간당 집계 — 삭제·자동취소도 반영되도록 먼저 갱신
     try {
@@ -109,6 +111,17 @@ export const onReservationSync = onDocumentWritten(
 
       const dailyRejected = await enforceDailyIntakeOnCreate(reservationId, afterData);
       if (dailyRejected) return;
+      // 손님 사이트 접수는 통과 표시를 붙인다 — 화면이 이걸 보고 「완료」를 띄운다
+      if (String(afterData.createdBy || '').trim() === 'airpick-b2c') {
+        try {
+          afterData = await stampAccepted(reservationId, afterData);
+        } catch (err) {
+          console.error('[acceptStamp] failed', {
+            reservationId,
+            err: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
       // 손님 접수증 링크는 비밀 코드로만 열린다 — 코드 없는 예약엔 붙인다
       try {
         afterData = await ensureReceiptLinkCode(reservationId, afterData);

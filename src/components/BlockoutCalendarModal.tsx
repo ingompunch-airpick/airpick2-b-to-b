@@ -274,11 +274,11 @@ export default function BlockoutCalendarModal({
         maxCarsPerDay: Math.max(1, normalizeMaxCarsPerDay(localMaxCarsPerDay) || 1),
         scheduleBlocks: localBlocks,
       });
-      alert('예약 정책이 성공적으로 저장되었습니다.');
+      alert('저장했어요. 손님 화면에 바로 반영돼요.');
       onClose();
     } catch (err) {
       console.error(err);
-      alert('설정 저장 중 연동오류가 발생했습니다.');
+      alert('저장하지 못했어요. 인터넷 연결을 확인한 뒤 다시 눌러 주세요.');
     } finally {
       setIsSaving(false);
     }
@@ -521,7 +521,7 @@ export default function BlockoutCalendarModal({
                   ) : (
                     <p className="text-[13px] text-zinc-500">대수 제한 없음</p>
                   )}
-                  <p className="text-[13px] text-zinc-500">실내와 야외를 따로 셉니다. 예전 합계를 그대로 넣으면 자리가 두 배가 됩니다. 0이면 그 쪽은 제한이 없습니다.</p>
+                  <p className="text-[13px] text-zinc-500">실내·야외를 따로 셉니다. 0이면 제한 없음.</p>
                 </div>
               ) : (
                 <CountRow
