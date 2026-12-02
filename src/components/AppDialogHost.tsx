@@ -13,11 +13,49 @@ type DialogRequest =
   | { kind: 'prompt'; message: string; defaultValue: string; resolve: (v: string | null) => void }
   | { kind: 'alert'; message: string; resolve: () => void }
   | {
+      kind: 'payment';
+      message: string;
+      /** 있으면 「받지 않고 …」 버튼을 보여 준다 (반납 때) */
+      laterLabel?: string;
+      resolve: (v: ReturnPaymentPick | null) => void;
+    }
+  | {
       kind: 'cancel';
       message: string;
       defaultBy?: StaffCancelBy;
       resolve: (v: { by: StaffCancelBy; reason: string } | null) => void;
     };
+
+/** 반납 때 미납이면 — 받은 수단, 또는 「못 받았지만 반납」 */
+export type ReturnPaymentPick = 'card' | 'account' | 'cash' | 'later';
+
+const RETURN_PAYMENT_CHOICES: Array<{ id: Exclude<ReturnPaymentPick, 'later'>; label: string }> = [
+  { id: 'card', label: '카드' },
+  { id: 'account', label: '계좌' },
+  { id: 'cash', label: '현금' },
+];
+
+/** 미납인 차를 반납할 때 한 번 묻는다. null 이면 반납하지 않음. */
+export function appReturnPaymentCheck(message: string): Promise<ReturnPaymentPick | null> {
+  if (!push) {
+    return Promise.resolve(window.confirm(`${message}\n(확인: 받지 않고 반납)`) ? 'later' : null);
+  }
+  return new Promise((resolve) =>
+    push!({ kind: 'payment', message, laterLabel: '받지 않고 반납', resolve })
+  );
+}
+
+/** 보관 중에 받은 경우 등 — 받은 수단만 고른다. null 이면 그대로 둠. */
+export function appPaymentPick(message: string): Promise<Exclude<ReturnPaymentPick, 'later'> | null> {
+  if (!push) return Promise.resolve(window.confirm(message) ? 'card' : null);
+  return new Promise((resolve) =>
+    push!({
+      kind: 'payment',
+      message,
+      resolve: (v) => resolve(v === 'later' ? null : v),
+    })
+  );
+}
 
 export type StaffCancelBy = Extract<CancelledBy, 'customer_request' | 'partner' | 'flight_cancelled' | 'void'>;
 
@@ -88,6 +126,12 @@ export default function AppDialogHost() {
   if (!current) return null;
 
   const close = (ok: boolean) => {
+    if (current.kind === 'payment') {
+      // 「받지 않고 반납」만 ok 로 들어온다 — 수단 버튼은 아래에서 따로 resolve
+      current.resolve(ok ? 'later' : null);
+      setQueue((q) => q.slice(1));
+      return;
+    }
     if (current.kind === 'confirm') current.resolve(ok);
     else if (current.kind === 'prompt') current.resolve(ok ? text : null);
     else if (current.kind === 'cancel') {
@@ -103,7 +147,9 @@ export default function AppDialogHost() {
       ? current.okLabel || '확인'
       : current.kind === 'cancel'
         ? '예약 취소'
-        : '확인';
+        : current.kind === 'payment'
+          ? current.laterLabel || ''
+          : '확인';
   const okDisabled = current.kind === 'cancel' && !pickedBy;
 
   return createPortal(
@@ -156,6 +202,24 @@ export default function AppDialogHost() {
             />
           </div>
         ) : null}
+        {current.kind === 'payment' ? (
+          <div className="mt-4 grid grid-cols-3 gap-2" role="group" aria-label="받은 수단">
+            {RETURN_PAYMENT_CHOICES.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => {
+                  if (current.kind !== 'payment') return;
+                  current.resolve(c.id);
+                  setQueue((q) => q.slice(1));
+                }}
+                className="rounded-xl border border-emerald-500/50 bg-emerald-500/15 py-3.5 text-[16px] font-black text-emerald-300 active:bg-emerald-500/25"
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
         {current.kind === 'prompt' ? (
           <input
             ref={inputRef}
@@ -177,16 +241,22 @@ export default function AppDialogHost() {
               {current.kind === 'cancel' ? '닫기' : '취소'}
             </button>
           ) : null}
+          {current.kind === 'payment' && !current.laterLabel ? null : (
           <button
             type="button"
             onClick={() => close(true)}
             disabled={okDisabled}
             className={`flex-1 rounded-xl py-3 text-[15px] font-bold disabled:opacity-40 ${
-              danger ? 'bg-rose-500 text-white' : 'bg-amber-500 text-neutral-950'
+              current.kind === 'payment'
+                ? 'border border-rose-500/40 bg-transparent text-rose-300'
+                : danger
+                  ? 'bg-rose-500 text-white'
+                  : 'bg-amber-500 text-neutral-950'
             }`}
           >
             {okLabel}
           </button>
+          )}
         </div>
       </div>
     </div>,

@@ -3,11 +3,9 @@ import { useState, type ReactNode } from 'react';
 import type { AppView, Company, PartnerCompany, Reservation } from '../types';
 import AdminDashboard from './AdminDashboard';
 import HqPartnerBoardView from './HqPartnerBoardView';
-import AcquisitionFunnelView from './AcquisitionFunnelView';
 import { writePartnersToStorage } from '../utils/partnerSync';
-import { AIRPICK_HQ_ID } from '../constants/platform';
 
-type TabId = 'board' | 'inbox' | 'edit' | 'qr';
+type TabId = 'board' | 'inbox' | 'edit';
 
 type Props = {
   reservations: Reservation[];
@@ -78,7 +76,6 @@ export default function HqParkingPartnersView({
               { id: 'board' as const, label: '상태' },
               { id: 'inbox' as const, label: '서류함' },
               { id: 'edit' as const, label: '등록·편집' },
-              { id: 'qr' as const, label: '명함 QR · B2C' },
             ] as const
           ).map((item) => (
             <button
@@ -135,13 +132,7 @@ export default function HqParkingPartnersView({
             }}
           />
         </div>
-      ) : (
-        <AcquisitionFunnelView
-          companies={companies}
-          currentCompanyId={AIRPICK_HQ_ID}
-          isSuperAdmin
-        />
-      )}
+      ) : null}
     </div>
   );
 }

@@ -271,7 +271,7 @@ function companyStatsFromReservations(rows: ResDoc[], month: string): Record<str
   const ensure = (id: string) => {
     let stat = companies.get(id);
     if (!stat) {
-      stat = { reserved: 0, admitted: 0, exited: 0, cancelled: 0, revenue: 0, airpick: 0, homepage: 0, onsite: 0 };
+      stat = { reserved: 0, admitted: 0, exited: 0, cancelled: 0, revenue: 0, exitRevenue: 0, airpick: 0, homepage: 0, onsite: 0 };
       companies.set(id, stat);
     }
     return stat;
@@ -291,7 +291,11 @@ function companyStatsFromReservations(rows: ResDoc[], month: string): Record<str
       else if (row.source === 'homepage') stat.homepage += 1;
       else stat.onsite += 1;
     }
-    if (row.arrivalYmd.startsWith(month)) ensure(row.companyId).exited += 1;
+    if (row.arrivalYmd.startsWith(month)) {
+      const stat = ensure(row.companyId);
+      stat.exited += 1;
+      stat.exitRevenue += row.price;
+    }
   }
   return Object.fromEntries(companies);
 }
@@ -317,6 +321,7 @@ async function writeCompanyMonthDocs(
         settled: stat.exited,
         cancelled: stat.cancelled,
         revenue: stat.revenue,
+        exitRevenue: stat.exitRevenue,
         airpick: stat.airpick,
         homepage: stat.homepage,
         onsite: stat.onsite,

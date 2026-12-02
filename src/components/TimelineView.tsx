@@ -160,7 +160,7 @@ export default function TimelineView({
               <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8E8E93]" />
               <input
                 type="text"
-                placeholder="고객명, 차량번호, 모델, 연락처, 대행사 통합 검색"
+                placeholder="고객명, 차량번호, 차종, 연락처"
                 value={searchKeyword}
                 onChange={(e) => setSearchKeyword(e.target.value)}
                 className="w-full bg-[#2C2C2E] border-0 text-[15px] rounded-[16px] pl-10 pr-9 py-3 text-white placeholder-[#8E8E93] outline-none focus:ring-1 focus:ring-amber-500/20 transition-all font-semibold"
@@ -254,8 +254,7 @@ export default function TimelineView({
       ) : (
         <div className="bg-[#1C1C1E]/30 border border-neutral-900/40 rounded-[24px] p-10 text-center space-y-2 font-sans">
           <Car size={20} className="mx-auto text-neutral-[600] animate-pulse" />
-          <p className="text-toss-label text-[var(--color-toss-fg-muted)]">조회된 차량 예약이 없습니다.</p>
-          <p className="text-toss-caption">하단 버튼으로 차량 검색·신규 접수를 할 수 있습니다.</p>
+          <p className="text-toss-label text-[var(--color-toss-fg-muted)]">예약이 없어요.</p>
         </div>
       )}
 

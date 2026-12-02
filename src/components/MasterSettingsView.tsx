@@ -374,7 +374,7 @@ export default function MasterSettingsView({
       });
     } catch (err) {
       alert(
-        `직원 저장 실패: ${err instanceof Error ? err.message : String(err)}\n\n업체 마스터/부관리자로 Gate에서 다시 로그인한 뒤 시도해 주세요.`
+        `직원을 저장하지 못했어요.\n다시 로그인한 뒤 해 주세요.\n(${err instanceof Error ? err.message : String(err)})`
       );
       return;
     }
@@ -410,11 +410,11 @@ export default function MasterSettingsView({
     setEmpLoginId('');
     setEmpPassword('');
     setEmpIsAdmin(false);
-    alert(`신규 직원 [${cleanName}] 기사가 등록되었습니다.`);
+    alert(`${cleanName} 기사를 등록했어요.`);
   };
 
   const handleDeleteEmployee = async (empId: string, empName: string) => {
-    if (!window.confirm(`소속 직원 [${empName}] 기사를 정말 삭제(퇴사 처리)하시겠습니까?`)) {
+    if (!window.confirm(`${empName} 기사를 삭제할까요?`)) {
       return;
     }
 
@@ -427,7 +427,7 @@ export default function MasterSettingsView({
       });
     } catch (err) {
       alert(
-        `직원 삭제 실패: ${err instanceof Error ? err.message : String(err)}\n\n업체 마스터/부관리자로 Gate에서 다시 로그인한 뒤 시도해 주세요.`
+        `직원을 삭제하지 못했어요.\n다시 로그인한 뒤 해 주세요.\n(${err instanceof Error ? err.message : String(err)})`
       );
       return;
     }
@@ -443,7 +443,7 @@ export default function MasterSettingsView({
       onUpdatePartners(updatedPartners);
     }
     writePartnersToStorage(updatedPartners);
-    alert(`[${empName}] 기사가 안전하게 해임(삭제)되었습니다.`);
+    alert(`${empName} 기사를 삭제했어요.`);
   };
 
   // Matrix pricing settings
@@ -815,9 +815,7 @@ export default function MasterSettingsView({
       } catch (err: any) {
         handleFirestoreError(err, OperationType.WRITE, `companies/${companyInfo.id}`);
         alert(
-          `Firestore 저장에 실패했습니다. (다른 계정/본사 화면에 연동되지 않습니다)\n\n` +
-            `네트워크/로그인 상태를 확인 후 다시 저장해 주세요.\n` +
-            `오류: ${err?.message || String(err)}`
+          `저장하지 못했어요.\n인터넷 연결과 로그인을 확인한 뒤 다시 저장해 주세요.\n(${err?.message || String(err)})`
         );
         return;
       }
@@ -827,14 +825,14 @@ export default function MasterSettingsView({
       hydratedCompanyIdRef.current = companyInfo.id;
       hydratedWithPricingRef.current = true;
 
-      alert(`[${companyInfo.name}] 변경 사항이 Firestore에 저장되어 본사/다른 기기에도 실시간으로 연동됩니다.`);
+      alert('저장했어요.');
       if (onBack) {
         onBack();
       }
     } catch (unexpectedErr: any) {
       console.error("Error in handleSavePartnerSelf:", unexpectedErr);
       reportError('error', unexpectedErr, '업체 설정 저장');
-      alert(`저장 도중 오류가 발생했습니다: ${unexpectedErr?.message || unexpectedErr}`);
+      alert(`저장하지 못했어요.\n(${unexpectedErr?.message || unexpectedErr})`);
     }
   };
 
@@ -1384,13 +1382,6 @@ export default function MasterSettingsView({
               <Save size={14} />
               <span>저장하기</span>
             </button>
-            <p className="text-[13px] text-zinc-500 text-center mt-2 font-semibold">
-              {settingsTab === 'staff'
-                ? '직원 추가·삭제는 즉시 반영 · 저장은 입점·상품·요금용'
-                : settingsTab === 'onboard'
-                  ? '상호·전화·보험·주소·사진은 여기서 저장합니다'
-                  : '저장은 입점·상품·요금·픽업용 · 영업 설정은 운영 탭'}
-            </p>
           </div>
         </div>
         ) : null}

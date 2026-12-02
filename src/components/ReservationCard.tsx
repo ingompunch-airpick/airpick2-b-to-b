@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Reservation, ReservationStatus, PaymentMethod, type Company } from '../types';
-import { isOnlinePaid, isReservationUnpaid } from '../utils/paymentStatus';
+import { isOnlinePaid, isReservationUnpaid, paidChipLabel } from '../utils/paymentStatus';
 import { isNotYetAdmitted, isPending, statusBadgeColorClass, statusToLabel } from '../utils/reservationStatus';
 import {
   bookingSourceBadgeClass,
@@ -26,7 +26,7 @@ import MetaField from './MetaField';
 import {
   resolveOperatorBrandLabel,
 } from '../utils/operatorBrandLabel';
-import { appAlert, appConfirm, appPrompt } from './AppDialogHost';
+import { appAlert, appConfirm, appPaymentPick, appPrompt } from './AppDialogHost';
 
 function cn(...classes: (string | boolean | undefined | null)[]) {
   return classes.filter(Boolean).join(' ');
@@ -204,19 +204,26 @@ export default function ReservationCard({
               type="button"
               onClick={async (e) => {
                 e.stopPropagation();
-                const next = showUnpaidBadge ? 'paid' : 'unpaid';
-                const label = next === 'paid' ? '완납' : '미납';
-                if (!await appConfirm(`결제 상태를 「${label}」으로 바꿀까요?`)) return;
-                void onUpdatePayment(res.id!, next);
+                if (showUnpaidBadge) {
+                  // 보관 중에 받은 경우 등 — 받은 수단을 바로 고른다
+                  const amount = Math.max(0, Math.floor(Number(res.totalPrice) || 0));
+                  const pick = await appPaymentPick(
+                    `${res.carNumber ? `${res.carNumber} ` : ''}${amount > 0 ? `${amount.toLocaleString()}원 ` : ''}어떻게 받으셨어요?`
+                  );
+                  if (pick) void onUpdatePayment(res.id!, pick);
+                  return;
+                }
+                if (!await appConfirm('미납으로 되돌릴까요?')) return;
+                void onUpdatePayment(res.id!, 'unpaid');
               }}
               className={cn(
                 CARD_CHIP,
                 'cursor-pointer active:scale-95 transition-transform',
                 showUnpaidBadge ? 'bg-rose-500/14 text-rose-400 border-rose-500/30' : CHIP_PAID
               )}
-              title={showUnpaidBadge ? '탭하면 완납으로 변경' : '탭하면 미납으로 변경'}
+              title={showUnpaidBadge ? '받은 수단 고르기' : '미납으로 되돌리기'}
             >
-              {showUnpaidBadge ? '미납' : '완납'}
+              {showUnpaidBadge ? '미납' : paidChipLabel(res.paymentMethod)}
             </button>
           ) : (
             showUnpaidBadge && (
@@ -324,10 +331,10 @@ export default function ReservationCard({
                 type="button"
                 disabled={actionBusy}
                 onClick={async () => {
+                  // 미납이면 반납 때 받은 수단을 묻는 창이 확인을 대신한다 (창 두 번 안 띄움)
                   if (
-                    !await appConfirm(
-                      `반납완료 처리할까요?\n출차 후 차량 사진은 14일 뒤 삭제됩니다.`
-                    )
+                    !showUnpaidBadge &&
+                    !await appConfirm('반납완료 처리할까요?')
                   ) {
                     return;
                   }

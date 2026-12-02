@@ -1,7 +1,8 @@
 import { deleteField } from 'firebase/firestore';
 import type { Company, Reservation, ReservationStatus } from '../types';
-import { recalculateReservationPrice } from './pricing';
+import { recalculateReservationPrice, reservationDiscountWon } from './pricing';
 import { normalizeReservationStatus } from './reservationStatus';
+import { isReservationUnpaid } from './paymentStatus';
 
 /** 요금·일정 연동에 영향을 주는 필드 */
 const PRICE_AFFECTING_KEYS = [
@@ -45,6 +46,20 @@ export function enrichReservationWritePatch(
   company?: Company | null
 ): Record<string, unknown> {
   const out: Record<string, unknown> = { ...patch };
+
+  // 받은 시각 — 미납 → 받음일 때만 찍고, 미납으로 되돌리면 비운다.
+  // 수단만 고치거나(카드→현금) 예전 「완납」에 수단을 붙이는 건 그대로 (오늘 마감에 잘못 들어가지 않게).
+  if (
+    patch.paymentMethod !== undefined &&
+    patch.paidAt === undefined &&
+    patch.paymentMethod !== current.paymentMethod
+  ) {
+    if (isReservationUnpaid({ paymentMethod: patch.paymentMethod })) {
+      if (current.paidAt) out.paidAt = '';
+    } else if (isReservationUnpaid(current)) {
+      out.paidAt = new Date().toISOString();
+    }
+  }
 
   if (patch.arrivalFlight !== undefined && patch.inboundFlight === undefined) {
     out.inboundFlight = patch.arrivalFlight;
@@ -109,8 +124,7 @@ export function enrichReservationWritePatch(
      * 금액을 0으로 만들어야 하면 patch.totalPrice 로 명시한다.
      */
     if (price > 0) {
-      const spent = Math.max(0, Math.floor(Number(current.pointSpentWon) || 0));
-      out.totalPrice = Math.max(0, price - spent);
+      out.totalPrice = Math.max(0, price - reservationDiscountWon(current));
     }
   }
 

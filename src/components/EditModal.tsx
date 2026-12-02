@@ -10,8 +10,9 @@ import {
   statusToLabel,
 } from '../utils/reservationStatus';
 import {
-  paymentChoiceToMethod,
-  reservationToPaymentChoice,
+  isOnlinePaid,
+  reservationToPaymentPick,
+  type PaymentPick,
 } from '../utils/paymentStatus';
 import {
   bookingSourceBadgeClass,
@@ -34,6 +35,8 @@ import { inferFacilityType } from '../utils/companyProfile';
 import { getParkingDayCount, recalculateReservationPrice } from '../utils/pricing';
 import { formatPhoneDisplay, formatPhoneInput, normalizePhoneDigits } from '../utils/phone';
 import MetaField from './MetaField';
+import PaymentPicker from './PaymentPicker';
+import { alimtalkEntries, alimtalkTimeLabel } from '../utils/alimtalkStatus';
 import { resolveOperatorBrandLabel } from '../utils/operatorBrandLabel';
 function cn(...classes: (string | boolean | undefined | null)[]) {
   return classes.filter(Boolean).join(' ');
@@ -146,7 +149,7 @@ export default function EditModal({
   const [driverEditIsIndoor, setDriverEditIsIndoor] = useState(true);
   const [driverEditDepartureTerminal, setDriverEditDepartureTerminal] = useState('');
   const [driverEditArrivalTerminal, setDriverEditArrivalTerminal] = useState('');
-  const [paymentChoice, setPaymentChoice] = useState<'unpaid' | 'paid'>('unpaid');
+  const [paymentChoice, setPaymentChoice] = useState<PaymentPick>('unpaid');
   /** 요청·특이사항: 저장된 내용 있을 때만 펼침 */
   const [notesOpen, setNotesOpen] = useState(false);
   /** 헤더 ⋯ — 되돌리기·취소 */
@@ -194,7 +197,7 @@ export default function EditModal({
       setDriverEditIsIndoor(driverDetailRes.isIndoor !== false);
       setDriverEditDepartureTerminal(driverDetailRes.departureTerminal || '');
       setDriverEditArrivalTerminal(driverDetailRes.arrivalTerminal || '');
-      setPaymentChoice(reservationToPaymentChoice(driverDetailRes));
+      setPaymentChoice(reservationToPaymentPick(driverDetailRes));
       setEditTotalPrice(Number(driverDetailRes.totalPrice) || 0);
       setPriceManual(!!driverDetailRes.priceManual);
     }
@@ -338,7 +341,8 @@ export default function EditModal({
       isIndoor: driverEditIsIndoor,
       departureTerminal: driverEditDepartureTerminal,
       arrivalTerminal: driverEditArrivalTerminal,
-      paymentMethod: paymentChoiceToMethod(paymentChoice),
+      // 에어픽 온라인 결제 예약은 수납 값을 건드리지 않는다
+      ...(isOnlinePaid(driverDetailRes) ? {} : { paymentMethod: paymentChoice }),
       totalPrice: Math.max(0, Math.round(Number(editTotalPrice) || 0)),
       priceManual,
       updatedBy: operatorName,
@@ -577,7 +581,6 @@ export default function EditModal({
             {stayLength ? (
               <p className="pl-12 text-[13px] font-black text-amber-400">
                 {stayLength}
-                <span className="ml-1.5 font-bold text-zinc-500">· 요금은 날짜 기준</span>
               </p>
             ) : null}
           </div>
@@ -734,9 +737,6 @@ export default function EditModal({
                 )}
               >
                 {arrivalStatus.text}
-                <span className="block mt-0.5 text-[12px] font-bold text-zinc-500">
-                  인천공항 도착 정보 기준 · 자동으로 갱신돼요
-                </span>
               </div>
             ) : null}
           </div>
@@ -752,49 +752,49 @@ export default function EditModal({
             />
           </div>
 
-          {!hideReservationPassword && (
-            <div className="relative group">
-              <label className="text-[13px] font-black text-zinc-500 block mb-1">예약 비밀번호</label>
-              <input
-                type="text"
-                value={driverEditReservationPassword}
-                readOnly
-                className="w-full bg-[#1C1C1E] border-b border-[#2C2C2E] py-1.5 text-[15px] text-zinc-400 font-bold outline-none font-mono"
-                placeholder="생성 시에만 설정"
-              />
-              <p className="text-[13px] text-zinc-600 mt-1">보안상 앱에서 변경할 수 없습니다.</p>
-            </div>
-          )}
+          {!hideReservationPassword && driverEditReservationPassword.trim() ? (
+            <MetaField label="예약 비밀번호" value={driverEditReservationPassword} />
+          ) : null}
 
           <div className="space-y-2">
-            <label className="text-[13px] font-black text-zinc-500 block">수납 상태</label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setPaymentChoice('unpaid')}
-                className={cn(
-                  'py-2.5 rounded-xl text-[13px] font-black border transition-all cursor-pointer',
-                  paymentChoice === 'unpaid'
-                    ? 'bg-rose-500/15 border-rose-500 text-rose-400'
-                    : 'bg-neutral-950 border-neutral-800 text-zinc-400 hover:border-neutral-700'
-                )}
-              >
-                미납
-              </button>
-              <button
-                type="button"
-                onClick={() => setPaymentChoice('paid')}
-                className={cn(
-                  'py-2.5 rounded-xl text-[13px] font-black border transition-all cursor-pointer',
-                  paymentChoice === 'paid'
-                    ? 'bg-emerald-500/15 border-emerald-500 text-emerald-400'
-                    : 'bg-neutral-950 border-neutral-800 text-zinc-400 hover:border-neutral-700'
-                )}
-              >
-                완납
-              </button>
-            </div>
+            <label className="text-[13px] font-black text-zinc-500 block">수납</label>
+            <PaymentPicker
+              reservation={driverDetailRes}
+              value={paymentChoice}
+              onChange={setPaymentChoice}
+            />
           </div>
+
+          {isSuperAdmin ? (
+            <div className="space-y-1.5">
+              <label className="text-[13px] font-black text-zinc-500 block">알림톡 · 본사만</label>
+              {(() => {
+                const rows = alimtalkEntries(driverDetailRes);
+                if (rows.length === 0) {
+                  return <p className="text-[13px] font-bold text-zinc-600">보낸 기록 없음</p>;
+                }
+                return (
+                  <div className="flex flex-wrap gap-1.5">
+                    {rows.map((e) => (
+                      <span
+                        key={e.event}
+                        className={cn(
+                          'rounded-lg border px-2 py-1 text-[12px] font-black',
+                          e.ok
+                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                            : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                        )}
+                      >
+                        {e.label} {e.ok ? '✓' : '✗'}
+                        {e.at ? ` ${alimtalkTimeLabel(e.at)}` : ''}
+                        {e.error ? ` · ${e.error}` : ''}
+                      </span>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+          ) : null}
 
           {/* 요청·특이사항: 저장된 내용 있으면 펼침, 없으면 접힘 */}
           <div className="pt-1">

@@ -43,6 +43,8 @@ export interface Company {
    */
   listingApproved?: boolean;
   isOpen?: boolean;
+  /** 대시보드 매출 기준 — 입고(맡기는 날, 기본) / 출고(찾는 날) */
+  salesBasis?: 'checkin' | 'checkout';
   /** 하루 전체 마감. 실내·야외를 나눈 뒤에는 양쪽이 모두 막힌 날만 남긴다. */
   blockedDates?: string[];
   /** 실내만 마감인 날. 없으면 blockedDates가 양쪽 마감이다. */
@@ -379,6 +381,16 @@ export type ReservationStatus =
   | 'cancelled';    // 취소
 
 /** online·points = 에어픽 사이트에서 결제(서버가 기록) */
+export type AlimtalkEvent = 'reserve' | 'remind' | 'checkin' | 'checkout' | 'cancel';
+
+export type AlimtalkSentRecord = {
+  sentAt?: string;
+  claimAt?: string;
+  templateCode?: string;
+  requestId?: string;
+  error?: string;
+};
+
 export type PaymentMethod = 'cash' | 'account' | 'card' | 'prepaid' | 'unpaid' | 'paid' | 'online' | 'points';
 
 export type CancelledBy =
@@ -454,6 +466,10 @@ export interface Reservation {
   
   // Custom driver-focused fields
   paymentMethod?: PaymentMethod;
+  /** 현장 요금을 받은 시각 (ISO) — 미납에서 카드·계좌·현금으로 바뀐 때. 일 마감 기준 */
+  paidAt?: string;
+  /** 알림톡 보낸 기록 (서버만 씀) — 본사 화면에서 확인 */
+  alimtalkSent?: Partial<Record<AlimtalkEvent, AlimtalkSentRecord>>;
   /** 에어픽 온라인 결제 (서버만 씀) — awaiting(결제 대기 15분) · paid · refunded · partial_refunded · expired */
   payment?: { status?: string; amount?: number; paidAt?: string };
   /** 온라인 결제 환불 기록 */
@@ -626,4 +642,6 @@ export type AppView =
   /** 본사 전용 · B2C 제휴(어필리에이트) */
   | 'affiliate_admin'
   /** 본사 전용 · 에어픽.kr/join 입점 상담 신청함 */
-  | 'hq_partner_applications';
+  | 'hq_partner_applications'
+  /** 업체 관리자 · 우리 업체 후기 (읽기 전용) */
+  | 'partner_reviews';

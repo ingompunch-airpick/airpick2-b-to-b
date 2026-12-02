@@ -4,6 +4,8 @@ import { isWawaCompany } from '../utils/pricing';
 
 export type CompanyMonthSnapshot = {
   revenue: number;
+  /** 출고 기준 매출. 2026-12 이전에 만든 기록엔 없음(null) */
+  exitRevenue: number | null;
   /** 그달 접수(예약일시) */
   reserved: number;
   /** 그달 입차예정 */
@@ -35,6 +37,7 @@ export async function fetchCompanyMonthSnapshot(
   const data = snap.data();
   return {
     revenue: Number(data.revenue) || 0,
+    exitRevenue: typeof data.exitRevenue === 'number' ? data.exitRevenue : null,
     reserved: Number(data.reserved) || 0,
     admitted: Number(data.admitted) || 0,
     settled: Number(data.settled) || 0,

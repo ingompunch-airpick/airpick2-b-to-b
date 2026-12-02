@@ -57,6 +57,7 @@ import {
   shiftMonthPrefix,
 } from '../utils/hqAnalytics';
 import HqAcquisitionView from './HqAcquisitionView';
+import AcquisitionFunnelView from './AcquisitionFunnelView';
 import HqDateRangePicker, {
   hqDayLabel as rangeDayLabel,
   hqMonthEnd,
@@ -76,6 +77,9 @@ import {
 } from '../utils/parkingLot';
 
 import CustomDatePickerModal from './CustomDatePickerModal';
+import { saveCompanySalesBasis, type SalesBasis } from '../lib/companySalesBasis';
+import { isOnlinePaid, isReservationUnpaid } from '../utils/paymentStatus';
+import { alimtalkTimeLabel, recentAlimtalkSummary } from '../utils/alimtalkStatus';
 
 function reservationMatchesCompanyId(r: Reservation, companyId: string): boolean {
   const want = String(companyId || '').trim().toLowerCase();
@@ -194,6 +198,7 @@ export default function StatisticsView({
     companyId: string;
     status: 'loading' | 'ready' | 'missing';
     revenue: number;
+    exitRevenue: number | null;
     reserved: number;
     admitted: number;
     settled: number;
@@ -203,6 +208,19 @@ export default function StatisticsView({
     onsite: number;
   } | null>(null);
   const [hqMonthPrefix, setHqMonthPrefix] = useState(() => getKSTDateOnlyString().substring(0, 7));
+  /** 업체 매출 기준 — 입고(기본) / 출고. 업체 문서 salesBasis */
+  const companySalesBasis: SalesBasis =
+    companies.find((c) => c.id === currentCompanyId)?.salesBasis === 'checkout' ? 'checkout' : 'checkin';
+  const [salesBasis, setSalesBasis] = useState<SalesBasis>(companySalesBasis);
+  useEffect(() => {
+    setSalesBasis(companySalesBasis);
+  }, [companySalesBasis]);
+  const changeSalesBasis = (next: SalesBasis) => {
+    if (next === salesBasis) return;
+    const prev = salesBasis;
+    setSalesBasis(next);
+    saveCompanySalesBasis(currentCompanyId, next).catch(() => setSalesBasis(prev));
+  };
   const [hqTab, setHqTab] = useState<'today' | 'acquisition' | 'settlement'>('today');
   /** 오늘 탭 · 업체 카드 펼침 */
   const [hqTodayFocusId, setHqTodayFocusId] = useState<string | null>(null);
@@ -345,6 +363,7 @@ export default function StatisticsView({
       companyId,
       status: 'loading',
       revenue: 0,
+      exitRevenue: null,
       reserved: 0,
       admitted: 0,
       settled: 0,
@@ -361,6 +380,7 @@ export default function StatisticsView({
           companyId,
           status: row ? 'ready' : 'missing',
           revenue: row?.revenue || 0,
+          exitRevenue: row?.exitRevenue ?? null,
           reserved: row?.reserved || 0,
           admitted: row?.admitted || 0,
           settled: row?.settled || 0,
@@ -377,6 +397,7 @@ export default function StatisticsView({
             companyId,
             status: 'missing',
             revenue: 0,
+            exitRevenue: null,
             reserved: 0,
             admitted: 0,
             settled: 0,
@@ -677,6 +698,59 @@ export default function StatisticsView({
         {hqTab === 'today' && (
           <div className="space-y-3">
             {hqDayPicker}
+            {(() => {
+              // 알림톡 — 최근 7일 보낸 건수와 실패 목록 (본사만)
+              const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+              const { sentCount, failures } = recentAlimtalkSummary(localMergedRes, since);
+              return (
+                <div
+                  className={`rounded-2xl border px-4 py-3 ${
+                    failures.length > 0
+                      ? 'border-rose-500/40 bg-rose-500/5'
+                      : 'border-neutral-800/80 bg-[#121214]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-black text-zinc-300">알림톡 · 최근 7일</span>
+                    <span className="text-[13px] font-bold text-zinc-500">
+                      보냄 {sentCount}건
+                      {failures.length > 0 ? (
+                        <span className="ml-1.5 text-rose-300">실패 {failures.length}건</span>
+                      ) : (
+                        ' · 실패 없음'
+                      )}
+                    </span>
+                  </div>
+                  {failures.length > 0 ? (
+                    <ul className="mt-2 space-y-1">
+                      {failures.slice(0, 8).map(({ reservation: r, entry }) => {
+                        const company = companies.find((c) => c.id === r.companyId);
+                        return (
+                          <li key={`${r.id}-${entry.event}`}>
+                            <button
+                              type="button"
+                              onClick={() => onEditReservation?.(r)}
+                              className="w-full rounded-xl bg-neutral-900/70 px-3 py-2 text-left"
+                            >
+                              <span className="block text-[13px] font-black text-white">
+                                {r.carNumber || '—'} · {entry.label}
+                                <span className="ml-1.5 font-bold text-zinc-500">
+                                  {company?.name || r.companyId} · {alimtalkTimeLabel(entry.at)}
+                                </span>
+                              </span>
+                              <span className="block text-[12px] font-bold text-rose-300">{entry.error}</span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                      {failures.length > 8 ? (
+                        <li className="text-[12px] font-bold text-zinc-500 px-1">외 {failures.length - 8}건</li>
+                      ) : null}
+                    </ul>
+                  ) : null}
+                </div>
+              );
+            })()}
             <div className="grid grid-cols-2 gap-2.5">
               {hqSummaryCards.map((card) => (
                 <div
@@ -854,7 +928,11 @@ export default function StatisticsView({
         )}
 
         {hqTab === 'acquisition' && (
-          <HqAcquisitionView companies={companies} reservations={masterActiveRes} />
+          <div className="space-y-4">
+            <HqAcquisitionView companies={companies} reservations={masterActiveRes} />
+            {/* 예전 「주차 업체 → 명함 QR · B2C」 — 유입은 여기 한곳에서 */}
+            <AcquisitionFunnelView companies={companies} currentCompanyId={AIRPICK_HQ_ID} isSuperAdmin />
+          </div>
         )}
       </div>
     );
@@ -862,12 +940,41 @@ export default function StatisticsView({
 
   // --- Rendering Path B: B2B Partner Owner Dashboard (isSuperAdmin === false) ---
   // Real-time calculated statistics from active reservations
-  const realTodaySales = activeReservations
-    .filter(r => reservationDepartureOn(r, todayStr))
-    .reduce((sum, r) => sum + (r.totalPrice || 0), 0);
+  // 매출 기준: 입고 = 맡기는 날, 출고 = 찾는 날(반납 처리했으면 그날)
+  const salesOnDay = (r: Reservation, ymd: string) =>
+    salesBasis === 'checkout' ? reservationExitOn(r, ymd) : reservationDepartureOn(r, ymd);
+  const salesInMonthThrough = (r: Reservation) => {
+    if (salesBasis !== 'checkout') {
+      return reservationDepartureInMonthThrough(r, summaryMonthPrefix, salesMonthThrough);
+    }
+    const exitYmd = r.actualExitTime
+      ? normalizeDateString(r.actualExitTime.slice(0, 10))
+      : normalizeDateString(r.arrivalDate);
+    return exitYmd.startsWith(summaryMonthPrefix) && exitYmd <= salesMonthThrough;
+  };
+
+  const todaySalesRows = activeReservations.filter((r) => salesOnDay(r, todayStr));
+  const realTodaySales = todaySalesRows.reduce((sum, r) => sum + (r.totalPrice || 0), 0);
+
+  // 오늘 매출 나눠 보기 — 받은 수단별 · 에어픽 결제 · 미납
+  const todayBreakdown = (() => {
+    const out = { card: 0, account: 0, cash: 0, online: 0, paidOther: 0, unpaid: 0, unpaidCount: 0 };
+    for (const r of todaySalesRows) {
+      const won = Math.max(0, r.totalPrice || 0);
+      if (isOnlinePaid(r)) out.online += won;
+      else if (isReservationUnpaid(r)) {
+        out.unpaid += won;
+        out.unpaidCount += 1;
+      } else if (r.paymentMethod === 'card') out.card += won;
+      else if (r.paymentMethod === 'account') out.account += won;
+      else if (r.paymentMethod === 'cash') out.cash += won;
+      else out.paidOther += won;
+    }
+    return out;
+  })();
 
   const realMonthSales = activeReservations
-    .filter((r) => reservationDepartureInMonthThrough(r, summaryMonthPrefix, salesMonthThrough))
+    .filter(salesInMonthThrough)
     .reduce((sum, r) => sum + (r.totalPrice || 0), 0);
 
   const todaySales = realTodaySales;
@@ -877,9 +984,14 @@ export default function StatisticsView({
     companyMonthSnap.companyId === companyMonthSnapshotId(currentCompanyId)
       ? companyMonthSnap
       : null;
+  // 지난달 기록: 출고 기준이면 출고 매출 (12월 전 기록엔 없어서 입고 매출로 보여 줌)
+  const pastSnapUsesCheckin =
+    salesBasis === 'checkout' && pastCompanySnap?.status === 'ready' && pastCompanySnap.exitRevenue == null;
   const monthSales =
     pastCompanySnap?.status === 'ready'
-      ? pastCompanySnap.revenue
+      ? salesBasis === 'checkout' && pastCompanySnap.exitRevenue != null
+        ? pastCompanySnap.exitRevenue
+        : pastCompanySnap.revenue
       : pastCompanySnap?.status === 'loading'
         ? null
         : realMonthSales;
@@ -993,7 +1105,25 @@ export default function StatisticsView({
         <div className="flex items-center justify-between">
           <span className="text-[13px] font-black text-zinc-400 tracking-wider flex items-center gap-1.5">
             <Coins size={14} className="text-amber-500" />
-            매출 통계
+            매출
+            <span className="ml-1 inline-flex rounded-lg border border-neutral-800 bg-[#1C1C1E] p-0.5">
+              {([
+                ['checkin', '입고 기준'],
+                ['checkout', '출고 기준'],
+              ] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => changeSalesBasis(id)}
+                  className={`rounded-md px-2 py-0.5 text-[12px] font-black ${
+                    salesBasis === id ? 'bg-amber-500 text-neutral-950' : 'text-zinc-500'
+                  }`}
+                  aria-pressed={salesBasis === id}
+                >
+                  {label}
+                </button>
+              ))}
+            </span>
           </span>
           <div className="flex items-center gap-1 bg-[#1C1C1E] border border-neutral-800/50 rounded-xl p-0.5">
             <button
@@ -1031,10 +1161,35 @@ export default function StatisticsView({
           {salesMonthIsNow && (
             <>
               <div>
-                <span className="text-[14px] text-[#8E8E93] font-bold block mb-0.5">오늘 매출 · 입고일</span>
+                <span className="text-[14px] text-[#8E8E93] font-bold block mb-0.5">오늘 매출</span>
                 <div className="text-2xl font-black text-amber-400 tracking-tight font-mono">
                   {todaySales.toLocaleString()}원
                 </div>
+                {todaySales > 0 ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5 text-[12px] font-black">
+                    {(
+                      [
+                        ['카드', todayBreakdown.card, 'text-emerald-300 border-emerald-500/30'],
+                        ['계좌', todayBreakdown.account, 'text-emerald-300 border-emerald-500/30'],
+                        ['현금', todayBreakdown.cash, 'text-emerald-300 border-emerald-500/30'],
+                        ['완납', todayBreakdown.paidOther, 'text-emerald-300 border-emerald-500/30'],
+                        ['에어픽 결제', todayBreakdown.online, 'text-sky-300 border-sky-500/30'],
+                      ] as const
+                    )
+                      .filter(([, won]) => won > 0)
+                      .map(([label, won, cls]) => (
+                        <span key={label} className={`rounded-lg border bg-neutral-900/60 px-2 py-1 ${cls}`}>
+                          {label} <span className="font-mono">{won.toLocaleString()}</span>
+                        </span>
+                      ))}
+                    {todayBreakdown.unpaidCount > 0 ? (
+                      <span className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-rose-300">
+                        미납 {todayBreakdown.unpaidCount}건{' '}
+                        <span className="font-mono">{todayBreakdown.unpaid.toLocaleString()}</span>
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
               <div className="h-px bg-neutral-800/40" />
             </>
@@ -1049,6 +1204,9 @@ export default function StatisticsView({
               <span className={`${salesMonthIsNow ? 'text-base' : 'text-2xl text-amber-400'} font-black tracking-tight`}>
                 {monthSales == null ? '…' : `${monthSales.toLocaleString()}원`}
               </span>
+              {pastSnapUsesCheckin ? (
+                <span className="block text-[12px] font-bold text-zinc-500">이 달은 입고 기준만 있어요</span>
+              ) : null}
             </div>
           </div>
 

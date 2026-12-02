@@ -3,9 +3,11 @@ import { Camera, Images, X, CheckCircle2, Loader2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Reservation, Company } from '../types';
 import {
-  paymentChoiceToMethod,
-  reservationToPaymentChoice,
+  isOnlinePaid,
+  reservationToPaymentPick,
+  type PaymentPick,
 } from '../utils/paymentStatus';
+import PaymentPicker from './PaymentPicker';
 import {
   mergeReservationImageUrls,
   uploadReservationImages,
@@ -24,7 +26,7 @@ import {
   resolveCompanyLotsForReservation,
 } from '../utils/parkingLot';
 import { inferFacilityType } from '../utils/companyProfile';
-import { recalculateReservationPrice } from '../utils/pricing';
+import { recalculateNetReservationPrice } from '../utils/pricing';
 // Standalone class-combiner utility for safe use within components
 function cn(...classes: (string | boolean | undefined | null)[]) {
   return classes.filter(Boolean).join(' ');
@@ -57,7 +59,7 @@ export default function ScratchModal({
   const RECOMMENDED_CHECKIN_PHOTOS = 4;
 
   const [uploadedPhotos, setUploadedPhotos] = useState<string[]>([]);
-  const [paymentChoice, setPaymentChoice] = useState<'unpaid' | 'paid'>('unpaid');
+  const [paymentChoice, setPaymentChoice] = useState<PaymentPick>('unpaid');
   const [isUploading, setIsUploading] = useState(false);
   const [inlineCameraOpen, setInlineCameraOpen] = useState(false);
   const [selectedLotId, setSelectedLotId] = useState('');
@@ -132,7 +134,7 @@ export default function ScratchModal({
     sessionMaxPhotoCountRef.current = 0;
 
     if (targetReservationForScratch) {
-      setPaymentChoice(reservationToPaymentChoice(targetReservationForScratch));
+      setPaymentChoice(reservationToPaymentPick(targetReservationForScratch));
     }
 
     const serverImages = targetReservationForScratch?.images || [];
@@ -198,7 +200,7 @@ export default function ScratchModal({
   // 결제 선택만 예약 스냅샷과 동기화 (사진 배열은 건드리지 않음)
   useEffect(() => {
     if (!scratchModalTargetId || !targetReservationForScratch) return;
-    setPaymentChoice(reservationToPaymentChoice(targetReservationForScratch));
+    setPaymentChoice(reservationToPaymentPick(targetReservationForScratch));
   }, [scratchModalTargetId, targetReservationForScratch]);
 
   // 다른 폰에서 이미 올린 사진이 서버에 더 많으면 화면 목록을 그쪽으로 맞춤 (절대 줄이지 않음)
@@ -386,36 +388,13 @@ export default function ScratchModal({
               </div>
 
               <div className="space-y-2">
-                <p className="text-[13px] font-black uppercase text-zinc-500 tracking-wider">수납 상태</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPaymentChoice('unpaid')}
-                    className={cn(
-                      'py-3 rounded-xl text-[13px] font-black border transition-all',
-                      paymentChoice === 'unpaid'
-                        ? 'bg-rose-500/15 border-rose-500 text-rose-400'
-                        : 'bg-neutral-950 border-neutral-800 text-zinc-400 hover:border-neutral-700'
-                    )}
-                  >
-                    미납
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPaymentChoice('paid')}
-                    className={cn(
-                      'py-3 rounded-xl text-[13px] font-black border transition-all',
-                      paymentChoice === 'paid'
-                        ? 'bg-emerald-500/15 border-emerald-500 text-emerald-400'
-                        : 'bg-neutral-950 border-neutral-800 text-zinc-400 hover:border-neutral-700'
-                    )}
-                  >
-                    완납
-                  </button>
-                </div>
-                <p className="text-[13px] text-zinc-550 leading-relaxed">
-                  선택하지 않은 차량은 목록에 「미납」으로 표시됩니다. 선결·현장 수납 완료는 「완납」을 선택하세요.
-                </p>
+                <p className="text-[13px] font-black uppercase text-zinc-500 tracking-wider">수납</p>
+                <PaymentPicker
+                  reservation={targetReservationForScratch}
+                  value={paymentChoice}
+                  onChange={setPaymentChoice}
+                  size="lg"
+                />
               </div>
 
               {/* Real-time photo counter info line */}
@@ -567,7 +546,7 @@ export default function ScratchModal({
                       typeof (parkingFields as { isIndoor?: boolean }).isIndoor === 'boolean'
                         ? (parkingFields as { isIndoor: boolean }).isIndoor
                         : selectedIsIndoor;
-                    const nextTotalPrice = recalculateReservationPrice(
+                    const nextTotalPrice = recalculateNetReservationPrice(
                       targetReservationForScratch,
                       matchedCompany,
                       { isIndoor: nextIsIndoor }
@@ -582,7 +561,9 @@ export default function ScratchModal({
                       actualParkingTime: getKSTDateTimeString(),
                       images: finalImages,
                       scratchPhotos: buildScratchPhotoSet(finalImages, true),
-                      paymentMethod: paymentChoiceToMethod(paymentChoice),
+                      ...(isOnlinePaid(targetReservationForScratch)
+                        ? {}
+                        : { paymentMethod: paymentChoice }),
                     });
 
                     const tempKey = `reservation_temp_photos_${scratchModalTargetId}`;

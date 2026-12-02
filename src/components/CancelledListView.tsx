@@ -195,7 +195,7 @@ export default function CancelledListView({ reservations, onUpdateStatus, onBack
                     )}
                   </div>
                   <p className="text-zinc-300 font-semibold leading-relaxed">
-                    {res.cancelReason || '유선 및 웹사이트를 통한 접수 전면 취소 접수완료'}
+                    {res.cancelReason || '사유 없음'}
                   </p>
                 </div>
 
@@ -214,8 +214,7 @@ export default function CancelledListView({ reservations, onUpdateStatus, onBack
               className="py-12 text-center text-zinc-500 bg-neutral-950 rounded-2xl border border-neutral-900 flex flex-col items-center justify-center space-y-2"
             >
               <Ban size={28} className="text-zinc-650" />
-              <p className="text-[14px] font-bold">취소된 예약 내역이 존재하지 않습니다.</p>
-              <p className="text-[13px] text-zinc-600">검색어를 지우거나 active 상태를 확인하십시오.</p>
+              <p className="text-[14px] font-bold">취소된 예약이 없어요.</p>
             </motion.div>
           )}
         </AnimatePresence>

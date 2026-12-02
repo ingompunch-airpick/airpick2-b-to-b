@@ -452,16 +452,13 @@ export default function OpsScoreView({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-[15px] font-black tracking-tight text-white">에어픽 운영 점수</h2>
+              <h2 className="text-[15px] font-black tracking-tight text-white">운영 점수</h2>
               {isHq && (
                 <span className="text-[12px] bg-amber-500/10 text-amber-500 border border-amber-500/20 px-2 py-0.5 rounded-lg font-black">
                   본사
                 </span>
               )}
             </div>
-            <p className="text-[13px] text-zinc-500 mt-0.5">
-              에어픽 예약을 앱에서 끝까지 잘 처리할수록 손님 목록 맨 위에 더 자주 나와요.
-            </p>
           </div>
         </div>
         {isHq && months.length > 0 && (

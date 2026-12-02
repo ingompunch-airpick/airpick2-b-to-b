@@ -132,9 +132,6 @@ export default function ReservationLedgerView({
     <div className="space-y-3 pb-8">
       <div className="px-1">
         <h2 className="text-[15px] font-black text-white">예약 목록</h2>
-        <p className="text-[13px] text-zinc-500 font-semibold mt-0.5">
-          터미널, 실내·야외, 기간, 상태, 차량번호로 거릅니다. 기사 카드는 그대로입니다.
-        </p>
       </div>
 
       <div className="bg-[#1C1C1E] border border-neutral-800/60 rounded-2xl p-3 space-y-2.5">

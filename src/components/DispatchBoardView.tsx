@@ -512,9 +512,6 @@ export default function DispatchBoardView({
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="text-lg font-black text-white tracking-tight">입출차 배차표</h2>
-            <p className="text-[13px] text-zinc-500 font-semibold mt-0.5">
-              목록·시간표 전환 · 표시 항목은 「표시 설정」에서 선택
-            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
@@ -575,16 +572,10 @@ export default function DispatchBoardView({
                   </button>
                 ))}
               </div>
-              <p className="text-[13px] text-zinc-500 font-semibold">
-                시간표는 화면용입니다. 인쇄·CSV는 항상 목록 형식으로 나갑니다.
-              </p>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-800 pt-3">
               <div>
-                <p className="text-[13px] font-black text-zinc-200">표시할 컬럼 · 순서</p>
-                <p className="text-[13px] text-zinc-500 font-semibold mt-0.5">
-                  위↓아래 버튼으로 좌→우 순서를 바꿉니다. 이 기기 브라우저에 저장됩니다.
-                </p>
+                <p className="text-[13px] font-black text-zinc-200">표시할 칸 · 순서</p>
               </div>
               <button
                 type="button"
@@ -898,9 +889,7 @@ export default function DispatchBoardView({
         </div>
 
         <p className="dispatch-no-print mt-2 text-[13px] text-zinc-500 font-semibold">
-          {isTimetable
-            ? `시간표(화면) · 인쇄·CSV는 목록 · ${rows.length}대`
-            : `${rows.length}건`}
+          {isTimetable ? `${rows.length}대` : `${rows.length}건`}
           {' · '}하늘색=입차 · 분홍=출차
           {!isTimetable && prefs.features.rowHighlight ? ' · 노란 행=당일 입·출 모두' : ''}
         </p>

@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { Reservation, AppView, CompanyInfo, Company, PartnerCompany } from '../types';
 import StatisticsView from './StatisticsView';
+import PartnerReviewsView from './PartnerReviewsView';
 import CancelledListView from './CancelledListView';
 import MasterSettingsView from './MasterSettingsView';
 import DispatchBoardView from './DispatchBoardView';
@@ -223,24 +224,8 @@ export default function AdminMode({
       );
 
     case 'acquisition_funnel':
-      // 예전 톱메뉴 → 「주차 업체」 명함 QR 탭으로 통합
-      if (!isSuperAdmin) return statisticsPanel;
-      return (
-        <HqParkingPartnersView
-          reservations={reservations}
-          companies={companies}
-          partners={partners}
-          onUpdateCompanies={onUpdateCompanies}
-          onUpdatePartners={onUpdatePartners}
-          onToggleCompanyOpen={onToggleCompanyOpen}
-          onRemoteOpenCompany={onRemoteOpenCompany}
-          onOpenPartnerEditor={onOpenPartnerEditor}
-          onOpenReviews={openCompanyReviews}
-          onBack={() => setCurrentView('statistics')}
-          onNavigate={setCurrentView}
-          initialTab="qr"
-        />
-      );
+      // 예전 명함 QR 화면 → 대시보드 「유입」 탭으로 합침
+      return statisticsPanel;
 
     case 'affiliate_admin':
       if (!isSuperAdmin) return statisticsPanel;
@@ -253,6 +238,10 @@ export default function AdminMode({
     case 'hq_partner_applications':
       if (!isSuperAdmin) return statisticsPanel;
       return <HqPartnerApplicationsView />;
+
+    case 'partner_reviews':
+      if (isAirpickHeadquarters(currentCompanyId)) return statisticsPanel;
+      return <PartnerReviewsView companyId={currentCompanyId} />;
 
     default:
       return statisticsPanel;

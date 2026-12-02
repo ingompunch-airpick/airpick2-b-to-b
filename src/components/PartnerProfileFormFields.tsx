@@ -268,9 +268,6 @@ export default function PartnerProfileFormFields({
       <div className={sectionCls}>
         <div>
           <label className={labelCls}>주차 시설 유형 *</label>
-          <p className={hintCls}>
-            B2C 비교·기사 현장에서 실내/야외 구분에 사용됩니다.
-          </p>
           <div className="grid grid-cols-3 gap-2">
             {FACILITY_OPTIONS.map((opt) => {
               const active = profile.facilityType === opt.value;
@@ -296,11 +293,8 @@ export default function PartnerProfileFormFields({
 
       <div className={sectionCls}>
         <div>
-          <label className={labelCls}>주차장 사진 (B2C 노출)</label>
-          <p className={hintCls}>
-            첫 장이 대표 사진입니다. 본사 계정으로 「변경 내용 저장」할 때 Storage에
-            올라갑니다. (최대 {MAX_PARKING_PHOTOS}장 · JPG/PNG 권장)
-          </p>
+          <label className={labelCls}>주차장 사진</label>
+          <p className={hintCls}>첫 장이 대표 사진이에요. 최대 {MAX_PARKING_PHOTOS}장.</p>
           <div className="flex flex-wrap gap-2">
             {photos.map((url, index) => (
               <div

@@ -50,7 +50,8 @@ import {
 } from '../utils/reservationNotifications';
 import { registerPartnerPushDevice, type PartnerAlertType } from '../lib/partnerPush';
 import { fetchReservationAlertCopy } from '../lib/reservationAlertCopyFirestore';
-import { appAlert, appConfirm, appPrompt } from '../components/AppDialogHost';
+import { appAlert, appConfirm, appPrompt, appReturnPaymentCheck } from '../components/AppDialogHost';
+import { isReservationUnpaid } from '../utils/paymentStatus';
 export interface UseReservationsParams {
   isLoggedIn: boolean;
   currentCompanyId: string;
@@ -428,6 +429,22 @@ export function useReservations({
         );
         if (!ok) return;
       }
+      // 미납인 차를 반납하면 — 받은 수단을 한 번 묻는다 (못 받고 차를 내주는 일 막기)
+      if (
+        nextStatus === 'completed_out' &&
+        paidTarget &&
+        paidTarget.status !== 'completed_out' &&
+        isReservationUnpaid(paidTarget) &&
+        (extraFields?.paymentMethod === undefined || extraFields.paymentMethod === 'unpaid')
+      ) {
+        const amount = Math.max(0, Math.floor(Number(paidTarget.totalPrice) || 0));
+        const car = paidTarget.carNumber ? `${paidTarget.carNumber} ` : '';
+        const pick = await appReturnPaymentCheck(
+          `${car}아직 미납이에요.\n${amount > 0 ? `${amount.toLocaleString()}원 ` : ''}어떻게 받으셨어요?`
+        );
+        if (!pick) return;
+        if (pick !== 'later') extraFields = { ...(extraFields || {}), paymentMethod: pick };
+      }
       // 환불까지 끝난 취소 예약은 되살릴 수 없다 (서버 규칙도 막음)
       if (
         paidTarget?.status === 'cancelled' &&
@@ -526,10 +543,22 @@ export function useReservations({
   const handleUpdatePaymentMethod = useCallback(
     async (resId: string, method: PaymentMethod) => {
       const operatorName = resolveOperatorLabel({ isEmployee, employeeName, isSuperAdmin });
+      const current = allReservations.find((r) => r.id === resId);
+      const nowIso = new Date().toISOString();
+      // 받은 시각 (일 마감 기준) — 미납→받음이면 지금, 미납으로 되돌리면 비움
+      const paidAtPatch: { paidAt?: string } =
+        isReservationUnpaid({ paymentMethod: method })
+          ? current?.paidAt
+            ? { paidAt: '' }
+            : {}
+          : current && isReservationUnpaid(current)
+            ? { paidAt: nowIso }
+            : {};
       const stamp = {
         paymentMethod: method,
+        ...paidAtPatch,
         updatedBy: operatorName,
-        updatedAt: new Date().toISOString(),
+        updatedAt: nowIso,
       };
       try {
         await updateDoc(doc(db, 'reservations', resId), stamp);
@@ -541,7 +570,7 @@ export function useReservations({
         await appAlert('결제 상태 저장에 실패했습니다. 다시 시도해 주세요.');
       }
     },
-    [isEmployee, employeeName, isSuperAdmin]
+    [isEmployee, employeeName, isSuperAdmin, allReservations]
   );
 
   const handleUpdateReservationImages = useCallback(

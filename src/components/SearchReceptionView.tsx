@@ -754,8 +754,7 @@ export default function SearchReceptionView({
                 return (
                   <div className="bg-neutral-900/50 p-10 rounded-3xl border border-neutral-850 text-center space-y-2">
                     <Search size={22} className="mx-auto text-zinc-500 mb-1" />
-                    <p className="text-[13px] text-white font-black">검색된 일치 차량 정보가 존재하지 않습니다.</p>
-                    <p className="text-[13px] text-zinc-500">고객명, 차량번호, 연락처 뒷자리 또는 예약번호(AP-MMDD-XXXX)를 다시 확인해 주십시오.</p>
+                    <p className="text-[13px] text-white font-black">찾는 차가 없어요.</p>
                   </div>
                 );
               }

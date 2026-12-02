@@ -14,6 +14,7 @@ export const ADMIN_ONLY_VIEWS: AppView[] = [
   'dispatch_board',
   'reservation_ledger',
   'ops_score',
+  'partner_reviews',
 ];
 /** 기사 모드 전용 화면 — 관리자 모드에서 진입 시 statistics로 보냄 */
 export const DRIVER_ONLY_VIEWS: AppView[] = [

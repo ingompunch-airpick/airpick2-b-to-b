@@ -60,7 +60,10 @@ export type CompanyMonthStat = {
   admitted: number;
   exited: number;
   cancelled: number;
+  /** 입고(맡기는 날) 기준 매출 */
   revenue: number;
+  /** 출고(찾는 날) 기준 매출 — 업체가 매출 기준을 「출고」로 고른 경우 */
+  exitRevenue: number;
   airpick: number;
   homepage: number;
   onsite: number;
@@ -244,6 +247,7 @@ function emptyMonthStat(): CompanyMonthStat {
     exited: 0,
     cancelled: 0,
     revenue: 0,
+    exitRevenue: 0,
     airpick: 0,
     homepage: 0,
     onsite: 0,
@@ -292,7 +296,10 @@ export function companyMonthStats(rows: LedgerRow[]): Record<string, Record<stri
       row.admitted || row.booked
         ? bump(row.scheduledExitYmd.slice(0, 7), row.companyId)
         : null;
-    if (exited) exited.exited += 1;
+    if (exited) {
+      exited.exited += 1;
+      exited.exitRevenue += row.price;
+    }
   }
 
   const result: Record<string, Record<string, CompanyMonthStat>> = {};

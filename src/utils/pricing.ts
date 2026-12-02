@@ -284,6 +284,35 @@ export function recalculateReservationPrice(
   return getCalculatePrice(partner, start, end, indoor, isT2);
 }
 
+/** 손님이 쓴 포인트·옛 가입 쿠폰 — 예약 금액(totalPrice)에서 이미 빠져 있는 할인 */
+export function reservationDiscountWon(res: {
+  pointSpentWon?: number | null;
+  signupCouponWon?: number | null;
+}): number {
+  const points = Math.max(0, Math.floor(Number(res.pointSpentWon) || 0));
+  const coupon = Math.max(0, Math.floor(Number(res.signupCouponWon) || 0));
+  return points + coupon;
+}
+
+/**
+ * 일정·업체 요금으로 다시 계산한 「손님이 낼 금액」.
+ * - 포인트·가입 쿠폰은 다시 계산해도 빼 둔다 (주차 완료·상세 저장 때 할인이 사라지지 않게)
+ * - 업체 요금이 비어 0이 나오면 지금 금액을 그대로 둔다
+ */
+export function recalculateNetReservationPrice(
+  res: Parameters<typeof recalculateReservationPrice>[0] & {
+    totalPrice?: number | null;
+    pointSpentWon?: number | null;
+    signupCouponWon?: number | null;
+  },
+  company?: Company | null,
+  overrides?: Parameters<typeof recalculateReservationPrice>[2]
+): number {
+  const gross = recalculateReservationPrice(res, company, overrides);
+  if (gross <= 0) return Math.max(0, Math.floor(Number(res.totalPrice) || 0));
+  return Math.max(0, gross - reservationDiscountWon(res));
+}
+
 /** 업체 airport + 출국/귀국 터미널로 이동 할증 여부 */
 export function companyRouteNeedsTerminalSurcharge(
   company: Pick<Company, 'airport'> | null | undefined,

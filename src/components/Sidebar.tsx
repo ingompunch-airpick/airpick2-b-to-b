@@ -21,6 +21,7 @@ import {
   Inbox,
   Gauge,
   UsersRound,
+  Star,
 } from 'lucide-react';
 import { AppView } from '../types';
 import { isAirpickHeadquarters } from '../constants/platform';
@@ -148,7 +149,8 @@ export default function Sidebar({
             { id: 'admin_statistics', label: '대시보드', icon: TrendingUp, view: 'statistics' },
             { id: 'admin_dispatch_board', label: '입출차 배차표', icon: ClipboardList, view: 'dispatch_board' },
             { id: 'admin_reservation_ledger', label: '예약 목록', icon: ListFilter, view: 'reservation_ledger' },
-            { id: 'admin_ops_score', label: '에어픽 운영 점수', icon: Gauge, view: 'ops_score' },
+            { id: 'admin_ops_score', label: '운영 점수', icon: Gauge, view: 'ops_score' },
+            { id: 'admin_partner_reviews', label: '후기', icon: Star, view: 'partner_reviews' },
             { id: 'admin_master_settings', label: '업체 정보 설정', icon: Settings, view: 'master_settings' },
           ],
         },
