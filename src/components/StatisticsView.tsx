@@ -1462,6 +1462,27 @@ export default function StatisticsView({
                     </div>
                   );
                 })}
+                {/* 목록 합계 — 보고 있는 탭(검색 중이면 검색 결과)의 건수·금액 */}
+                {(() => {
+                  const label = crmSearch.trim()
+                    ? '검색 결과'
+                    : crmTab === 'today_reserve'
+                      ? '당일 예약'
+                      : crmTab === 'today_parked'
+                        ? '주차 완료'
+                        : '출차 완료';
+                  const sum = crmFiltered.reduce((acc, r) => acc + Math.max(0, r.totalPrice || 0), 0);
+                  return (
+                    <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
+                      <span className="text-[13px] font-black text-amber-200">
+                        {label} 합계 · {crmFiltered.length}건
+                      </span>
+                      <span className="text-[15px] font-black text-amber-300 font-mono">
+                        {sum.toLocaleString()}원
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>
