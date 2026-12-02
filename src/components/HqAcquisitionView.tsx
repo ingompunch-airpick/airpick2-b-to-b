@@ -407,7 +407,8 @@ export default function HqAcquisitionView({
   const monthPrefix = today.slice(0, 7);
   /** 고른 기간 — 하루면 시작=끝. 방문 기록을 불러온 지난달 1일~오늘 안에서만 */
   const minYmd = homepageVisitRange(today, 'prevMonth').start;
-  const [fromYmd, setFromYmd] = useState(`${monthPrefix}-01`);
+  // 들어오면 「일별」(오늘)부터. 「이번 달」은 위 버튼으로
+  const [fromYmd, setFromYmd] = useState(today);
   const [toYmd, setToYmd] = useState(today);
   const presets = useMemo(() => rangePresets(today), [today]);
   const clampYmd = (v: string) => (v < minYmd ? minYmd : v > today ? today : v);
