@@ -102,6 +102,7 @@ export const CONTRACT_KEYS = [
   'appFee',
   'appFeeNote',
   'hosting',
+  'hostingCount',
   'hostingNote',
   'period',
   'agreedAt',

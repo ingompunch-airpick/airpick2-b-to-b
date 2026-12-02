@@ -13,6 +13,7 @@ import { withoutUndefined } from '../utils/companyProfile';
 import {
   ONBOARDING_PRIVATE_SECTION,
   buildRegisterPrefill,
+  onboardingHosting,
   planOnboardingFill,
   suggestOnboardingCompany,
   type OnboardingLot,
@@ -74,7 +75,7 @@ const CONTRACT_ROWS: Array<{ label: string; get: (r: PartnerOnboarding) => strin
   { label: '앱 사용료', get: (r) => [r.contract.appFee, r.contract.appFeeNote].filter(Boolean).join(' · ') },
   {
     label: '홈페이지',
-    get: (r) => [r.contract.hosting, r.contract.hostingNote].filter(Boolean).join(' · '),
+    get: (r) => [onboardingHosting(r.contract), r.contract.hostingNote].filter(Boolean).join(' · '),
   },
   { label: '계약 기간', get: (r) => r.contract.period || '' },
   { label: '운영 방식', get: (r) => r.contract.cManage || '' },

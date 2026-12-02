@@ -168,3 +168,10 @@ test('같은 업체 추천 — 사업자번호, 연락처, 이름 순', () => {
 test('정산 메모 — 비어 있는 조건은 빼고 한 줄로', () => {
   assert.equal(onboardingSettlementMemo('GP-1', { fee: '19.5%' }), '입점 계약 GP-1 · 수수료 19.5%');
 });
+
+test('호스팅 — 1곳당 요금 × 홈페이지 수', async () => {
+  const { onboardingHosting } = await import('./partnerOnboarding');
+  assert.equal(onboardingHosting({ hosting: '월 50,000원' }), '월 50,000원');
+  assert.equal(onboardingHosting({ hosting: '월 50,000원', hostingCount: '3' }), '월 50,000원 × 3곳 = 월 150,000원');
+  assert.equal(onboardingHosting({ hosting: '월 50,000원', hostingCount: '0' }), '사용 안 함');
+});

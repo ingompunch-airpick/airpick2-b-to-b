@@ -52,6 +52,8 @@ export interface OnboardingContract {
   appFee?: string;
   appFeeNote?: string;
   hosting?: string;
+  /** 홈페이지 수 — '0'이면 사용 안 함, 없으면 1곳 */
+  hostingCount?: string;
   hostingNote?: string;
   period?: string;
   agreedAt?: string;
@@ -168,6 +170,19 @@ export function onboardingBusinessRegistration(contract: OnboardingContract): Co
   return out;
 }
 
+/** 호스팅 — 1곳당 요금 × 홈페이지 수 (계약 페이지 표시와 같게) */
+export function onboardingHosting(contract: OnboardingContract): string {
+  const per = String(contract.hosting || '').trim();
+  const raw = String(contract.hostingCount ?? '').trim();
+  const n = raw === '' ? 1 : parseInt(raw, 10);
+  if (n === 0) return '사용 안 함';
+  if (!per) return '';
+  if (!(n > 1)) return per;
+  const won = parseInt(per.replace(/[^0-9]/g, ''), 10);
+  const total = won > 0 ? ` = ${per.replace(/[0-9][0-9,]*/, (won * n).toLocaleString('ko-KR'))}` : '';
+  return `${per} × ${n}곳${total}`;
+}
+
 /** 정산 메모 — 계약 조건 한 줄 (업체 비밀번호와 같은 비공개 계정 문서에 저장) */
 export function onboardingSettlementMemo(id: string, contract: OnboardingContract): string {
   const withNote = (v?: string, note?: string) => {
@@ -184,7 +199,7 @@ export function onboardingSettlementMemo(id: string, contract: OnboardingContrac
     withNote(contract.joinFee, contract.joinFeeNote) ? `입점비 ${withNote(contract.joinFee, contract.joinFeeNote)}` : '',
     withNote(contract.deposit, contract.depositNote) ? `보증금 ${withNote(contract.deposit, contract.depositNote)}` : '',
     withNote(contract.appFee, contract.appFeeNote) ? `앱 ${withNote(contract.appFee, contract.appFeeNote)}` : '',
-    withNote(contract.hosting, contract.hostingNote) ? `호스팅 ${withNote(contract.hosting, contract.hostingNote)}` : '',
+    onboardingHosting(contract) ? `호스팅 ${withNote(onboardingHosting(contract), contract.hostingNote)}` : '',
     contract.period ? `기간 ${contract.period}` : '',
     contract.cManage ? `운영 ${contract.cManage}` : '',
     contract.cAi ? `AI 예약 연결 ${contract.cAi}` : '',
