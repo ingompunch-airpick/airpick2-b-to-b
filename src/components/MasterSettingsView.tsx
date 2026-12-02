@@ -35,6 +35,7 @@ import { ensureFirestoreAuth } from '../lib/firebaseAuth';
 import { upsertCompanyEmployees } from '../lib/partnerLoginApi';
 import { reportError } from '../lib/errorReport';
 import { writePartnersToStorage } from '../utils/partnerSync';
+import { applySavedEmployees, skippedNotice } from '../utils/employeeSave';
 import {
   airportShortName,
   getAirport,
@@ -365,13 +366,15 @@ export default function MasterSettingsView({
       role: empIsAdmin ? 'admin' : 'driver'
     };
 
-    const nextEmployees = [...employeeList, newEmployee];
+    let nextEmployees: Employee[] = [...employeeList, newEmployee];
+    let skippedIds: string[] = [];
 
     try {
-      await upsertCompanyEmployees({
+      const res = await upsertCompanyEmployees({
         companyId: companyInfo.id,
         employees: nextEmployees,
       });
+      ({ employees: nextEmployees, skipped: skippedIds } = applySavedEmployees(nextEmployees, res));
     } catch (err) {
       alert(
         `직원을 저장하지 못했어요.\n다시 로그인한 뒤 해 주세요.\n(${err instanceof Error ? err.message : String(err)})`
@@ -410,7 +413,7 @@ export default function MasterSettingsView({
     setEmpLoginId('');
     setEmpPassword('');
     setEmpIsAdmin(false);
-    alert(`${cleanName} 기사를 등록했어요.`);
+    alert(`${cleanName} 기사를 등록했어요.${skippedNotice(skippedIds)}`);
   };
 
   const handleDeleteEmployee = async (empId: string, empName: string) => {
@@ -418,13 +421,15 @@ export default function MasterSettingsView({
       return;
     }
 
-    const nextEmployees = employeeList.filter(emp => emp.id !== empId);
+    let nextEmployees: Employee[] = employeeList.filter(emp => emp.id !== empId);
+    let skippedIds: string[] = [];
 
     try {
-      await upsertCompanyEmployees({
+      const res = await upsertCompanyEmployees({
         companyId: companyInfo.id,
         employees: nextEmployees,
       });
+      ({ employees: nextEmployees, skipped: skippedIds } = applySavedEmployees(nextEmployees, res));
     } catch (err) {
       alert(
         `직원을 삭제하지 못했어요.\n다시 로그인한 뒤 해 주세요.\n(${err instanceof Error ? err.message : String(err)})`
@@ -443,7 +448,7 @@ export default function MasterSettingsView({
       onUpdatePartners(updatedPartners);
     }
     writePartnersToStorage(updatedPartners);
-    alert(`${empName} 기사를 삭제했어요.`);
+    alert(`${empName} 기사를 삭제했어요.${skippedNotice(skippedIds)}`);
   };
 
   // Matrix pricing settings

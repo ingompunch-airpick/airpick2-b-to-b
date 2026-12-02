@@ -70,6 +70,16 @@ export async function verifyPartnerLogin(input: {
   }
 }
 
+export type UpsertEmployeesResult = {
+  ok: true;
+  companyId: string;
+  count: number;
+  /** 서버에 비밀번호가 없어 목록에서 뺀 직원 loginId (예전 서버는 이 값을 보내지 않음) */
+  skipped?: string[];
+  /** 서버에 실제로 저장된 직원 목록 (비밀번호 제외) */
+  employees?: Pick<Employee, 'id' | 'name' | 'loginId' | 'role'>[];
+};
+
 /**
  * 직원 목록 저장 (비밀번호 → secrets).
  * 권한은 Gate 로그인 시 발급된 Auth 토큰 기준 — 마스터 비번을 브라우저에 저장하지 않음.
@@ -78,10 +88,10 @@ export async function upsertCompanyEmployees(input: {
   companyId: string;
   employees: Employee[];
   masterPassword?: string;
-}): Promise<{ ok: true; companyId: string; count: number }> {
+}): Promise<UpsertEmployeesResult> {
   const call = httpsCallable<
     { companyId: string; employees: Employee[]; masterPassword?: string },
-    { ok: true; companyId: string; count: number }
+    UpsertEmployeesResult
   >(functions, 'upsertCompanyEmployees');
   try {
     const result = await call({

@@ -77,6 +77,20 @@ export function companyDocToPartner(company: Company): PartnerCompany {
   };
 }
 
+/** 서버 목록을 쓰되, 이 기기에서 방금 넣은 비밀번호(화면 표시용)는 이어 붙인다 */
+function mergeEmployeePasswords(
+  fromServer: PartnerCompany['employees'],
+  local: PartnerCompany['employees'] | undefined
+): PartnerCompany['employees'] {
+  const localByLogin = new Map(
+    (local || []).map((e) => [String(e.loginId || '').trim().toLowerCase(), e])
+  );
+  return (fromServer || []).map((e) => {
+    const mine = localByLogin.get(String(e.loginId || '').trim().toLowerCase());
+    return mine?.password && !e.password ? { ...e, password: mine.password } : e;
+  });
+}
+
 /**
  * Firestore companies → super_partners_list 병합.
  * 로컬·메모리에 있는 password / employees 를 Firestore 스냅샷이 덮어쓰지 않도록 함.
@@ -109,6 +123,14 @@ export function mergePartnersFromFirestore(
     )
     .map(companyDocToPartner);
 
+  // 직원 목록은 서버(upsertCompanyEmployees)만 쓰므로, 서버 문서에 목록이 있으면 그게 정답이다.
+  // 예전에는 기기에 남은 목록을 우선해서, 서버에서 지워졌거나 저장된 적 없는 직원이 남아 저장을 막았다.
+  const serverHasEmployees = new Set(
+    firestoreCompanies
+      .filter((c) => Array.isArray((c as Company & { employees?: unknown }).employees))
+      .map((c) => c.id)
+  );
+
   for (const fromDb of fromFirestore) {
     const existing = mergedMap.get(fromDb.companyId);
     mergedMap.set(fromDb.companyId, {
@@ -119,8 +141,9 @@ export function mergePartnersFromFirestore(
       representative: fromDb.representative || existing?.representative || '',
       settlementMemo: fromDb.settlementMemo || existing?.settlementMemo || '',
       status: fromDb.status || existing?.status || 'active',
-      employees:
-        existing?.employees && existing.employees.length > 0
+      employees: serverHasEmployees.has(fromDb.companyId)
+        ? mergeEmployeePasswords(fromDb.employees || [], existing?.employees)
+        : existing?.employees && existing.employees.length > 0
           ? existing.employees
           : fromDb.employees || [],
     });
