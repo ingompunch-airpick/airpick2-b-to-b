@@ -137,6 +137,8 @@ service cloud.firestore {
         // 본사 「에어픽 확인」 — verificationOnlyHq()
         'verification',
         'listingApproved',
+        // 대시보드 매출 기준 — 입고(checkin) / 출고(checkout)
+        'salesBasis',
         'updatedAt'
       ]);
     }
@@ -154,7 +156,8 @@ service cloud.firestore {
 
     function bookingSettingsShapeValid() {
       let data = request.resource.data;
-      return (!('bookingLeadHours' in data)
+      return (!('salesBasis' in data) || data.salesBasis in ['checkin', 'checkout'])
+        && (!('bookingLeadHours' in data)
           || (data.bookingLeadHours is int && data.bookingLeadHours >= 0 && data.bookingLeadHours <= 24))
         && (!('dailyIntakeCapEnabled' in data) || data.dailyIntakeCapEnabled is bool)
         && (!('maxCarsPerDay' in data)

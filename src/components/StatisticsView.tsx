@@ -219,7 +219,11 @@ export default function StatisticsView({
     if (next === salesBasis) return;
     const prev = salesBasis;
     setSalesBasis(next);
-    saveCompanySalesBasis(currentCompanyId, next).catch(() => setSalesBasis(prev));
+    saveCompanySalesBasis(currentCompanyId, next).catch((err) => {
+      console.warn('salesBasis save failed:', err);
+      setSalesBasis(prev);
+      alert('매출 기준을 저장하지 못했어요. 잠시 후 다시 눌러 주세요.');
+    });
   };
   const [hqTab, setHqTab] = useState<'today' | 'acquisition' | 'settlement'>('today');
   /** 오늘 탭 · 업체 카드 펼침 */
