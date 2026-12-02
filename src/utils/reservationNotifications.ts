@@ -10,6 +10,38 @@ import {
 } from './reservationAlertCopy';
 
 const ENABLED_KEY = 'reservation_alerts_enabled';
+const ALERT_LEDGER_KEY = 'reservation_alert_ledger_v1';
+const ALERT_LEDGER_TTL_MS = 6 * 60 * 60 * 1000;
+const ALERT_LEDGER_MAX = 400;
+
+/**
+ * 같은 예약·같은 종류 알림은 이 기기에서 한 번만 (탭 여러 개 · 본사↔업체 전환 · 새로고침 포함).
+ * 처음이면 true(울려도 됨), 이미 울렸으면 false.
+ */
+export function claimReservationAlert(kind: 'new' | 'cancel' | 'out', id: string): boolean {
+  if (!id) return false;
+  const key = `${kind}:${id}`;
+  const now = Date.now();
+  let ledger: Record<string, number> = {};
+  try {
+    ledger = JSON.parse(localStorage.getItem(ALERT_LEDGER_KEY) || '{}') as Record<string, number>;
+  } catch {
+    ledger = {};
+  }
+  const kept = Object.entries(ledger)
+    .filter(([, at]) => typeof at === 'number' && now - at < ALERT_LEDGER_TTL_MS)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, ALERT_LEDGER_MAX);
+  const next = Object.fromEntries(kept);
+  if (next[key]) return false;
+  next[key] = now;
+  try {
+    localStorage.setItem(ALERT_LEDGER_KEY, JSON.stringify(next));
+  } catch {
+    // 저장 안 되면 이번만 울린다
+  }
+  return true;
+}
 const PERMISSION_ASKED_KEY = 'reservation_alerts_permission_asked';
 
 let runtimeAlertCopy: ReservationAlertCopy = DEFAULT_RESERVATION_ALERT_COPY;

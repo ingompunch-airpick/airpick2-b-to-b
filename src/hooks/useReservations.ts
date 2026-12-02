@@ -38,6 +38,7 @@ import {
   findRequestOutReservations,
   markNotificationPermissionAsked,
   notifyNewReservation,
+  claimReservationAlert,
   notifyCustomerCancel,
   findCustomerCancelledReservations,
   CUSTOMER_CANCEL_ALERT_TITLE,
@@ -51,6 +52,7 @@ import {
 import { registerPartnerPushDevice, type PartnerAlertType } from '../lib/partnerPush';
 import { fetchReservationAlertCopy } from '../lib/reservationAlertCopyFirestore';
 import { appAlert, appConfirm, appPrompt, appReturnPaymentCheck } from '../components/AppDialogHost';
+import { resolveBookingSourceFromReservation } from '../utils/bookingSource';
 import { isReservationUnpaid } from '../utils/paymentStatus';
 export interface UseReservationsParams {
   isLoggedIn: boolean;
@@ -103,6 +105,9 @@ export function useReservations({
   const isDriverDevice = isEmployee && employeeRole !== 'admin';
   const isDriverDeviceRef = useRef(isDriverDevice);
   isDriverDeviceRef.current = isDriverDevice;
+  /** 본사 계정 — 업체 화면을 열어 봐도 본사 기준으로만 울린다 */
+  const isHqAlertRef = useRef(isSuperAdmin);
+  isHqAlertRef.current = isSuperAdmin;
   const pushAlertTypes = useMemo<PartnerAlertType[]>(
     () => (isDriverDevice ? ['request_out'] : ['new_reservation', 'request_out']),
     [isDriverDevice]
@@ -253,6 +258,15 @@ export function useReservations({
         );
         for (const res of incoming) {
           if (!res.id) continue;
+          // 본사는 에어픽(손님 사이트)으로 들어온 예약만 — 업체 홈·현장 접수는 업체 몫
+          if (
+            isHqAlertRef.current &&
+            resolveBookingSourceFromReservation(res) !== 'airpick-b2c'
+          ) {
+            continue;
+          }
+          // 같은 예약은 이 기기에서 한 번만 (탭 여러 개·업체 전환·새로고침)
+          if (!claimReservationAlert('new', res.id)) continue;
           // 기사 폰은 새 예약 소리·알림창 없이 화면 안내만
           if (!isDriverDeviceRef.current) notifyNewReservation(res, companyAlertLabelRef.current);
           setIncomingReservationToast({
@@ -269,6 +283,7 @@ export function useReservations({
         );
         for (const res of customerCancelled) {
           if (!res.id) continue;
+          if (!claimReservationAlert('cancel', res.id)) continue;
           // 기사 폰은 소리 없이 화면 안내만 (새 예약과 같게)
           if (!isDriverDeviceRef.current) notifyCustomerCancel(res);
           setIncomingReservationToast({
@@ -286,6 +301,9 @@ export function useReservations({
         );
         for (const res of movedOut) {
           if (!res.id) continue;
+          // 출고요청(착륙)은 업체·기사가 움직일 일 — 본사는 울리지 않는다
+          if (isHqAlertRef.current) continue;
+          if (!claimReservationAlert('out', res.id)) continue;
           notifyRequestOut(res);
           setIncomingReservationToast({
             id: res.id,

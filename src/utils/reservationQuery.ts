@@ -180,18 +180,43 @@ function subscribeQueries(
     return () => {};
   }
   const parts = new Map<number, Reservation[]>();
-  const emit = () => onData(mergeReservationSnapshots(parts));
+  const ready = new Set<number>();
+  // 첫 전달은 모든 쿼리가 한 번씩 답한 뒤에 — 쿼리마다 따로 보내면, 먼저 온 쿼리로 「처음 목록」이
+  // 잡히고 늦게 온 쿼리의 방금 접수 건이 「새 예약」으로 또 울렸다 (업체 전환·로그인 직후 중복 알림)
+  let started = false;
+  const emit = () => {
+    if (!started) {
+      if (ready.size < queries.length) return;
+      started = true;
+    }
+    onData(mergeReservationSnapshots(parts));
+  };
+  // 한 쿼리가 오래 걸려도 화면은 8초 안에 띄운다
+  const fallback = setTimeout(() => {
+    if (started || ready.size === 0) return;
+    started = true;
+    onData(mergeReservationSnapshots(parts));
+  }, 8000);
   const unsubs = queries.map((q, index) =>
     onSnapshot(
       q,
       (snap) => {
         parts.set(index, docsToReservations(snap.docs));
+        ready.add(index);
         emit();
       },
-      (err) => onError(err, index)
+      (err) => {
+        if (!parts.has(index)) parts.set(index, []);
+        ready.add(index);
+        onError(err, index);
+        emit();
+      }
     )
   );
-  return () => unsubs.forEach((unsub) => unsub());
+  return () => {
+    clearTimeout(fallback);
+    unsubs.forEach((unsub) => unsub());
+  };
 }
 
 export function subscribeScopedReservations(
