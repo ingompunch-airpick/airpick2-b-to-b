@@ -88,7 +88,12 @@ export default function AdminMode({
   onOpenPartnerEditor,
   onSaveBookingSettings,
 }: AdminModeProps) {
-  const adminView = resolveAdminView(currentView);
+  // 운영 점수는 본사만 — 업체가 예전에 열어 둔 화면으로 들어오면 대시보드로
+  const resolvedView = resolveAdminView(currentView);
+  const adminView =
+    resolvedView === 'ops_score' && !(isSuperAdmin && isAirpickHeadquarters(currentCompanyId))
+      ? 'statistics'
+      : resolvedView;
   const [reviewFocusCompanyId, setReviewFocusCompanyId] = useState<string | null>(null);
   const clearReviewFocus = useCallback(() => setReviewFocusCompanyId(null), []);
 

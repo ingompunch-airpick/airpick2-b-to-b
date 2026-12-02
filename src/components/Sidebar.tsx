@@ -156,7 +156,7 @@ export default function Sidebar({
             { id: 'admin_statistics', label: '대시보드', icon: TrendingUp, view: 'statistics' },
             { id: 'admin_dispatch_board', label: '입출차 배차표', icon: ClipboardList, view: 'dispatch_board' },
             { id: 'admin_reservation_ledger', label: '예약 목록', icon: ListFilter, view: 'reservation_ledger' },
-            { id: 'admin_ops_score', label: '운영 점수', icon: Gauge, view: 'ops_score' },
+            // 운영 점수는 본사만 (점수 공식이 바뀌는 중이고 순위에 쓰여 업체에는 숨김 — 대표 결정 2026-12-03)
             { id: 'admin_partner_reviews', label: '후기', icon: Star, view: 'partner_reviews' },
             { id: 'admin_master_settings', label: '업체 정보 설정', icon: Settings, view: 'master_settings' },
           ],

@@ -197,6 +197,8 @@ export default function StatisticsView({
   // ── 접수내역 CRM 상태 (합친 섹션) ──────────────────────────
   const [crmSearch, setCrmSearch] = useState('');
   const [crmTab, setCrmTab] = useState<'today_reserve' | 'today_parked' | 'today_released'>('today_reserve');
+  /** 매출 카드 「미납」을 눌렀을 때 — 주차접수 현황에 오늘 미납만 */
+  const [crmUnpaidOnly, setCrmUnpaidOnly] = useState(false);
   const [crmDatePickerOpen, setCrmDatePickerOpen] = useState(false);  
   /** 파트너 입·출차 요약 월 (YYYY-MM) — 좌우로 넘김 */
   const [summaryMonthPrefix, setSummaryMonthPrefix] = useState(() =>
@@ -1171,145 +1173,155 @@ export default function StatisticsView({
         </div>
 
         <div className="pt-1.5 space-y-4">
-          {/* 매출 = 기간별로 에어픽 · 홈·현장 · 합계 한 묶음 (예전엔 오늘 매출·누적·유입별이 따로라 같은 돈이 세 번 보였다) */}
-          {(salesMonthIsNow ? ['today', 'month'] as const : ['month'] as const).map((period, idx) => {
-            const snapReady = period === 'month' && pastCompanySnap?.status === 'ready';
-            const otherCount = snapReady
-              ? pastCompanySnap.homepage + pastCompanySnap.onsite
-              : 0;
-            const mixedSources = snapReady && pastCompanySnap.airpick > 0 && otherCount > 0;
-            const metrics = snapReady
-              ? {
-                  'airpick-b2c': {
-                    count: pastCompanySnap.airpick,
-                    revenue: otherCount === 0 ? pastCompanySnap.revenue : 0,
-                  },
-                  other: {
-                    count: otherCount,
-                    revenue: pastCompanySnap.airpick === 0 ? pastCompanySnap.revenue : 0,
-                  },
-                }
-              : period === 'today'
-                ? todaySourceMetrics
-                : monthSourceMetrics;
-            const totalRev = mixedSources
-              ? metrics['airpick-b2c'].count + metrics.other.count
-              : GROUPED_SOURCE_ROWS.reduce((s, row) => s + metrics[row.key].revenue, 0);
-            const totalCount = GROUPED_SOURCE_ROWS.reduce((s, row) => s + metrics[row.key].count, 0);
-            const totalWon = period === 'today' ? todaySales : monthSales;
-            const monthNum = parseInt(summaryMonthPrefix.split('-')[1], 10);
-            const title = period === 'today'
-              ? '오늘'
-              : salesMonthIsNow
-                ? `${monthNum}월 · 오늘까지`
-                : `${monthNum}월 전체`;
-            return (
-              <div key={period} className="space-y-2">
-                {idx > 0 ? <div className="h-px bg-neutral-800/40 mb-3" /> : null}
-                <span className="text-[14px] text-[#8E8E93] font-bold block">{title}</span>
-                <div className="space-y-1.5">
-                  {GROUPED_SOURCE_ROWS.map(({ key, label }) => {
-                    const { count, revenue } = metrics[key];
-                    const pct = totalRev > 0
-                      ? Math.round(((mixedSources ? count : revenue) / totalRev) * 100)
-                      : 0;
-                    return (
-                      <div key={`${period}-${key}`} className="flex items-center gap-2">
-                        <span
-                          className={`shrink-0 text-xs font-black px-1.5 py-0.5 rounded border ${groupedBookingSourceBadgeClass(key)}`}
-                        >
-                          {label}
-                        </span>
-                        <div className="flex-1 min-w-0">
-                          <div className="h-1.5 bg-neutral-800 rounded-full overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${
-                                key === 'airpick-b2c' ? 'bg-fuchsia-500' : 'bg-sky-500'
-                              }`}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        </div>
-                        <span className="text-[13px] text-zinc-400 font-mono shrink-0 w-16 text-right">
-                          {count}건
-                        </span>
-                        <span className="text-[13px] text-zinc-200 font-bold font-mono shrink-0 w-24 text-right">
-                          {mixedSources ? '' : `${revenue.toLocaleString()}원`}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="flex items-baseline justify-between gap-2 pt-1">
-                  <span className="text-[13px] font-black text-zinc-300">
-                    합계 <span className="font-mono text-zinc-400">{totalCount}건</span>
-                  </span>
-                  <span
-                    className={`font-black tracking-tight font-mono ${
-                      period === 'today' || !salesMonthIsNow ? 'text-2xl text-amber-400' : 'text-xl text-white'
-                    }`}
-                  >
-                    {totalWon == null ? '…' : `${totalWon.toLocaleString()}원`}
-                  </span>
-                </div>
-                {period === 'month' && pastSnapUsesCheckin ? (
-                  <span className="block text-right text-[12px] font-bold text-zinc-500">이 달은 입고 기준만 있어요</span>
-                ) : null}
-                {period === 'today' ? (
-                  <div className="flex justify-end">
-                    {todaySales > 0 ? (
-                      <div className="mt-2 flex flex-wrap gap-1.5 text-[12px] font-black">
-                        {(
-                          [
-                            ['카드', todayBreakdown.card, 'text-emerald-300 border-emerald-500/30'],
-                            ['계좌', todayBreakdown.account, 'text-emerald-300 border-emerald-500/30'],
-                            ['현금', todayBreakdown.cash, 'text-emerald-300 border-emerald-500/30'],
-                            ['완납', todayBreakdown.paidOther, 'text-emerald-300 border-emerald-500/30'],
-                            ['에어픽 결제', todayBreakdown.online, 'text-sky-300 border-sky-500/30'],
-                          ] as const
-                        )
-                          .filter(([, won]) => won > 0)
-                          .map(([label, won, cls]) => (
-                            <span key={label} className={`rounded-lg border bg-neutral-900/60 px-2 py-1 ${cls}`}>
-                              {label} <span className="font-mono">{won.toLocaleString()}</span>
-                            </span>
-                          ))}
-                        {todayBreakdown.unpaidCount > 0 ? (
-                          <span className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-rose-300">
-                            미납 {todayBreakdown.unpaidCount}건{' '}
-                            <span className="font-mono">{todayBreakdown.unpaid.toLocaleString()}</span>
-                          </span>
-                        ) : null}
-                      </div>
+          {/* 매출 카드 — 기간마다 합계를 먼저 크게, 아래에 에어픽·홈·현장 한 줄 막대 (2026-12-03 정리) */}
+          <div className={`grid gap-3 ${salesMonthIsNow ? 'sm:grid-cols-2' : ''}`}>
+            {(salesMonthIsNow ? ['today', 'month'] as const : ['month'] as const).map((period) => {
+              const snapReady = period === 'month' && pastCompanySnap?.status === 'ready';
+              const otherCount = snapReady
+                ? pastCompanySnap.homepage + pastCompanySnap.onsite
+                : 0;
+              const mixedSources = snapReady && pastCompanySnap.airpick > 0 && otherCount > 0;
+              const metrics = snapReady
+                ? {
+                    'airpick-b2c': {
+                      count: pastCompanySnap.airpick,
+                      revenue: otherCount === 0 ? pastCompanySnap.revenue : 0,
+                    },
+                    other: {
+                      count: otherCount,
+                      revenue: pastCompanySnap.airpick === 0 ? pastCompanySnap.revenue : 0,
+                    },
+                  }
+                : period === 'today'
+                  ? todaySourceMetrics
+                  : monthSourceMetrics;
+              const totalCount = GROUPED_SOURCE_ROWS.reduce((sum, row) => sum + metrics[row.key].count, 0);
+              // 지난달 기록에 업체별 금액이 없으면 건수 비율로
+              const shareBase = mixedSources
+                ? totalCount
+                : GROUPED_SOURCE_ROWS.reduce((sum, row) => sum + metrics[row.key].revenue, 0);
+              const shareOf = (key: (typeof GROUPED_SOURCE_ROWS)[number]['key']) =>
+                shareBase > 0
+                  ? ((mixedSources ? metrics[key].count : metrics[key].revenue) / shareBase) * 100
+                  : 0;
+              const airpickPct = Math.round(shareOf('airpick-b2c'));
+              const totalWon = period === 'today' ? todaySales : monthSales;
+              const monthNum = parseInt(summaryMonthPrefix.split('-')[1], 10);
+              const title = period === 'today'
+                ? '오늘'
+                : salesMonthIsNow
+                  ? `${monthNum}월 · 오늘까지`
+                  : `${monthNum}월 전체`;
+              return (
+                <div
+                  key={period}
+                  className="rounded-2xl border border-neutral-800/80 bg-neutral-900/40 p-4 flex flex-col gap-3"
+                >
+                  <div>
+                    <span className="text-[13px] text-zinc-500 font-bold block">{title}</span>
+                    <div
+                      className={`mt-0.5 font-black tracking-tight font-mono text-2xl ${
+                        period === 'today' || !salesMonthIsNow ? 'text-amber-400' : 'text-white'
+                      }`}
+                    >
+                      {totalWon == null ? '…' : `${totalWon.toLocaleString()}원`}
+                    </div>
+                    <span className="text-[13px] text-zinc-500 font-bold">
+                      {totalCount}건{shareBase > 0 ? ` · 에어픽 ${airpickPct}%` : ''}
+                    </span>
+                    {period === 'month' && pastSnapUsesCheckin ? (
+                      <span className="block text-[12px] font-bold text-zinc-500">이 달은 입고 기준만 있어요</span>
                     ) : null}
                   </div>
-                ) : null}
-              </div>
-            );
-          })}
 
-          {partnerMix && partnerMix.newCustomers + partnerMix.returningCustomers > 0 ? (
-            <>
-              <div className="h-px bg-neutral-800/40" />
-              <p className="text-[14px] font-bold text-zinc-400">
-                신규{' '}
-                <span className="text-sky-300 font-mono">{partnerMix.newCustomers}</span>
-                {' · '}
-                재방문{' '}
-                <span className="text-amber-300 font-mono">{partnerMix.returningCustomers}</span>
-                <span className="text-zinc-500 font-mono">
-                  {' '}
-                  (
-                  {Math.round(
-                    (partnerMix.returningCustomers /
-                      (partnerMix.newCustomers + partnerMix.returningCustomers)) *
-                      100
-                  )}
-                  %)
-                </span>
-              </p>
-            </>
-          ) : null}
+                  {/* 한 줄 막대 — 보라 에어픽 / 파랑 홈·현장 */}
+                  <div className="h-2 rounded-full bg-neutral-800 overflow-hidden flex">
+                    {GROUPED_SOURCE_ROWS.map(({ key }) => (
+                      <div
+                        key={`${period}-bar-${key}`}
+                        className={key === 'airpick-b2c' ? 'bg-fuchsia-500' : 'bg-sky-500'}
+                        style={{ width: `${shareOf(key)}%` }}
+                      />
+                    ))}
+                  </div>
+
+                  <div className="space-y-1">
+                    {GROUPED_SOURCE_ROWS.map(({ key, label }) => (
+                      <div key={`${period}-${key}`} className="flex items-center gap-2 text-[13px]">
+                        <span
+                          className={`h-2 w-2 rounded-full shrink-0 ${
+                            key === 'airpick-b2c' ? 'bg-fuchsia-500' : 'bg-sky-500'
+                          }`}
+                        />
+                        <span className="text-zinc-400 font-bold flex-1">{label}</span>
+                        <span className="text-zinc-500 font-mono w-12 text-right">{metrics[key].count}건</span>
+                        <span className="text-zinc-200 font-bold font-mono w-24 text-right">
+                          {mixedSources ? '' : metrics[key].revenue.toLocaleString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {period === 'today' && todaySales > 0 ? (
+                    <div className="mt-auto pt-3 border-t border-neutral-800/60 space-y-1 text-[13px] font-bold">
+                      {todayBreakdown.unpaidCount > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCrmUnpaidOnly(true);
+                            setCrmSearch('');
+                            setCrmDate(todayStr);
+                            window.setTimeout(() => {
+                              document.getElementById('stats-crm')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            }, 0);
+                          }}
+                          className="w-full flex items-center justify-between text-rose-300 hover:text-rose-200"
+                        >
+                          <span>미납 {todayBreakdown.unpaidCount}건</span>
+                          <span className="font-mono">
+                            {todayBreakdown.unpaid.toLocaleString()} ›
+                          </span>
+                        </button>
+                      ) : null}
+                      {(
+                        [
+                          ['카드', todayBreakdown.card],
+                          ['계좌', todayBreakdown.account],
+                          ['현금', todayBreakdown.cash],
+                          ['완납', todayBreakdown.paidOther],
+                          ['에어픽 결제', todayBreakdown.online],
+                        ] as const
+                      )
+                        .filter(([, won]) => won > 0)
+                        .map(([label, won]) => (
+                          <div key={label} className="flex items-center justify-between text-zinc-500">
+                            <span>{label}</span>
+                            <span className="font-mono">{won.toLocaleString()}</span>
+                          </div>
+                        ))}
+                    </div>
+                  ) : null}
+
+                  {period === 'month' && partnerMix && partnerMix.newCustomers + partnerMix.returningCustomers > 0 ? (
+                    <p className="mt-auto pt-3 border-t border-neutral-800/60 text-[13px] font-bold text-zinc-400">
+                      신규 <span className="text-sky-300 font-mono">{partnerMix.newCustomers}</span>
+                      {' · '}
+                      재방문 <span className="text-amber-300 font-mono">{partnerMix.returningCustomers}</span>
+                      <span className="text-zinc-500 font-mono">
+                        {' '}(
+                        {Math.round(
+                          (partnerMix.returningCustomers /
+                            (partnerMix.newCustomers + partnerMix.returningCustomers)) *
+                            100
+                        )}
+                        %)
+                      </span>
+                    </p>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -1330,6 +1342,10 @@ export default function StatisticsView({
           if (q) {
             return activeRes.filter((r) => reservationMatchesKeyword(r, q));
           }
+          // 매출 카드 「미납」에서 들어옴 — 오늘 매출에 잡힌 예약 중 미납만
+          if (crmUnpaidOnly && crmDate === todayStr) {
+            return todaySalesRows.filter((r) => !isOnlinePaid(r) && isReservationUnpaid(r));
+          }
           return activeRes.filter(r => {
             if (crmTab === 'today_reserve') return isTodayReserveRow(r, crmDate);
             if (crmTab === 'today_parked') {
@@ -1349,10 +1365,19 @@ export default function StatisticsView({
         );
 
         return (
-          <div className="space-y-3 pt-1 border-t border-neutral-800/60">
+          <div id="stats-crm" className="space-y-3 pt-1 border-t border-neutral-800/60 scroll-mt-20">
             <h3 className="px-0.5 text-[13px] text-zinc-400 font-black tracking-wider flex items-center gap-1.5">
               <ClipboardList size={13} className="text-amber-500" />
               주차접수 현황
+              {crmUnpaidOnly && crmDate === todayStr ? (
+                <button
+                  type="button"
+                  onClick={() => setCrmUnpaidOnly(false)}
+                  className="ml-auto rounded-lg border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-[12px] text-rose-300"
+                >
+                  오늘 미납만 보는 중 · 해제
+                </button>
+              ) : null}
             </h3>
 
             {/* CRM 조회일 */}
@@ -1385,9 +1410,9 @@ export default function StatisticsView({
                 <button
                   key={key}
                   type="button"
-                  onClick={() => { setCrmTab(key); setCrmSearch(''); }}
+                  onClick={() => { setCrmTab(key); setCrmSearch(''); setCrmUnpaidOnly(false); }}
                   className={`py-2 rounded-lg text-[13px] font-bold transition-all flex flex-col items-center gap-0.5 leading-tight ${
-                    crmTab === key && !crmSearch ? color + ' shadow-sm' : 'text-zinc-400 hover:text-white hover:bg-neutral-800/40'
+                    crmTab === key && !crmSearch && !(crmUnpaidOnly && crmDate === todayStr) ? color + ' shadow-sm' : 'text-zinc-400 hover:text-white hover:bg-neutral-800/40'
                   }`}
                 >
                   <span>{label}</span>
@@ -1464,7 +1489,9 @@ export default function StatisticsView({
                 {(() => {
                   const label = crmSearch.trim()
                     ? '검색 결과'
-                    : crmTab === 'today_reserve'
+                    : crmUnpaidOnly && crmDate === todayStr
+                      ? '오늘 미납'
+                      : crmTab === 'today_reserve'
                       ? '당일 예약'
                       : crmTab === 'today_parked'
                         ? '주차 완료'
