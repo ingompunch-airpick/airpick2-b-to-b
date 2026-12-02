@@ -23,7 +23,7 @@ const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: 'points', label: '포인트 있음' },
 ];
 
-const POINT_TYPE_LABEL: Record<string, string> = {
+export const POINT_TYPE_LABEL: Record<string, string> = {
   earn: '출고 완료 적립',
   review: '후기 적립',
   spend: '예약에 사용',
@@ -34,7 +34,7 @@ const POINT_TYPE_LABEL: Record<string, string> = {
 };
 
 /** 본사 포인트 지급·회수 — 사유 필수, 회수는 잔액까지 (서버가 다시 확인) */
-function PointAdjustForm({
+export function PointAdjustForm({
   uid,
   balance,
   onDone,
@@ -154,7 +154,7 @@ function thisMonthKst(): string {
   return new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 7);
 }
 
-export default function HqMembersView() {
+export default function HqMembersView({ embedded = false }: { embedded?: boolean } = {}) {
   const [rows, setRows] = useState<KakaoMemberRow[]>([]);
   const [capped, setCapped] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -231,7 +231,13 @@ export default function HqMembersView() {
   }, [filter, queryText]);
 
   return (
-    <div className="min-h-screen bg-neutral-950 text-white p-4 pb-24 font-sans space-y-5 animate-fade-in">
+    <div
+      className={
+        embedded
+          ? 'text-white space-y-5'
+          : 'min-h-screen bg-neutral-950 text-white p-4 pb-24 font-sans space-y-5 animate-fade-in'
+      }
+    >
       <div className="flex flex-col gap-3 bg-neutral-900/40 p-5 rounded-[22px] border border-neutral-900/60 shadow-md">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">

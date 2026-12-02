@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Loader2, Search, UserRoundSearch } from 'lucide-react';
 import type { Company, Reservation } from '../types';
 import {
@@ -9,6 +9,15 @@ import { isAirpickHeadquarters } from '../constants/platform';
 import { statusToLabel } from '../utils/reservationStatus';
 import { formatPhoneDisplay } from '../utils/phone';
 import { displayBookingNo } from '../utils/bookingNo';
+import { alimtalkEntries } from '../utils/alimtalkStatus';
+import {
+  fetchMemberCard,
+  fetchPointEntries,
+  fetchReviewsByReservationIds,
+  type MemberCard,
+  type PointEntryRow,
+} from '../lib/membersAdmin';
+import HqMembersView, { PointAdjustForm, POINT_TYPE_LABEL } from './HqMembersView';
 function formatWhen(raw?: string): string {
   const t = String(raw || '').trim();
   if (!t) return '-';
@@ -40,12 +49,85 @@ function companyVisitEntries(
 interface HqCustomersViewProps {
   companies: Company[];
   onOpenReservation?: (res: Reservation) => void;
+  /** 「카카오 회원」 메뉴로 들어오면 회원 목록 탭부터 */
+  initialTab?: 'lookup' | 'members';
+}
+
+/** 조회한 손님의 카카오 회원 카드 — 회원 정보 · 포인트 잔액·기록 · 지급/회수 */
+function MemberSection({ uid }: { uid: string }) {
+  const [card, setCard] = useState<MemberCard | null>(null);
+  const [entries, setEntries] = useState<PointEntryRow[] | null>(null);
+  const [error, setError] = useState('');
+
+  const load = () => {
+    setError('');
+    void Promise.all([fetchMemberCard(uid), fetchPointEntries(uid)])
+      .then(([c, e]) => {
+        setCard(c);
+        setEntries(e);
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : '회원 정보를 불러오지 못했어요.'));
+  };
+  useEffect(load, [uid]);
+
+  if (error) return <p className="text-[13px] font-bold text-rose-300">{error}</p>;
+  if (!card) {
+    return (
+      <div className="flex items-center gap-2 text-[13px] text-zinc-500">
+        <Loader2 size={14} className="animate-spin" /> 회원 정보 불러오는 중…
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-3 py-3 space-y-2">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <p className="text-[14px] font-black text-white">
+            카카오 회원{card.name ? ` · ${card.name}` : ''}
+            {card.deleted ? <span className="ml-1.5 text-[12px] text-rose-300">탈퇴</span> : null}
+          </p>
+          <p className="text-[12px] font-bold text-zinc-500">
+            가입 {formatWhen(card.createdAt)}
+            {card.marketingOptIn ? ' · 광고 수신 동의' : ''}
+          </p>
+        </div>
+        <div className="text-right">
+          <p className="text-[12px] font-bold text-zinc-500">포인트</p>
+          <p className="text-[16px] font-black text-amber-300 font-mono">{card.pointBalance.toLocaleString()}P</p>
+        </div>
+      </div>
+      {entries && entries.length > 0 ? (
+        <ul className="space-y-0.5 text-[12px] text-zinc-400">
+          {entries.slice(0, 8).map((e) => (
+            <li key={e.id} className="flex justify-between gap-2">
+              <span className="truncate">
+                {(e.at || '').slice(5, 10).replace('-', '/')} · {POINT_TYPE_LABEL[e.type] || e.type}
+                {e.reason ? ` · ${e.reason}` : ''}
+              </span>
+              <span className={`shrink-0 font-mono ${e.won >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                {e.won >= 0 ? '+' : ''}
+                {e.won.toLocaleString()}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-[12px] font-bold text-zinc-600">포인트 기록 없음</p>
+      )}
+      {!card.deleted ? (
+        <PointAdjustForm uid={uid} balance={card.pointBalance} onDone={() => load()} />
+      ) : null}
+    </div>
+  );
 }
 
 export default function HqCustomersView({
   companies,
   onOpenReservation,
+  initialTab = 'lookup',
 }: HqCustomersViewProps) {
+  const [tab, setTab] = useState<'lookup' | 'members'>(initialTab);
+  useEffect(() => setTab(initialTab), [initialTab]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -60,6 +142,29 @@ export default function HqCustomersView({
     }
     return map;
   }, [companies]);
+
+  const [reviewsByRes, setReviewsByRes] = useState<Record<string, { rating: number; status: string }>>({});
+  const memberUids = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of result?.reservations || []) {
+      if (r.memberProvider === 'kakao' && r.userId && r.userId !== 'guest') set.add(r.userId);
+    }
+    return [...set];
+  }, [result]);
+  useEffect(() => {
+    const ids = (result?.reservations || []).map((r) => r.id || '').filter(Boolean);
+    if (!ids.length) {
+      setReviewsByRes({});
+      return;
+    }
+    let cancelled = false;
+    fetchReviewsByReservationIds(ids)
+      .then((map) => !cancelled && setReviewsByRes(map))
+      .catch(() => !cancelled && setReviewsByRes({}));
+    return () => {
+      cancelled = true;
+    };
+  }, [result]);
 
   const runSearch = async () => {
     setLoading(true);
@@ -76,8 +181,40 @@ export default function HqCustomersView({
     }
   };
 
+  const tabs = (
+    <div className="grid grid-cols-2 gap-1 p-1 bg-[#1C1C1E] rounded-xl border border-neutral-800/50">
+      {(
+        [
+          ['lookup', '조회'],
+          ['members', '카카오 회원'],
+        ] as const
+      ).map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          onClick={() => setTab(id)}
+          className={`py-2 rounded-lg text-[13px] font-black ${
+            tab === id ? 'bg-amber-500 text-neutral-950' : 'text-zinc-500'
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (tab === 'members') {
+    return (
+      <div className="min-h-screen bg-neutral-950 text-white p-4 pb-24 font-sans space-y-4 animate-fade-in">
+        {tabs}
+        <HqMembersView embedded />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-neutral-950 text-white p-4 pb-24 font-sans space-y-5 animate-fade-in">
+      {tabs}
       <div className="flex flex-col gap-3 bg-neutral-900/40 p-5 rounded-[22px] border border-neutral-900/60 shadow-md">
         <div className="flex items-center gap-3">
           <div className="p-3 bg-gradient-to-br from-emerald-500 to-emerald-600 rounded-[18px] text-zinc-950 shadow-lg shadow-emerald-500/10">
@@ -85,14 +222,12 @@ export default function HqCustomersView({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-[15px] font-black tracking-tight text-white">고객 조회</h2>
+              <h2 className="text-[15px] font-black tracking-tight text-white">고객</h2>
               <span className="text-[12px] bg-amber-500/10 text-amber-500 border border-amber-500/20 px-2 py-0.5 rounded-lg font-black">
                 본사
               </span>
             </div>
-            <p className="text-[13px] text-zinc-500 mt-0.5">
-              휴대폰, 차량번호 끝 4자리, 또는 예약번호(AP-1201-K7PQ). 예약 내역은 앱에 유지됩니다.
-            </p>
+            <p className="text-[13px] text-zinc-500 mt-0.5">휴대폰 · 차량번호 끝 4자리 · 예약번호</p>
           </div>
         </div>
 
@@ -188,10 +323,11 @@ export default function HqCustomersView({
                 </div>
               </div>
             ) : (
-              <p className="text-[13px] text-zinc-500 font-bold">
-                방문 집계 문서는 없지만, 아래 예약이 있으면 동일 번호로 조회된 건입니다.
-              </p>
+              <p className="text-[13px] text-zinc-500 font-bold">방문 기록 없음</p>
             )}
+            {memberUids.map((uid) => (
+              <MemberSection key={uid} uid={uid} />
+            ))}
           </section>
 
           <section className="space-y-2">
@@ -229,6 +365,33 @@ export default function HqCustomersView({
                     <span className="text-zinc-600"> · </span>
                     {money(res.totalPrice || 0)}
                   </p>
+                  {(() => {
+                    const review = res.id ? reviewsByRes[res.id] : undefined;
+                    const talks = alimtalkEntries(res);
+                    if (!review && talks.length === 0) return null;
+                    return (
+                      <div className="flex flex-wrap gap-1.5 text-[12px] font-black">
+                        {review ? (
+                          <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-amber-300">
+                            후기 ★{review.rating}
+                            {review.status !== 'published' ? ' · 숨김' : ''}
+                          </span>
+                        ) : null}
+                        {talks.map((t) => (
+                          <span
+                            key={t.event}
+                            className={`rounded-md border px-1.5 py-0.5 ${
+                              t.ok
+                                ? 'border-emerald-500/25 text-emerald-300/90'
+                                : 'border-rose-500/40 text-rose-300'
+                            }`}
+                          >
+                            {t.label} {t.ok ? '✓' : '✗'}
+                          </span>
+                        ))}
+                      </div>
+                    );
+                  })()}
                   <div className="flex items-center gap-2">
                     <p className="text-[13px] text-zinc-600 font-mono truncate mr-auto">
                       {displayBookingNo(res) ? (

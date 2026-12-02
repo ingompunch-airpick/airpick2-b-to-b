@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, limit, orderBy, query } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db, functionsSeoul } from '../firebase';
 import { ensurePlatformAdminAuth } from './firebaseAuth';
@@ -131,4 +131,56 @@ export async function adjustMemberPoints(input: {
   );
   const res = await call(input);
   return Math.floor(Number(res.data?.balance) || 0);
+}
+
+
+/** 고객 조회 — 카카오 회원 한 명 (회원 정보 + 포인트 잔액) */
+export type MemberCard = {
+  uid: string;
+  exists: boolean;
+  name: string;
+  phone: string;
+  marketingOptIn: boolean;
+  createdAt: string;
+  pointBalance: number;
+  deleted: boolean;
+};
+
+export async function fetchMemberCard(uid: string): Promise<MemberCard> {
+  await ensurePlatformAdminAuth();
+  const [m, p] = await Promise.all([
+    getDoc(doc(db, 'members', uid)),
+    getDoc(doc(db, 'pointAccounts', uid)).catch(() => null),
+  ]);
+  const data = (m.exists() ? m.data() : {}) as Record<string, unknown>;
+  const acc = (p?.exists() ? p.data() : {}) as Record<string, unknown>;
+  return {
+    uid,
+    exists: m.exists(),
+    name: str(data.name),
+    phone: str(data.phone),
+    marketingOptIn: data.marketingOptIn === true,
+    createdAt: str(data.createdAt),
+    pointBalance: Math.floor(Number(acc.balance) || 0),
+    deleted: typeof acc.memberDeletedAt === 'string',
+  };
+}
+
+/** 예약별 후기 (본사는 숨김 후기도 읽는다) — { 예약 id: { 별점, 상태 } } */
+export async function fetchReviewsByReservationIds(
+  ids: string[]
+): Promise<Record<string, { rating: number; status: string }>> {
+  await ensurePlatformAdminAuth();
+  const out: Record<string, { rating: number; status: string }> = {};
+  const unique = [...new Set(ids.filter(Boolean))];
+  for (let i = 0; i < unique.length; i += 10) {
+    const chunk = unique.slice(i, i + 10);
+    const snap = await getDocs(query(collection(db, 'reviews'), where('reservationId', 'in', chunk)));
+    snap.docs.forEach((d) => {
+      const data = d.data() as Record<string, unknown>;
+      const rid = str(data.reservationId);
+      if (rid) out[rid] = { rating: Math.round(Number(data.rating) || 0), status: str(data.status) };
+    });
+  }
+  return out;
 }

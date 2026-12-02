@@ -12,7 +12,6 @@ import HqCustomersView from './HqCustomersView';
 import AffiliateAdminView from './AffiliateAdminView';
 import HqPartnerApplicationsView from './HqPartnerApplicationsView';
 import OpsScoreView from './OpsScoreView';
-import HqMembersView from './HqMembersView';
 import { isAirpickHeadquarters } from '../constants/platform';
 
 interface AdminModeProps {
@@ -213,7 +212,10 @@ export default function AdminMode({
       );
 
     case 'hq_members':
-      return <HqMembersView />;
+      // 「고객」 메뉴로 합침 — 예전 링크는 회원 탭으로
+      return (
+        <HqCustomersView companies={companies} onOpenReservation={onEditReservation} initialTab="members" />
+      );
 
     case 'hq_customers':
       return (
