@@ -7,6 +7,7 @@ import { resolveReservationPassword } from '../reservations/reservationSecrets';
 import { recomputeCompanyRating } from '../reviews/aggregate';
 import { uploadReviewPhotosFromDataUrls } from '../reviews/uploadPhotos';
 import { maskCarNumber } from '../utils/carNumber';
+import { earnOnReview } from '../points/ledger';
 
 const REVIEWABLE_STATUSES = new Set(['checked_out', 'completed_out']);
 const BODY_MAX = 200;
@@ -233,6 +234,14 @@ export const submitReview = onRequest(
 
       const aggregate = await recomputeCompanyRating(db, companyId);
 
+      // 카카오 회원 예약이면 후기 1,000P — 실패해도 후기 저장은 그대로 둔다
+      let pointsEarned = 0;
+      try {
+        pointsEarned = await earnOnReview(id);
+      } catch (pointErr) {
+        logger.error('submitReview_point_failed', { id, pointErr });
+      }
+
       res.set('Cache-Control', 'private, no-store');
       res.json({
         ok: true,
@@ -245,6 +254,7 @@ export const submitReview = onRequest(
           createdAt,
         },
         aggregate,
+        pointsEarned,
       });
     } catch (err) {
       logger.error('submitReview_failed', { id, err });

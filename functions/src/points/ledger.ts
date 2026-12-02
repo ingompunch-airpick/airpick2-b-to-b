@@ -4,10 +4,16 @@ import { staffCancelRefundRatio } from '../payments/refundPolicy';
 /** 사용 단위. 클라이언트 접수 화면과 같아야 한다. */
 export const POINT_STEP_WON = 5000;
 
-/** 출고 완료 금액의 5%. 원 단위 미만은 버린다. */
+/** 후기 적립. 카카오 회원 예약 1건당 한 번 (대표 결정 2026-12-01). */
+export const REVIEW_POINT_WON = 1000;
+
+/** 출고 완료 적립 — 금액과 관계없이 1건당 1,000P (대표 결정 2026-12-02, 이전 5%). */
+export const CHECKOUT_POINT_WON = 1000;
+
+/** 출고 완료 적립액. 0원 예약(전액 포인트·무료)은 적립하지 않는다. */
 export function pointsEarnedWon(totalPrice: number): number {
   const total = Math.max(0, Math.floor(Number(totalPrice) || 0));
-  return Math.floor((total * 5) / 100);
+  return total > 0 ? CHECKOUT_POINT_WON : 0;
 }
 
 function kakaoUid(data: FirebaseFirestore.DocumentData): string | null {
@@ -130,6 +136,42 @@ async function earnOnCheckout(reservationId: string): Promise<void> {
       at: now,
     });
     tx.update(ref, { pointsEarnedWon: earned });
+  });
+}
+
+/**
+ * 후기 적립 — 카카오 회원이 예약한 건에만, 예약 1건당 한 번.
+ * 적립 기록 문서 id 를 review_{예약id} 로 고정해 두 번 쌓이지 않게 한다.
+ * 적립한 포인트(원)를 돌려준다. 대상이 아니거나 이미 받았으면 0.
+ */
+export async function earnOnReview(reservationId: string): Promise<number> {
+  const db = admin.firestore();
+  const ref = db.doc(`reservations/${reservationId}`);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = snap.data();
+    if (!data) return 0;
+    const uid = kakaoUid(data);
+    if (!uid) return 0;
+
+    const accRef = accountRef(uid);
+    const entryRef = accRef.collection('entries').doc(`review_${reservationId}`);
+    const [accSnap, entrySnap] = await Promise.all([tx.get(accRef), tx.get(entryRef)]);
+    if (entrySnap.exists) return 0;
+
+    const balance = Math.floor(Number(accSnap.data()?.balance) || 0);
+    const nextBalance = balance + REVIEW_POINT_WON;
+    const now = new Date().toISOString();
+    tx.set(accRef, { uid, balance: nextBalance, updatedAt: now }, { merge: true });
+    tx.set(entryRef, {
+      type: 'review',
+      won: REVIEW_POINT_WON,
+      reservationId,
+      balanceAfter: nextBalance,
+      at: now,
+    });
+    tx.update(ref, { reviewPointsWon: REVIEW_POINT_WON });
+    return REVIEW_POINT_WON;
   });
 }
 

@@ -1,20 +1,36 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, RefreshCw, Search, UsersRound } from 'lucide-react';
-import { fetchKakaoMembers, type KakaoMemberRow } from '../lib/membersAdmin';
+import {
+  fetchKakaoMembers,
+  fetchPointEntries,
+  type KakaoMemberRow,
+  type PointEntryRow,
+} from '../lib/membersAdmin';
 import { formatPhoneDisplay } from '../utils/phone';
 
 function cn(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(' ');
 }
 
-type Filter = 'all' | 'booked' | 'none' | 'marketing';
+type Filter = 'all' | 'booked' | 'none' | 'marketing' | 'points';
 
 const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: 'all', label: '전체' },
   { id: 'booked', label: '예약 있음' },
   { id: 'none', label: '예약 없음' },
   { id: 'marketing', label: '마케팅 동의' },
+  { id: 'points', label: '포인트 있음' },
 ];
+
+const POINT_TYPE_LABEL: Record<string, string> = {
+  earn: '출고 완료 적립',
+  review: '후기 적립',
+  spend: '예약에 사용',
+  refund: '취소로 돌려받음',
+  reverse: '출고 되돌림으로 회수',
+};
+
+type EntriesState = { loading: boolean; rows: PointEntryRow[]; error: string };
 
 const PAGE = 100;
 
@@ -49,6 +65,24 @@ export default function HqMembersView() {
   const [filter, setFilter] = useState<Filter>('all');
   const [openUid, setOpenUid] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE);
+  const [entriesByUid, setEntriesByUid] = useState<Record<string, EntriesState>>({});
+
+  const loadEntries = useCallback(async (uid: string) => {
+    setEntriesByUid((prev) => ({ ...prev, [uid]: { loading: true, rows: prev[uid]?.rows ?? [], error: '' } }));
+    try {
+      const rows = await fetchPointEntries(uid);
+      setEntriesByUid((prev) => ({ ...prev, [uid]: { loading: false, rows, error: '' } }));
+    } catch (err) {
+      setEntriesByUid((prev) => ({
+        ...prev,
+        [uid]: {
+          loading: false,
+          rows: [],
+          error: err instanceof Error ? err.message : '포인트 기록을 불러오지 못했습니다.',
+        },
+      }));
+    }
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -75,6 +109,7 @@ export default function HqMembersView() {
       thisMonth: rows.filter((r) => kstYmd(r.createdAt).startsWith(month)).length,
       booked: rows.filter((r) => r.reservationCount > 0).length,
       marketing: rows.filter((r) => r.marketingOptIn).length,
+      pointTotal: rows.reduce((sum, r) => sum + Math.max(0, r.pointBalance), 0),
     };
   }, [rows]);
 
@@ -85,6 +120,7 @@ export default function HqMembersView() {
       if (filter === 'booked' && r.reservationCount === 0) return false;
       if (filter === 'none' && r.reservationCount > 0) return false;
       if (filter === 'marketing' && !r.marketingOptIn) return false;
+      if (filter === 'points' && r.pointBalance <= 0) return false;
       if (!q) return true;
       if (r.name.toLowerCase().includes(q)) return true;
       if (r.carNumber.replace(/\s/g, '').toLowerCase().includes(q.replace(/\s/g, ''))) return true;
@@ -140,6 +176,13 @@ export default function HqMembersView() {
               </p>
             </div>
           ))}
+        </div>
+        <div className="rounded-2xl border border-amber-500/20 bg-amber-500/[0.06] px-3 py-2.5 flex items-center justify-between">
+          <p className="text-[12px] font-bold text-amber-500/80">회원에게 쌓여 있는 포인트 합계</p>
+          <p className="text-[18px] font-black text-amber-400">
+            {loading ? '—' : stats.pointTotal.toLocaleString()}
+            <span className="ml-0.5 text-[12px] font-bold text-amber-500/70">P</span>
+          </p>
         </div>
       </div>
 
@@ -198,7 +241,11 @@ export default function HqMembersView() {
                 <button
                   key={m.uid}
                   type="button"
-                  onClick={() => setOpenUid(open ? null : m.uid)}
+                  onClick={() => {
+                    const next = open ? null : m.uid;
+                    setOpenUid(next);
+                    if (next && !entriesByUid[next]) void loadEntries(next);
+                  }}
                   className="w-full px-4 py-3 text-left active:bg-neutral-800"
                 >
                   <div className="flex items-center gap-3">
@@ -221,6 +268,9 @@ export default function HqMembersView() {
                       <p className={cn('text-[13px] font-black', m.reservationCount > 0 ? 'text-amber-400' : 'text-zinc-600')}>
                         예약 {m.reservationCount}건
                       </p>
+                      <p className={cn('text-[12px] font-bold', m.pointBalance > 0 ? 'text-amber-300' : 'text-zinc-600')}>
+                        {m.pointBalance.toLocaleString()}P
+                      </p>
                       <p className="text-[12px] text-zinc-500">{dotDate(m.createdAt)} 가입</p>
                     </div>
                   </div>
@@ -229,6 +279,33 @@ export default function HqMembersView() {
                       <p>차종: {m.carModel || '—'}</p>
                       <p>최근 정보 수정: {dotDate(m.updatedAt)}</p>
                       <p className="text-zinc-600 break-all">회원 id: {m.uid}</p>
+                      <div className="pt-2 mt-1 border-t border-neutral-800">
+                        <p className="text-[12px] font-black text-zinc-300">
+                          포인트 {m.pointBalance.toLocaleString()}P · 기록
+                        </p>
+                        {entriesByUid[m.uid]?.loading ? (
+                          <p className="mt-1 text-zinc-500">불러오는 중…</p>
+                        ) : entriesByUid[m.uid]?.error ? (
+                          <p className="mt-1 text-rose-300">{entriesByUid[m.uid]?.error}</p>
+                        ) : (entriesByUid[m.uid]?.rows.length ?? 0) === 0 ? (
+                          <p className="mt-1 text-zinc-500">적립·사용 기록이 없어요.</p>
+                        ) : (
+                          <ul className="mt-1 space-y-0.5">
+                            {entriesByUid[m.uid]?.rows.map((e) => (
+                              <li key={e.id} className="flex items-center justify-between gap-2">
+                                <span className="truncate">
+                                  {dotDate(e.at)} · {POINT_TYPE_LABEL[e.type] || e.type}
+                                  {e.reservationId ? ` · ${e.reservationId.slice(-6)}` : ''}
+                                </span>
+                                <span className={cn('shrink-0 font-black', e.won >= 0 ? 'text-amber-300' : 'text-zinc-300')}>
+                                  {e.won >= 0 ? '+' : ''}
+                                  {e.won.toLocaleString()}P
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
                     </div>
                   )}
                 </button>

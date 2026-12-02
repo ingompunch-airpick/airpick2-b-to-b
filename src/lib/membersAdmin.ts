@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, limit, query } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, orderBy, query } from 'firebase/firestore';
 import { db } from '../firebase';
 import { ensurePlatformAdminAuth } from './firebaseAuth';
 
@@ -13,8 +13,20 @@ export type KakaoMemberRow = {
   carNumber: string;
   reservationCount: number;
   marketingOptIn: boolean;
+  /** 포인트 잔액(원) — pointAccounts/{uid}, 서버만 쓴다 */
+  pointBalance: number;
   createdAt: string;
   updatedAt: string;
+};
+
+/** 포인트 적립·사용 기록 한 줄 (pointAccounts/{uid}/entries) */
+export type PointEntryRow = {
+  id: string;
+  type: string;
+  won: number;
+  balanceAfter: number;
+  reservationId: string;
+  at: string;
 };
 
 const MAX_MEMBERS = 5000;
@@ -26,7 +38,15 @@ function str(value: unknown): string {
 /** 가입 최신순 */
 export async function fetchKakaoMembers(): Promise<{ rows: KakaoMemberRow[]; capped: boolean }> {
   await ensurePlatformAdminAuth();
-  const snap = await getDocs(query(collection(db, 'members'), limit(MAX_MEMBERS)));
+  const [snap, pointSnap] = await Promise.all([
+    getDocs(query(collection(db, 'members'), limit(MAX_MEMBERS))),
+    // 잔액 문서는 적립·사용이 한 번이라도 있었던 회원만 있다
+    getDocs(query(collection(db, 'pointAccounts'), limit(MAX_MEMBERS))).catch(() => null),
+  ]);
+  const balanceByUid = new Map<string, number>();
+  pointSnap?.docs.forEach((d) => {
+    balanceByUid.set(d.id, Math.floor(Number(d.data().balance) || 0));
+  });
   const latestIdByUid = new Map<string, string>();
   const rows: KakaoMemberRow[] = snap.docs.map((d) => {
     const data = d.data() as Record<string, unknown>;
@@ -45,6 +65,7 @@ export async function fetchKakaoMembers(): Promise<{ rows: KakaoMemberRow[]; cap
       carNumber: str(data.carNumber),
       reservationCount: ids.length,
       marketingOptIn: data.marketingOptIn === true,
+      pointBalance: balanceByUid.get(d.id) ?? 0,
       createdAt: str(data.createdAt),
       updatedAt: str(data.updatedAt),
     };
@@ -67,4 +88,23 @@ export async function fetchKakaoMembers(): Promise<{ rows: KakaoMemberRow[]; cap
   }
   rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return { rows, capped: snap.size >= MAX_MEMBERS };
+}
+
+/** 한 회원의 포인트 기록 — 최근 순, 최대 50줄 */
+export async function fetchPointEntries(uid: string): Promise<PointEntryRow[]> {
+  await ensurePlatformAdminAuth();
+  const snap = await getDocs(
+    query(collection(db, 'pointAccounts', uid, 'entries'), orderBy('at', 'desc'), limit(50))
+  );
+  return snap.docs.map((d) => {
+    const data = d.data() as Record<string, unknown>;
+    return {
+      id: d.id,
+      type: str(data.type),
+      won: Math.floor(Number(data.won) || 0),
+      balanceAfter: Math.floor(Number(data.balanceAfter) || 0),
+      reservationId: str(data.reservationId),
+      at: str(data.at),
+    };
+  });
 }

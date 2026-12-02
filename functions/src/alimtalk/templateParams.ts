@@ -113,15 +113,26 @@ export function buildRemindParams(
   return airpickDetailParams(reservation, options);
 }
 
+/** 지금 한국 시각 — 「12월 2일 06:48」. 주차 완료 알림톡은 업체가 사진 등록(입고 완료)을 누른 순간 나간다. */
+function nowKstLabel(now: Date = new Date()): string {
+  const k = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+  const hh = String(k.getUTCHours()).padStart(2, '0');
+  const mm = String(k.getUTCMinutes()).padStart(2, '0');
+  return `${k.getUTCMonth() + 1}월 ${k.getUTCDate()}일 ${hh}:${mm}`;
+}
+
 export function buildCheckinParams(
   reservation: ReservationSnapshot,
-  _receiptUrl: string = buildReceiptUrl(reservation)
+  _receiptUrl: string = buildReceiptUrl(reservation),
+  now: Date = new Date()
 ): AlimtalkTemplateParams {
   return {
     ...baseParams(reservation),
     고객명: clampAlimtalkValue(reservation.userName?.trim() || '고객'),
     차량번호: clampAlimtalkValue((reservation.carNumber || '-').replace(/\s+/g, '')),
-    접수증링크: RECEIPT_LINK_PLACEHOLDER,
+    업체명: firstFilled(reservation.companyName),
+    주차일시: nowKstLabel(now),
+    보관방식: reservation.isIndoor === false ? '야외' : '실내',
   };
 }
 

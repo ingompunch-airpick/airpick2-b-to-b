@@ -17,6 +17,7 @@ import type { AlimtalkButton, AlimtalkConfig, RenderedAlimtalkContent } from './
 import { normalizeRecipientPhone } from './phone';
 import {
   buildDirectionsUrl,
+  buildMyReservationUrl,
   buildReceiptUrl,
   buildReviewUrl,
   resolveReceiptPathCode,
@@ -110,20 +111,23 @@ function resolveAlimtalkButtons(
     ];
   }
 
-  const receiptUrl = buildReceiptUrl(reservation);
-  if (!receiptUrl) return null;
-
   if (eventType === 'checkin') {
+    // 주차 완료 → 손님 사이트 내 예약 (`/my?r=#{토큰}`) — 토큰 없으면 3027 이라 보내지 않는다
+    const myUrl = buildMyReservationUrl(reservation);
+    if (!myUrl) return null;
     return [
       {
         ordering: 1,
         type: 'WL',
-        name: '보관증 보기',
-        linkMo: receiptUrl,
-        linkPc: receiptUrl,
+        name: '입고 사진·위치 보기',
+        linkMo: myUrl,
+        linkPc: myUrl,
       },
     ];
   }
+
+  const receiptUrl = buildReceiptUrl(reservation);
+  if (!receiptUrl) return null;
 
   // reservation3·remind 콘솔 버튼 모두 …/directions/#{토큰} — 토큰 없으면 3027
   const directionsUrl = buildDirectionsUrl(reservation, { withToken: true });

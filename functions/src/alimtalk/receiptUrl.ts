@@ -53,6 +53,17 @@ export function buildReceiptUrl(
   return `${base}/r/${encodeURIComponent(id)}`;
 }
 
+/** 주차 완료 — B2C 에어픽.kr `/my?r={토큰}` (NCP 버튼 `…/my?r=#{토큰}`). 토큰이 없으면 빈 값. */
+export function buildMyReservationUrl(
+  reservation: Pick<ReservationSnapshot, 'id' | 'receiptToken' | 'receiptCode' | 'receiptLinkCode'>,
+  origin: string = REVIEW_PUBLIC_ORIGIN
+): string {
+  const pathCode = resolveReceiptPathCode(reservation);
+  if (!pathCode) return '';
+  const base = origin.replace(/\/$/, '');
+  return `${base}/my?r=${encodeURIComponent(pathCode)}`;
+}
+
 /** 출고 후기 — B2C 에어픽.kr `/my?review=` */
 export function buildReviewUrl(
   reservation: Pick<ReservationSnapshot, 'id'>,
