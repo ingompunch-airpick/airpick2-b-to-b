@@ -52,7 +52,7 @@ export type OpsCompanyScore = {
   status: 'ranked' | 'few' | 'below';
   rank: number | null;
   rankedCount: number;
-  weight: 0 | 1 | 2 | 3;
+  weight: number;
   badge: boolean;
   misses: OpsMiss[];
   missTotal: number;

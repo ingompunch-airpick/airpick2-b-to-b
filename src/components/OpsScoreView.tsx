@@ -69,8 +69,9 @@ function computedLabel(iso: string): string {
 }
 
 function weightLabel(weight: number): string {
-  if (weight >= 3) return '맨 위에 가장 자주';
-  if (weight === 2) return '맨 위에 자주';
+  if (weight >= 5) return '맨 위에 가장 자주';
+  if (weight >= 3) return '맨 위에 자주';
+  if (weight === 2) return '맨 위에 조금 더 자주';
   if (weight === 1) return '돌아가며 보통';
   return '아래쪽 고정';
 }
@@ -321,7 +322,7 @@ export function ScoreDetail({
           <li>후기는 1~3점 한 건마다 5점 빠져요. 후기 개수는 점수에 넣지 않아요.</li>
           <li>앱 거래액은 에어픽·직접 받은 예약 모두, 그달 입고까지 간 예약 금액을 더해요. 업체 중 1위 +20 · 2위 +15 · 3위 +10 · 그 밖 +5예요. 다른 업체 금액은 보이지 않아요.</li>
           <li>취소할 때 「업체 사정」을 고른 에어픽 예약만 업체 사정 취소로 세요. 맡기는 시각 24시간 안에 취소하면 2건으로 세고, 3시간 안(손님이 오는 중·도착 후)에 취소하면 그달 바로 기준 미달이에요. 「출국편 결항」 취소는 세지 않아요.</li>
-          <li>순위는 매달 1일 오후에 정해져요. 1등·2등은 80점 이상일 때만 맨 위에 더 자주 나와요.</li>
+          <li>순위는 매달 1일 오후에 정해져요. 1~3등은 80점 이상일 때만 맨 위에 더 자주 나와요.</li>
         </ul>
       </details>
     </div>

@@ -7,7 +7,7 @@
  * ② 점수 100점 + 앱 거래액 가산
  *    사진 25 · 주차 위치 15 · 입고 처리 속도 20 · 출고 처리 15 · 후기 15 · 업체 사정 취소 10
  *    + 그달 앱에 등록돼 입고까지 간 모든 예약(에어픽·자체) 금액 순위: 1위 20 · 2위 15 · 3위 10 · 그 밖 5
- * ③ 순위 — 에어픽 입고 5건 이상만. 1등 3 · 2등 2 (80점 이상일 때만) · 그 밖 1 · 미달 0
+ * ③ 순위 — 에어픽 입고 5건 이상만. 1등 5 · 2등 3 · 3등 2 (80점 이상일 때만) · 그 밖 1 · 미달 0
  */
 
 export const SCORE_POLICY = {
@@ -15,11 +15,13 @@ export const SCORE_POLICY = {
   speedHours: 3,
   minIntakesForRank: 5,
   topWeightMinScore: 80,
+  /** 손님 추천순 가중치 — 1등·2등·3등. 그 밖 1 · 기준 미달 0 */
+  rankWeights: [5, 3, 2],
   /** 이 판정월부터 90% · 업체 사정 취소 0건 (4월 적용분) */
   strictFromMonth: '2027-03',
   /** 첫 달(업체가 기준을 모르던 달)은 미달 없이 점수 순서만 쓴다 */
   noMinimumMonths: ['2026-11'] as readonly string[],
-  /** 이 달은 앱 거래액 순서로만 순위를 매긴다(첫 달). 1위 3 · 2위 2 · 그 밖 1, 배지 없음 */
+  /** 이 달은 앱 거래액 순서로만 순위를 매긴다(첫 달). 1위 5 · 2위 3 · 3위 2 · 그 밖 1, 배지 없음 */
   volumeOnlyMonths: ['2026-11'] as readonly string[],
   lenient: { ratio: 0.8, partnerCancels: 1 },
   strict: { ratio: 0.9, partnerCancels: 0 },
@@ -35,6 +37,11 @@ export const SCORE_POLICY = {
   volumeBonusRest: 5,
   missLimit: 80,
 } as const;
+
+/** 순위(0부터) → 추천순 가중치 */
+export function rankWeight(index: number): number {
+  return SCORE_POLICY.rankWeights[index] ?? 1;
+}
 
 const HOUR = 60 * 60 * 1000;
 const KST = 9 * HOUR;
@@ -126,7 +133,7 @@ export type CompanyScore = {
   status: 'ranked' | 'few' | 'below';
   rank: number | null;
   rankedCount: number;
-  weight: 0 | 1 | 2 | 3;
+  weight: number;
   badge: boolean;
   misses: ScoreMiss[];
   missTotal: number;
@@ -525,7 +532,7 @@ export function computeMonthScores(input: {
     }
     ranked.forEach((s, index) => {
       s.rank = index + 1;
-      s.weight = index === 0 ? 3 : index === 1 ? 2 : 1;
+      s.weight = rankWeight(index);
       s.badge = false;
     });
   } else {
@@ -533,8 +540,8 @@ export function computeMonthScores(input: {
     ranked.forEach((s, index) => {
       s.rank = index + 1;
       const top = s.score >= SCORE_POLICY.topWeightMinScore;
-      s.weight = index === 0 && top ? 3 : index === 1 && top ? 2 : 1;
-      s.badge = s.weight === 3;
+      s.weight = top ? rankWeight(index) : 1;
+      s.badge = index === 0 && top;
     });
   }
   for (const s of scores) s.rankedCount = ranked.length;

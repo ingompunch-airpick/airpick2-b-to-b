@@ -53,7 +53,7 @@ function pick(result, id) {
   return result.companies.find((c) => c.companyId === id);
 }
 
-test('모두 잘 처리하면 100점 + 거래액 1위 20 = 120, 1등 가중치 3·배지', () => {
+test('모두 잘 처리하면 100점 + 거래액 1위 20 = 120, 1등 가중치 5·배지', () => {
   const r = run(many('a', 6));
   const a = pick(r, 'a');
   assert.equal(a.score, 120);
@@ -61,7 +61,7 @@ test('모두 잘 처리하면 100점 + 거래액 1위 20 = 120, 1등 가중치 3
   assert.equal(a.items.volume.points, 20);
   assert.equal(a.status, 'ranked');
   assert.equal(a.rank, 1);
-  assert.equal(a.weight, 3);
+  assert.equal(a.weight, 5);
   assert.equal(a.badge, true);
   assert.equal(a.misses.length, 0);
 });
@@ -215,7 +215,7 @@ test('에어픽 입고 5건 미만은 순위 없이 가중치 1 · 출고 미처
   assert.equal(pick(r, 'b').weight, 0);
 });
 
-test('순위: 1등 3 · 2등 2 · 3등 1 · 80점 못 넘으면 1등도 1 · 동점은 입고 속도 순', () => {
+test('순위: 1등 5 · 2등 3 · 3등 2 · 80점 못 넘으면 1등도 1 · 동점은 입고 속도 순', () => {
   const slow = { checkInMs: kstMs('2026-12-10', '15:00') }; // 5시간
   let r = run([
     ...many('a', 6),
@@ -224,7 +224,7 @@ test('순위: 1등 3 · 2등 2 · 3등 1 · 80점 못 넘으면 1등도 1 · 동
   ]);
   assert.deepEqual(
     ['a', 'b', 'c'].map((id) => [pick(r, id).rank, pick(r, id).weight]),
-    [[1, 3], [2, 2], [3, 1]]
+    [[1, 5], [2, 3], [3, 2]]
   );
 
   // 모두 80점 아래
@@ -367,7 +367,7 @@ test('첫 달(2026-11)은 미달 없이 점수 순서만 — 입고 5건 미만�
   // 11월은 거래액 순: b 400,000 · a 280,000 · c 40,000 · z 없음
   assert.deepEqual(
     ['b', 'a', 'c', 'z'].map((id) => [pick(r, id).status, pick(r, id).rank, pick(r, id).weight, pick(r, id).badge]),
-    [['ranked', 1, 3, false], ['ranked', 2, 2, false], ['ranked', 3, 1, false], ['few', null, 1, false]]
+    [['ranked', 1, 5, false], ['ranked', 2, 3, false], ['ranked', 3, 2, false], ['few', null, 1, false]]
   );
   // 12월은 다시 최소 기준을 본다
   assert.equal(pick(run(many('d', 6)), 'd').minimumApplied, true);
