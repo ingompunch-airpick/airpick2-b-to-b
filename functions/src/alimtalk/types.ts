@@ -33,6 +33,8 @@ export interface ReservationSnapshot {
   alimtalkSent?: Partial<
     Record<'reserve' | 'remind' | 'checkin' | 'checkout' | 'cancel', AlimtalkSentRecord>
   >;
+  /** 보내기 실패 횟수 (이벤트별) — 실패 기록이 다시 트리거를 불러 끝없이 재발송하지 않게 */
+  alimtalkFailCount?: Partial<Record<'reserve' | 'remind' | 'checkin' | 'checkout' | 'cancel', number>>;
   createdAt?: string;
 
   /** 업체 상세 템플릿용 — 일정·항공편·주차 위치 */

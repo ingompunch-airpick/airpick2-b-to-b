@@ -392,6 +392,12 @@ service cloud.firestore {
               && resource.data.status == 'cancelled'
               && request.resource.data.status != 'cancelled'
             )
+            // 결제 시간이 지나 자동 취소된 예약도 되살리지 않는다 (돈을 안 낸 예약). 늦은 결제 되살리기는 서버가 한다
+            && !(
+              resource.data.get('cancelledBy', '') == 'payment_timeout'
+              && resource.data.status == 'cancelled'
+              && request.resource.data.status != 'cancelled'
+            )
             && (
               isPlatformAdmin()
               || (

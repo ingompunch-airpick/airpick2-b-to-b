@@ -8,7 +8,12 @@ const MAX_FAILS = 10;
 const BLOCK_MS = 5 * 60 * 1000;
 
 /** lookup·cancel: 손님 / partner_login: 업체 앱 로그인 */
-export type PasswordAttemptAction = 'lookup' | 'cancel' | 'partner_login';
+export type PasswordAttemptAction = 'lookup' | 'cancel' | 'partner_login' | 'affiliate_login';
+
+/** 제휴 실적 로그인은 10분 잠금 (대표 결정 2026-12-02). 나머지는 BLOCK_MS */
+const BLOCK_MS_BY_ACTION: Partial<Record<PasswordAttemptAction, number>> = {
+  affiliate_login: 10 * 60 * 1000,
+};
 
 export class RateLimitedError extends Error {
   readonly code = RATE_LIMITED;
@@ -122,7 +127,7 @@ export async function recordPasswordFailure(args: {
         updatedAt: new Date().toISOString(),
       };
       if (fails >= MAX_FAILS) {
-        next.blockedUntilMs = now + BLOCK_MS;
+        next.blockedUntilMs = now + (BLOCK_MS_BY_ACTION[args.action] ?? BLOCK_MS);
         next.fails = 0;
       }
       tx.set(refs[i], next, { merge: true });

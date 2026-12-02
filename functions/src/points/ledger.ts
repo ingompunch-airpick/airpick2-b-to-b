@@ -293,7 +293,47 @@ async function refundSpend(reservationId: string): Promise<void> {
   });
 }
 
-/** 출고 완료에 적립하고, 되돌리면 빼고, 취소하면 사용한 포인트를 되돌린다. */
+/**
+ * 취소했다가 업체가 「접수 복구」하면 — 취소 때 손님에게 돌려준 포인트를 다시 뺀다 (대표 결정 2026-12-02).
+ * 예약은 포인트 할인된 금액 그대로 살아나므로, 돌려준 포인트를 그대로 두면 두 번 쓰게 된다.
+ */
+async function reapplySpendOnRestore(reservationId: string): Promise<void> {
+  const db = admin.firestore();
+  const ref = db.doc(`reservations/${reservationId}`);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = snap.data();
+    if (!data || String(data.status || '') === 'cancelled') return;
+    if (data.pointRefunded !== true) return;
+
+    const uid = kakaoUid(data);
+    if (uid) {
+      const accRef = accountRef(uid);
+      const [refundSnap, accSnap] = await Promise.all([
+        tx.get(accRef.collection('entries').doc(`refund_${reservationId}`)),
+        tx.get(accRef),
+      ]);
+      const refunded = refundSnap.exists ? Math.max(0, Math.floor(Number(refundSnap.data()?.won) || 0)) : 0;
+      if (refunded > 0 && !isDeletedAccount(accSnap)) {
+        const balance = Math.floor(Number(accSnap.data()?.balance) || 0);
+        const taken = Math.min(balance, refunded);
+        const nextBalance = balance - taken;
+        const now = new Date().toISOString();
+        tx.set(accRef, { uid, balance: nextBalance, updatedAt: now }, { merge: true });
+        tx.set(accRef.collection('entries').doc(), {
+          type: 'restore',
+          won: -taken,
+          reservationId,
+          balanceAfter: nextBalance,
+          at: now,
+        });
+      }
+    }
+    tx.update(ref, { pointRefunded: admin.firestore.FieldValue.delete() });
+  });
+}
+
+/** 출고 완료에 적립하고, 되돌리면 빼고, 취소하면 사용한 포인트를 되돌리고, 복구하면 다시 뺀다. */
 export async function syncPointsOnReservationUpdate(
   reservationId: string,
   before: FirebaseFirestore.DocumentData,
@@ -306,4 +346,7 @@ export async function syncPointsOnReservationUpdate(
 
   const becameCancelled = String(before.status || '') !== 'cancelled' && String(after.status || '') === 'cancelled';
   if (becameCancelled) await refundSpend(reservationId);
+
+  const restored = String(before.status || '') === 'cancelled' && String(after.status || '') !== 'cancelled';
+  if (restored) await reapplySpendOnRestore(reservationId);
 }

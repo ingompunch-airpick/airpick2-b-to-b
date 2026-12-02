@@ -329,17 +329,25 @@ export async function runFlightDelayCheck(serviceKey: string): Promise<FlightDel
     // 주차완료(출고예정) + 입국편 도착 → 출고요청 자동 전환
     if (arrived && status === 'completed_in' && !prev.autoRequestOutAt) {
       try {
-        await doc.ref.update({
-          status: 'request_out',
-          updatedBy: 'flight-arrival-auto',
-          updatedAt: now,
-          ...arrivalSchedulePatch(data, arrival.estimatedHhmm),
-          flightTracking: {
-            ...trackingBase,
-            landedAt: now,
-            autoRequestOutAt: now,
-          },
+        // 읽은 뒤 업체가 그 사이 반납완료·취소를 눌렀으면 건드리지 않는다 (트랜잭션 안에서 다시 확인)
+        const promoted = await db().runTransaction(async (tx) => {
+          const fresh = await tx.get(doc.ref);
+          const cur = fresh.data();
+          if (!cur || String(cur.status || '') !== 'completed_in') return false;
+          tx.update(doc.ref, {
+            status: 'request_out',
+            updatedBy: 'flight-arrival-auto',
+            updatedAt: now,
+            ...arrivalSchedulePatch(cur, arrival.estimatedHhmm),
+            flightTracking: {
+              ...trackingBase,
+              landedAt: now,
+              autoRequestOutAt: now,
+            },
+          });
+          return true;
         });
+        if (!promoted) continue;
         promotedToRequestOut += 1;
         await notifyPartnersFlightArrival(doc.id, data, {
           flightId: arrival.flightId,

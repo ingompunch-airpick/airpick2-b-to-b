@@ -37,6 +37,8 @@ import type { AlimtalkTemplateParams, ReservationSnapshot } from './types';
 import { resolveBookingSource, type BookingSource } from '../sheets/bookingSource';
 
 const CLAIM_TTL_MS = 90_000;
+/** 처음 보내기 + 다시 보내기 1번 */
+const MAX_RESERVE_SEND_FAILS = 2;
 
 function snapshotFromData(
   id: string,
@@ -180,7 +182,11 @@ export function resolveAlimtalkEvents(
     return events;
   }
 
-  if (after.alimtalkSent?.reserve?.error && needsSend('reserve')) {
+  // 예약 알림 실패는 한 번만 다시 보낸다. 실패 기록 자체가 이 트리거를 다시 부르므로
+  // 횟수 제한이 없으면 고칠 수 없는 오류(채널 설정 등)에서 끝없이 재시도하고,
+  // 실제로는 나갔는데 오류로 기록된 경우 손님이 같은 카톡을 여러 번 받는다.
+  const reserveFails = Number(after.alimtalkFailCount?.reserve) || 0;
+  if (after.alimtalkSent?.reserve?.error && needsSend('reserve') && reserveFails < MAX_RESERVE_SEND_FAILS) {
     events.push('reserve');
   }
 
@@ -256,6 +262,7 @@ async function markAlimtalkSent(
       ...(record.error ? { error: record.error } : {}),
       ...(record.buttonUrl ? { buttonUrl: record.buttonUrl } : {}),
     },
+    ...(record.error ? { [`alimtalkFailCount.${eventType}`]: admin.firestore.FieldValue.increment(1) } : {}),
   });
 }
 
