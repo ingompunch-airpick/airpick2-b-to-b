@@ -12,6 +12,8 @@ export type B2cShortPathDayStat = {
   pageViews: number;
   sources: Record<string, number>;
   nQueries: Record<string, number>;
+  /** 방문 기기 { mobile, pc } — 2026-12-03부터 */
+  devices: Record<string, number>;
 };
 
 function countFromUnknown(value: unknown): number {
@@ -47,12 +49,14 @@ export async function fetchB2cShortPathDays(
       pageViews?: unknown;
       sources?: unknown;
       nQueries?: unknown;
+      devices?: unknown;
     };
     return {
       date: item.id,
       pageViews: countFromUnknown(data.pageViews),
       sources: sourcesFromUnknown(data.sources),
       nQueries: sourcesFromUnknown(data.nQueries),
+      devices: sourcesFromUnknown(data.devices),
     };
   });
 }
@@ -67,10 +71,12 @@ export function sumB2cShortPathVisits(
   pageViews: number;
   bySource: Record<string, number>;
   byNQuery: Record<string, number>;
+  byDevice: Record<string, number>;
 } {
   const { fromYmd, toYmd } = shortPathRange(period, monthPrefix, todayYmd, rangeFromYmd);
   const bySource: Record<string, number> = {};
   const byNQuery: Record<string, number> = {};
+  const byDevice: Record<string, number> = {};
   let pageViews = 0;
   for (const day of days) {
     if (day.date < fromYmd || day.date > toYmd) continue;
@@ -81,8 +87,11 @@ export function sumB2cShortPathVisits(
     for (const [key, n] of Object.entries(day.nQueries || {})) {
       byNQuery[key] = (byNQuery[key] || 0) + n;
     }
+    for (const [key, n] of Object.entries(day.devices || {})) {
+      byDevice[key] = (byDevice[key] || 0) + n;
+    }
   }
-  return { pageViews, bySource, byNQuery };
+  return { pageViews, bySource, byNQuery, byDevice };
 }
 
 /** 처음 들어온 페이지 — 날짜별 { 경로 이름: { 페이지 키: 수 } } (Functions recordVisit 이 씀) */

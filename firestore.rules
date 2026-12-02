@@ -676,7 +676,12 @@ service cloud.firestore {
       allow read: if isPlatformAdmin();
       allow create, update: if scopeId == 'airpick'
         && dayId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        && request.resource.data.keys().hasOnly(['pageViews', 'updatedAt', 'sources', 'nQueries'])
+        && request.resource.data.keys().hasOnly(['pageViews', 'updatedAt', 'sources', 'nQueries', 'devices'])
+        // 방문 기기 { mobile, pc } — 광고 입찰 판단용 (2026-12-03)
+        && (
+          !('devices' in request.resource.data)
+          || (request.resource.data.devices is map && request.resource.data.devices.keys().hasOnly(['mobile', 'pc']))
+        )
         && (
           !('sources' in request.resource.data)
           || (request.resource.data.sources is map && request.resource.data.sources.size() <= 80)

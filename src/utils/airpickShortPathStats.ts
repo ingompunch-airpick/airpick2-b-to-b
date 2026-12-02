@@ -360,3 +360,47 @@ export function aggregateLandingPages(
     .sort((a, b) => b.visits + b.bookings - (a.visits + a.bookings) || a.source.localeCompare(b.source))
     .slice(0, opts.maxGroups ?? 8);
 }
+
+
+export type DeviceSplitRow = {
+  device: 'mobile' | 'pc';
+  label: string;
+  visits: number;
+  bookings: number;
+};
+
+/**
+ * 손님 사이트 PC·모바일 나눠 보기 (광고 입찰 판단용) — 방문은 b2cShortPathStats devices,
+ * 예약은 acquisitionDevice. 2026-12-03 이전 기록에는 기기가 없어 「기기 기록 전」으로 따로 센다.
+ */
+export function aggregateDeviceSplit(
+  reservations: Reservation[],
+  opts: {
+    period: ShortPathPeriod;
+    monthPrefix: string;
+    todayYmd?: string;
+    fromYmd?: string;
+    visitByDevice?: Record<string, number>;
+  }
+): { rows: DeviceSplitRow[]; bookingsWithoutDevice: number } {
+  const todayYmd = opts.todayYmd || getKSTDateOnlyString();
+  const { fromYmd, toYmd } = shortPathRange(opts.period, opts.monthPrefix, todayYmd, opts.fromYmd);
+  const bookings = { mobile: 0, pc: 0 };
+  let bookingsWithoutDevice = 0;
+  for (const r of reservations) {
+    if (isCancelled(r.status)) continue;
+    if (!isAirpickB2CBooking(r.createdBy)) continue;
+    const ymd = toKSTDateOnlyString(r.createdAt);
+    if (!ymd || ymd < fromYmd || ymd > toYmd) continue;
+    if (r.acquisitionDevice === 'mobile' || r.acquisitionDevice === 'pc') bookings[r.acquisitionDevice] += 1;
+    else bookingsWithoutDevice += 1;
+  }
+  const visits = opts.visitByDevice || {};
+  return {
+    rows: [
+      { device: 'mobile', label: '모바일', visits: visits.mobile || 0, bookings: bookings.mobile },
+      { device: 'pc', label: 'PC', visits: visits.pc || 0, bookings: bookings.pc },
+    ],
+    bookingsWithoutDevice,
+  };
+}

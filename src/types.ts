@@ -618,6 +618,8 @@ export interface Reservation {
   acquisitionNAdGroup?: string;
   /** 예약 폼 「어떻게 알게 되셨나요」(선택) */
   heardFrom?: string;
+  /** 손님 사이트에서 예약할 때 쓴 기기 (본사 유입 화면 PC·모바일 나눠 보기) */
+  acquisitionDevice?: 'mobile' | 'pc';
 
   /**
    * B2C(에어픽.kr) 제휴·추천 코드.

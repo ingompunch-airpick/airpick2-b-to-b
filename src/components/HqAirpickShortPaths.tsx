@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Reservation } from '../types';
 import {
   aggregateAirpickShortPaths,
+  aggregateDeviceSplit,
   aggregateLandingPages,
   aggregatePowerLinkQueries,
   type ShortPathPeriod,
@@ -92,6 +93,19 @@ export default function HqAirpickShortPaths({
     [reservations, period, monthPrefix, endYmd, startYmd, visitSum]
   );
 
+  // PC·모바일 나눠 보기 (광고 입찰 판단용, 2026-12-03부터 기록)
+  const deviceSplit = useMemo(
+    () =>
+      aggregateDeviceSplit(reservations, {
+        period,
+        monthPrefix,
+        todayYmd: endYmd,
+        fromYmd: startYmd,
+        visitByDevice: visitSum.byDevice,
+      }),
+    [reservations, period, monthPrefix, endYmd, startYmd, visitSum]
+  );
+
   const powerLinkRows = useMemo(
     () =>
       aggregatePowerLinkQueries(reservations, {
@@ -167,6 +181,33 @@ export default function HqAirpickShortPaths({
             <span className="text-[15px] ml-0.5">건</span>
           </span>
         </div>
+      </div>
+
+      {/* 기기별 — 모바일·PC 방문·예약·전환 */}
+      <div className="rounded-xl bg-neutral-900/80 border border-neutral-800 px-3 py-2.5">
+        <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-4 gap-y-1.5 items-baseline text-[13px]">
+          <span className="text-zinc-500 font-bold">기기별</span>
+          <span className="text-zinc-600 font-bold text-right w-12">방문</span>
+          <span className="text-zinc-600 font-bold text-right w-12">예약</span>
+          <span className="text-zinc-600 font-bold text-right w-14">전환</span>
+          {deviceSplit.rows.map((row) => (
+            <div key={row.device} className="contents">
+              <span className="text-zinc-200 font-black">{row.label}</span>
+              <span className="text-amber-300 font-mono font-black text-right w-12">
+                {visitDays === null ? '…' : row.visits}
+              </span>
+              <span className="text-fuchsia-300 font-mono font-black text-right w-12">{row.bookings}</span>
+              <span className="text-emerald-300 font-mono font-black text-right w-14">
+                {row.visits > 0 ? `${((row.bookings / row.visits) * 100).toFixed(1)}%` : '—'}
+              </span>
+            </div>
+          ))}
+        </div>
+        {deviceSplit.bookingsWithoutDevice > 0 ? (
+          <p className="mt-1.5 text-[12px] text-zinc-600 font-bold">
+            기기 기록 전 예약 {deviceSplit.bookingsWithoutDevice}건은 빠져 있어요 (12/3부터 기록)
+          </p>
+        ) : null}
       </div>
 
       <div className="grid grid-cols-2 gap-2">
