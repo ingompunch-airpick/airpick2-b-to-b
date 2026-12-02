@@ -4,6 +4,7 @@ import { ArrowLeft, Phone, ChevronDown, MoreHorizontal } from 'lucide-react';
 import { Reservation, Company } from '../types';
 import {
   isPending,
+  isPendingIn,
   isCompletedOut,
   isCancelled,
   isAdmitted,
@@ -305,8 +306,10 @@ export default function EditModal({
     companies,
     showCompanyLabel
   );
+  // 실내A·실내B 같은 자리는 입고할 때 정한다 — 입고 전 수정은 실내/야외만
+  const lotChosenAtIntake = isPending(driverDetailRes.status) || isPendingIn(driverDetailRes.status);
   const parkingTypeChoices = buildParkingTypeChoices({
-    lots: companyLots,
+    lots: lotChosenAtIntake ? [] : companyLots,
     showIndoor: showIndoorOption,
     showOutdoor: showOutdoorOption,
   });
@@ -348,7 +351,14 @@ export default function EditModal({
       updatedBy: operatorName,
       updatedAt: new Date().toISOString(),
     };
-    if (driverEditLotId) {
+    if (lotChosenAtIntake) {
+      // 입고 전: 자리는 비워 두고, 실내/야외가 바뀌었으면 예전에 잡힌 자리도 지운다
+      const keptLot = companyLots.find((l) => l.id === driverDetailRes.parkingLotId);
+      if (keptLot && (keptLot.type !== 'outdoor') !== driverEditIsIndoor) {
+        updateData.parkingLotId = '';
+        updateData.parkingSpace = '';
+      }
+    } else if (driverEditLotId) {
       Object.assign(
         updateData,
         buildParkingAssignmentFields({
@@ -612,7 +622,7 @@ export default function EditModal({
                     {group.items.map((choice) => {
                       const active = isParkingTypeChoiceActive(
                         choice,
-                        driverEditLotId,
+                        lotChosenAtIntake ? '' : driverEditLotId,
                         driverEditIsIndoor
                       );
                       return (
