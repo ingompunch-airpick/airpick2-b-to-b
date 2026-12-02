@@ -4,6 +4,7 @@ import type { AppView, Company, PartnerCompany, Reservation } from '../types';
 import AdminDashboard from './AdminDashboard';
 import HqPartnerBoardView from './HqPartnerBoardView';
 import { writePartnersToStorage } from '../utils/partnerSync';
+import { peekRegisterPrefill } from '../lib/registerPrefill';
 
 type TabId = 'board' | 'inbox' | 'edit';
 
@@ -55,7 +56,8 @@ export default function HqParkingPartnersView({
   onNavigate,
   initialTab = 'board',
 }: Props) {
-  const [tab, setTab] = useState<TabId>(initialTab);
+  // 「입점 신청 → 새 업체로 등록」에서 왔으면 등록 화면부터
+  const [tab, setTab] = useState<TabId>(() => (peekRegisterPrefill() ? 'edit' : initialTab));
 
   return (
     <div className="bg-black min-h-screen text-zinc-100">

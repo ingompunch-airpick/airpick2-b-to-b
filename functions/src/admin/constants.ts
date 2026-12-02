@@ -64,6 +64,8 @@ export const ALLOWED_COMPANY_PATCH_KEYS = [
   'alimtalk',
   /** 손님 앱 노출 승인. 본사만 */
   'listingApproved',
+  /** 업체 서비스 기준표 (입점 계약 링크에서 업체가 작성, 담당자 칸 제외) */
+  'serviceStandard',
 ] as const;
 
 /** 신규 생성 시 추가로 허용 (요금·운영 기본값 등) */

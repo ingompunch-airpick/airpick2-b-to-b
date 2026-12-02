@@ -484,6 +484,18 @@ service cloud.firestore {
       allow create, delete: if false;
     }
 
+    // ── 입점 계약·서비스 기준표 (계약 링크 partner.html) ─────────────
+    // 쓰기는 서버(submitPartnerStandard)만 — 계약 동의를 확인하고 저장. 본사는 읽고 반영 표시만.
+    match /partnerOnboarding/{contractId} {
+      allow get, list: if isPlatformAdmin();
+      allow update: if isPlatformAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'hqNote', 'appliedCompanyId', 'appliedMode', 'appliedAt',
+                       'changedAfterApply', 'hqUpdatedAt', 'hqUpdatedBy'])
+        && request.resource.data.status in ['new', 'applied', 'hold'];
+      allow create, delete: if false;
+    }
+
     match /affiliates/{affiliateId} {
       allow get: if affiliateId.matches('^[a-z0-9_]{3,16}$');
       allow list: if isPlatformAdmin();

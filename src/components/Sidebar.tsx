@@ -33,6 +33,7 @@ import {
 import ReservationAlertSettingsModal from './ReservationAlertSettingsModal';
 import { fetchReservationAlertCopy } from '../lib/reservationAlertCopyFirestore';
 import { subscribeNewPartnerApplicationCount } from '../lib/partnerApplicationsFirestore';
+import { subscribePendingOnboardingCount } from '../lib/partnerOnboardingFirestore';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -88,11 +89,19 @@ export default function Sidebar({
     isAirpickHeadquarters(currentCompanyId) &&
     isSuperAdmin &&
     !shouldBlockHqOnThisPlatform();
-  const [newApplications, setNewApplications] = React.useState(0);
+  const [newConsults, setNewConsults] = React.useState(0);
+  const [pendingContracts, setPendingContracts] = React.useState(0);
   React.useEffect(() => {
     if (!isOpen || !isHq || !isSuperAdmin) return;
-    return subscribeNewPartnerApplicationCount(setNewApplications);
+    const a = subscribeNewPartnerApplicationCount(setNewConsults);
+    const b = subscribePendingOnboardingCount(setPendingContracts);
+    return () => {
+      a();
+      b();
+    };
   }, [isOpen, isHq, isSuperAdmin]);
+  // 입점 신청 메뉴 숫자 = 새 상담 + 처리할 계약·기준표
+  const newApplications = newConsults + pendingContracts;
 
   React.useEffect(() => {
     if (!isOpen) return;

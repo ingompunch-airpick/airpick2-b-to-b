@@ -239,7 +239,7 @@ export default function AdminMode({
 
     case 'hq_partner_applications':
       if (!isSuperAdmin) return statisticsPanel;
-      return <HqPartnerApplicationsView />;
+      return <HqPartnerApplicationsView companies={companies} onNavigate={setCurrentView} />;
 
     case 'partner_reviews':
       if (isAirpickHeadquarters(currentCompanyId)) return statisticsPanel;

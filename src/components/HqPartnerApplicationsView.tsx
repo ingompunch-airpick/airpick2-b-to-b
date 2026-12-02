@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Phone } from 'lucide-react';
 import { auth } from '../firebase';
+import type { AppView, Company } from '../types';
+import HqPartnerOnboardingView from './HqPartnerOnboardingView';
+import { subscribePendingOnboardingCount } from '../lib/partnerOnboardingFirestore';
 import {
   PARTNER_APPLICATION_STATUS_LABEL,
   subscribePartnerApplications,
@@ -52,7 +55,16 @@ function formatWhen(ms: number): string {
  * 본사 · 입점 신청함 — 에어픽.kr/join 상담 신청 (메일과 같은 내용).
  * 계획: docs/work/hq-app-refresh-plan.md
  */
-export default function HqPartnerApplicationsView() {
+export default function HqPartnerApplicationsView({
+  companies = [],
+  onNavigate,
+}: {
+  companies?: Company[];
+  onNavigate?: (view: AppView) => void;
+}) {
+  const [tab, setTab] = useState<'consult' | 'contract'>('consult');
+  const [pendingContracts, setPendingContracts] = useState(0);
+  useEffect(() => subscribePendingOnboardingCount(setPendingContracts), []);
   const [rows, setRows] = useState<PartnerApplication[] | null>(null);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<PartnerApplicationStatus | 'all'>('new');
@@ -95,7 +107,39 @@ export default function HqPartnerApplicationsView() {
   return (
     <div className="bg-black min-h-screen text-zinc-100 px-4 pt-4 pb-24">
       <h2 className="text-base font-black text-white">입점 신청</h2>
-      <p className="text-[13px] text-zinc-500 font-semibold mt-1">
+      <div className="flex gap-6 mt-3 border-b border-neutral-900">
+        {(
+          [
+            { id: 'consult' as const, label: '상담 신청', n: counts.new ?? 0 },
+            { id: 'contract' as const, label: '계약·기준표', n: pendingContracts },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={cn(
+              'pb-2 text-[13px] font-black border-b-2 -mb-px transition-colors',
+              tab === t.id ? 'text-amber-400 border-amber-400' : 'text-zinc-500 border-transparent hover:text-zinc-300'
+            )}
+          >
+            {t.label}
+            {t.n > 0 ? (
+              <span className="ml-1.5 inline-flex min-w-[18px] h-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[11px] font-black text-white">
+                {t.n}
+              </span>
+            ) : null}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'contract' ? (
+        <div className="mt-3">
+          <HqPartnerOnboardingView companies={companies} onNavigate={onNavigate} />
+        </div>
+      ) : (
+      <>
+      <p className="text-[13px] text-zinc-500 font-semibold mt-3">
         에어픽.kr/join 에서 들어온 상담 신청이에요. 메일과 같은 내용이 여기 쌓여요.
       </p>
 
@@ -176,6 +220,8 @@ export default function HqPartnerApplicationsView() {
             );
           })}
         </ul>
+      )}
+      </>
       )}
     </div>
   );

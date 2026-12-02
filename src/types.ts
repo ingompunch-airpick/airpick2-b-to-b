@@ -149,6 +149,8 @@ export interface Company {
   verification?: CompanyVerification;
   /** 사업자등록증에서 읽은 상호·번호·대표 (서류함이 저장) */
   businessRegistration?: CompanyBusinessRegistration;
+  /** 업체 서비스 기준표 — 입점 계약 링크에서 업체가 작성 (담당자 칸 제외, 공개 문서) */
+  serviceStandard?: CompanyServiceStandard;
   hasInsurance?: boolean;
   insuranceProvider?: string;
   insuranceLimit?: number;
@@ -298,6 +300,21 @@ export interface CompanyInsurance {
   /** 증권번호 */
   policyNumber?: string;
   updatedAt?: string;
+}
+
+/** 업체 서비스 기준표 한 줄 — 문항이 바뀌어도 그대로 보이게 구역·라벨을 같이 저장 */
+export interface ServiceStandardItem {
+  sec: string;
+  k: string;
+  l: string;
+  v: string;
+  /** 고르는 칸이면 고른 값 (메모 제외) */
+  c?: string;
+}
+
+export interface CompanyServiceStandard {
+  items: ServiceStandardItem[];
+  updatedAt: string;
 }
 
 /** 사업자등록증에서 읽은 값 (서류함) */

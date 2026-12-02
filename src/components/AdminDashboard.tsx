@@ -12,6 +12,8 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { auth } from '../firebase';
+import { clearRegisterPrefill, peekRegisterPrefill } from '../lib/registerPrefill';
+import { markOnboardingApplied } from '../lib/partnerOnboardingFirestore';
 import { Company, Reservation, PartnerCompany } from '../types';
 import PartnerOnboardingChecklist from './PartnerOnboardingChecklist';
 import { partnerHomepageAdminUrl } from '../utils/partnerHomepageDefaults';
@@ -128,7 +130,11 @@ export default function AdminDashboard({
     const [mf, mt] = monthRange(getKSTMonthOnlyString(), 0);
     useReservationRange(mf, mt);
   }
-  const [activeTab, setActiveTab] = useState<'create' | 'partners'>('partners');
+  /** 「입점 신청 → 새 업체로 등록」에서 넘어온 값 (계약·기준표) */
+  const [prefill, setPrefill] = useState(() => peekRegisterPrefill());
+  const [activeTab, setActiveTab] = useState<'create' | 'partners'>(() =>
+    peekRegisterPrefill() ? 'create' : 'partners'
+  );
   const [registerKind, setRegisterKind] = useState<'primary' | 'sub'>('primary');
 
   // State for editing a sub-operator (companies only)
@@ -677,11 +683,19 @@ export default function AdminDashboard({
   // Create Partner Form States
   const [newId, setNewId] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [newName, setNewName] = useState('');
-  const [newRep, setNewRep] = useState('');
-  const [newPhone, setNewPhone] = useState('');
-  const [newMemo, setNewMemo] = useState('');
-  const [newProfile, setNewProfile] = useState<PartnerProfileInput>({ ...DEFAULT_PARTNER_PROFILE });
+  const [newName, setNewName] = useState(() => peekRegisterPrefill()?.name || '');
+  const [newRep, setNewRep] = useState(() => peekRegisterPrefill()?.representative || '');
+  const [newPhone, setNewPhone] = useState(() => peekRegisterPrefill()?.phone || '');
+  const [newMemo, setNewMemo] = useState(() => peekRegisterPrefill()?.memo || '');
+  const [newProfile, setNewProfile] = useState<PartnerProfileInput>(() => {
+    const p = peekRegisterPrefill();
+    return p ? { ...p.profile, parkingLots: p.profile.parkingLots.map((l) => ({ ...l })) } : { ...DEFAULT_PARTNER_PROFILE };
+  });
+
+  const dropPrefill = () => {
+    clearRegisterPrefill();
+    setPrefill(null);
+  };
   const [newParentId, setNewParentId] = useState('');
   const [recentOnboarding, setRecentOnboarding] = useState<{
     companyId: string;
@@ -736,10 +750,22 @@ export default function AdminDashboard({
       { ...skeleton, isOperatorPrimary: true },
       profileToSave
     );
-    const newCompany =
+    const newCompanyBase =
       profileToSave.imageUrls.length > 0 || profileToSave.imageUrl.trim()
         ? newCompanyRaw
         : { ...newCompanyRaw, image_url: skeleton.image_url };
+    // 입점 계약에서 온 값 — 등록 화면에 칸이 없는 사업자 정보·만나는 장소·서비스 기준표
+    const fromContract = prefill?.extras;
+    const newCompany: Company = fromContract
+      ? {
+          ...newCompanyBase,
+          ...(fromContract.businessRegistration
+            ? { businessRegistration: { ...fromContract.businessRegistration, updatedAt: new Date().toISOString() } }
+            : {}),
+          ...(fromContract.pickupLocation ? { pickupLocation: fromContract.pickupLocation } : {}),
+          ...(fromContract.serviceStandard.items.length ? { serviceStandard: fromContract.serviceStandard } : {}),
+        }
+      : newCompanyBase;
 
     const newPartner = buildPartnerRecord({
       companyId: cleanId,
@@ -773,7 +799,15 @@ export default function AdminDashboard({
     initPartnerLocalPartitions(cleanId, safeStorage);
 
     setRecentOnboarding({ companyId: cleanId, companyName: newName.trim() });
-    showFlash(`[${newName}] 등록 완료 · 아이디 ${cleanId} · 아래 온보딩을 확인하세요`);
+    if (prefill) {
+      try {
+        await markOnboardingApplied(prefill.onboardingId, cleanId, 'create', auth.currentUser?.email || 'hq');
+      } catch (err) {
+        console.warn('markOnboardingApplied failed:', err);
+      }
+      dropPrefill();
+    }
+    showFlash(`[${newName}] 등록 완료 · 아이디 ${cleanId} · 손님 화면 노출은 「상태」에서 켜 주세요`);
 
     // Reset fields
     setNewId('');
@@ -1654,6 +1688,32 @@ export default function AdminDashboard({
             <h4 className="text-[13px] font-black text-zinc-100">신규 제휴 가맹점 입점 승인</h4>
             <p className="text-[13px] text-zinc-500">대표 업체는 B2B 로그인·통합 관리, 하위 업체는 B2C 전용입니다.</p>
           </div>
+
+          {prefill && registerKind === 'primary' ? (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-1">
+              <p className="text-[13px] font-black text-amber-200">
+                입점 계약 {prefill.onboardingId}에서 채웠어요
+              </p>
+              <p className="text-[13px] text-amber-100/80 leading-relaxed">
+                업체 아이디·비밀번호를 정하고, 주차장 핀·사진·서류만 확인해 주세요. 사업자 정보·만나는 장소·서비스
+                기준표도 같이 저장돼요. 손님 화면에는 「상태」에서 노출을 켜야 보여요.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  dropPrefill();
+                  setNewName('');
+                  setNewRep('');
+                  setNewPhone('');
+                  setNewMemo('');
+                  setNewProfile({ ...DEFAULT_PARTNER_PROFILE });
+                }}
+                className="text-[13px] font-bold text-amber-300/80 underline underline-offset-2"
+              >
+                채운 값 지우기
+              </button>
+            </div>
+          ) : null}
 
           <div className="grid grid-cols-2 gap-2 p-1 bg-neutral-900 rounded-xl border border-neutral-800">
             <button
