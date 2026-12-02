@@ -1171,57 +1171,122 @@ export default function StatisticsView({
         </div>
 
         <div className="pt-1.5 space-y-4">
-          {salesMonthIsNow && (
-            <>
-              <div>
-                <span className="text-[14px] text-[#8E8E93] font-bold block mb-0.5">오늘 매출</span>
-                <div className="text-2xl font-black text-amber-400 tracking-tight font-mono">
-                  {todaySales.toLocaleString()}원
-                </div>
-                {todaySales > 0 ? (
-                  <div className="mt-2 flex flex-wrap gap-1.5 text-[12px] font-black">
-                    {(
-                      [
-                        ['카드', todayBreakdown.card, 'text-emerald-300 border-emerald-500/30'],
-                        ['계좌', todayBreakdown.account, 'text-emerald-300 border-emerald-500/30'],
-                        ['현금', todayBreakdown.cash, 'text-emerald-300 border-emerald-500/30'],
-                        ['완납', todayBreakdown.paidOther, 'text-emerald-300 border-emerald-500/30'],
-                        ['에어픽 결제', todayBreakdown.online, 'text-sky-300 border-sky-500/30'],
-                      ] as const
-                    )
-                      .filter(([, won]) => won > 0)
-                      .map(([label, won, cls]) => (
-                        <span key={label} className={`rounded-lg border bg-neutral-900/60 px-2 py-1 ${cls}`}>
-                          {label} <span className="font-mono">{won.toLocaleString()}</span>
+          {/* 매출 = 기간별로 에어픽 · 홈·현장 · 합계 한 묶음 (예전엔 오늘 매출·누적·유입별이 따로라 같은 돈이 세 번 보였다) */}
+          {(salesMonthIsNow ? ['today', 'month'] as const : ['month'] as const).map((period, idx) => {
+            const snapReady = period === 'month' && pastCompanySnap?.status === 'ready';
+            const otherCount = snapReady
+              ? pastCompanySnap.homepage + pastCompanySnap.onsite
+              : 0;
+            const mixedSources = snapReady && pastCompanySnap.airpick > 0 && otherCount > 0;
+            const metrics = snapReady
+              ? {
+                  'airpick-b2c': {
+                    count: pastCompanySnap.airpick,
+                    revenue: otherCount === 0 ? pastCompanySnap.revenue : 0,
+                  },
+                  other: {
+                    count: otherCount,
+                    revenue: pastCompanySnap.airpick === 0 ? pastCompanySnap.revenue : 0,
+                  },
+                }
+              : period === 'today'
+                ? todaySourceMetrics
+                : monthSourceMetrics;
+            const totalRev = mixedSources
+              ? metrics['airpick-b2c'].count + metrics.other.count
+              : GROUPED_SOURCE_ROWS.reduce((s, row) => s + metrics[row.key].revenue, 0);
+            const totalCount = GROUPED_SOURCE_ROWS.reduce((s, row) => s + metrics[row.key].count, 0);
+            const totalWon = period === 'today' ? todaySales : monthSales;
+            const monthNum = parseInt(summaryMonthPrefix.split('-')[1], 10);
+            const title = period === 'today'
+              ? '오늘'
+              : salesMonthIsNow
+                ? `${monthNum}월 · 오늘까지`
+                : `${monthNum}월 전체`;
+            return (
+              <div key={period} className="space-y-2">
+                {idx > 0 ? <div className="h-px bg-neutral-800/40 mb-3" /> : null}
+                <span className="text-[14px] text-[#8E8E93] font-bold block">{title}</span>
+                <div className="space-y-1.5">
+                  {GROUPED_SOURCE_ROWS.map(({ key, label }) => {
+                    const { count, revenue } = metrics[key];
+                    const pct = totalRev > 0
+                      ? Math.round(((mixedSources ? count : revenue) / totalRev) * 100)
+                      : 0;
+                    return (
+                      <div key={`${period}-${key}`} className="flex items-center gap-2">
+                        <span
+                          className={`shrink-0 text-xs font-black px-1.5 py-0.5 rounded border ${groupedBookingSourceBadgeClass(key)}`}
+                        >
+                          {label}
                         </span>
-                      ))}
-                    {todayBreakdown.unpaidCount > 0 ? (
-                      <span className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-rose-300">
-                        미납 {todayBreakdown.unpaidCount}건{' '}
-                        <span className="font-mono">{todayBreakdown.unpaid.toLocaleString()}</span>
-                      </span>
+                        <div className="flex-1 min-w-0">
+                          <div className="h-1.5 bg-neutral-800 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                key === 'airpick-b2c' ? 'bg-fuchsia-500' : 'bg-sky-500'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                        <span className="text-[13px] text-zinc-400 font-mono shrink-0 w-16 text-right">
+                          {count}건
+                        </span>
+                        <span className="text-[13px] text-zinc-200 font-bold font-mono shrink-0 w-24 text-right">
+                          {mixedSources ? '' : `${revenue.toLocaleString()}원`}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex items-baseline justify-between gap-2 pt-1">
+                  <span className="text-[13px] font-black text-zinc-300">
+                    합계 <span className="font-mono text-zinc-400">{totalCount}건</span>
+                  </span>
+                  <span
+                    className={`font-black tracking-tight font-mono ${
+                      period === 'today' || !salesMonthIsNow ? 'text-2xl text-amber-400' : 'text-xl text-white'
+                    }`}
+                  >
+                    {totalWon == null ? '…' : `${totalWon.toLocaleString()}원`}
+                  </span>
+                </div>
+                {period === 'month' && pastSnapUsesCheckin ? (
+                  <span className="block text-right text-[12px] font-bold text-zinc-500">이 달은 입고 기준만 있어요</span>
+                ) : null}
+                {period === 'today' ? (
+                  <div className="flex justify-end">
+                    {todaySales > 0 ? (
+                      <div className="mt-2 flex flex-wrap gap-1.5 text-[12px] font-black">
+                        {(
+                          [
+                            ['카드', todayBreakdown.card, 'text-emerald-300 border-emerald-500/30'],
+                            ['계좌', todayBreakdown.account, 'text-emerald-300 border-emerald-500/30'],
+                            ['현금', todayBreakdown.cash, 'text-emerald-300 border-emerald-500/30'],
+                            ['완납', todayBreakdown.paidOther, 'text-emerald-300 border-emerald-500/30'],
+                            ['에어픽 결제', todayBreakdown.online, 'text-sky-300 border-sky-500/30'],
+                          ] as const
+                        )
+                          .filter(([, won]) => won > 0)
+                          .map(([label, won, cls]) => (
+                            <span key={label} className={`rounded-lg border bg-neutral-900/60 px-2 py-1 ${cls}`}>
+                              {label} <span className="font-mono">{won.toLocaleString()}</span>
+                            </span>
+                          ))}
+                        {todayBreakdown.unpaidCount > 0 ? (
+                          <span className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-rose-300">
+                            미납 {todayBreakdown.unpaidCount}건{' '}
+                            <span className="font-mono">{todayBreakdown.unpaid.toLocaleString()}</span>
+                          </span>
+                        ) : null}
+                      </div>
                     ) : null}
                   </div>
                 ) : null}
               </div>
-              <div className="h-px bg-neutral-800/40" />
-            </>
-          )}
-
-          <div className="flex justify-between items-center text-[13px] font-mono">
-            <div>
-              <span className="text-[14px] text-[#8E8E93] font-bold block mb-0.5">
-                {monthLabelFromPrefix(summaryMonthPrefix)} 누적
-                {salesMonthIsNow ? ' · 오늘까지' : ''}
-              </span>
-              <span className={`${salesMonthIsNow ? 'text-base' : 'text-2xl text-amber-400'} font-black tracking-tight`}>
-                {monthSales == null ? '…' : `${monthSales.toLocaleString()}원`}
-              </span>
-              {pastSnapUsesCheckin ? (
-                <span className="block text-[12px] font-bold text-zinc-500">이 달은 입고 기준만 있어요</span>
-              ) : null}
-            </div>
-          </div>
+            );
+          })}
 
           {partnerMix && partnerMix.newCustomers + partnerMix.returningCustomers > 0 ? (
             <>
@@ -1245,82 +1310,6 @@ export default function StatisticsView({
               </p>
             </>
           ) : null}
-
-          <div className="h-px bg-neutral-800/40" />
-
-          <div className="space-y-3">
-            <span className="text-[14px] text-[#8E8E93] font-bold block">유입별</span>
-            {(salesMonthIsNow ? ['today', 'month'] as const : ['month'] as const).map((period) => {
-              const snapReady = period === 'month' && pastCompanySnap?.status === 'ready';
-              const otherCount = snapReady
-                ? pastCompanySnap.homepage + pastCompanySnap.onsite
-                : 0;
-              const mixedSources = snapReady && pastCompanySnap.airpick > 0 && otherCount > 0;
-              const metrics = snapReady
-                ? {
-                    'airpick-b2c': {
-                      count: pastCompanySnap.airpick,
-                      revenue: otherCount === 0 ? pastCompanySnap.revenue : 0,
-                    },
-                    other: {
-                      count: otherCount,
-                      revenue: pastCompanySnap.airpick === 0 ? pastCompanySnap.revenue : 0,
-                    },
-                  }
-                : period === 'today'
-                  ? todaySourceMetrics
-                  : monthSourceMetrics;
-              const totalRev = mixedSources
-                ? metrics['airpick-b2c'].count + metrics.other.count
-                : GROUPED_SOURCE_ROWS.reduce((s, row) => s + metrics[row.key].revenue, 0);
-              const monthNum = parseInt(summaryMonthPrefix.split('-')[1], 10);
-              const title = period === 'today'
-                ? '오늘'
-                : salesMonthIsNow
-                  ? `${monthNum}월 · 오늘까지`
-                  : `${monthNum}월 전체`;
-              return (
-                <div key={period} className="space-y-2">
-                  <div className="text-[13px]">
-                    <span className="text-zinc-500 font-bold">{title}</span>
-                  </div>
-                  <div className="space-y-1.5">
-                    {GROUPED_SOURCE_ROWS.map(({ key, label }) => {
-                      const { count, revenue } = metrics[key];
-                      const pct = totalRev > 0
-                        ? Math.round(((mixedSources ? count : revenue) / totalRev) * 100)
-                        : 0;
-                      return (
-                        <div key={`${period}-${key}`} className="flex items-center gap-2">
-                          <span
-                            className={`shrink-0 text-xs font-black px-1.5 py-0.5 rounded border ${groupedBookingSourceBadgeClass(key)}`}
-                          >
-                            {label}
-                          </span>
-                          <div className="flex-1 min-w-0">
-                            <div className="h-1.5 bg-neutral-800 rounded-full overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${
-                                  key === 'airpick-b2c' ? 'bg-fuchsia-500' : 'bg-sky-500'
-                                }`}
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                          </div>
-                          <span className="text-[13px] text-zinc-400 font-mono shrink-0 w-16 text-right">
-                            {count}건
-                          </span>
-                          <span className="text-[13px] text-zinc-200 font-bold font-mono shrink-0 w-20 text-right">
-                            {mixedSources ? '' : `${revenue.toLocaleString()}원`}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
         </div>
       </div>
 
