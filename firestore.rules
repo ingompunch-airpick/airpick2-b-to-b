@@ -505,6 +505,12 @@ service cloud.firestore {
 
     // ── 입점 계약·서비스 기준표 (계약 링크 partner.html) ─────────────
     // 쓰기는 서버(submitPartnerStandard)만 — 계약 동의를 확인하고 저장. 본사는 읽고 반영 표시만.
+    // 업체별 정산 메모(계약 조건) — 본사만 읽는다. 쓰기는 서버(adminUpsertCompany)만.
+    match /companyHqPrivate/{companyId} {
+      allow read: if isPlatformAdmin();
+      allow write: if false;
+    }
+
     match /partnerOnboarding/{contractId} {
       allow get, list: if isPlatformAdmin();
       allow update: if isPlatformAdmin()

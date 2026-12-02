@@ -1,4 +1,5 @@
 import * as admin from 'firebase-admin';
+import { extractSettlementMemo, moveLegacySettlementMemo, writeSettlementMemo } from './settlementMemo';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { assertPlatformAdmin } from './assertPlatformAdmin';
 import {
@@ -165,6 +166,7 @@ export const adminUpsertCompany = onCall(
         patch.hqListOrder = order;
       }
       const password = extractPassword(patch);
+      const settlementMemo = extractSettlementMemo(patch);
       const snap = await ref.get();
       if (!snap.exists) {
         throw new HttpsError('not-found', `companies/${companyId} 문서가 없습니다.`);
@@ -173,6 +175,12 @@ export const adminUpsertCompany = onCall(
       if (password) {
         await writeCompanyLoginPassword(companyId, password);
       }
+      // 정산 메모는 본사 전용 문서로 — 공개 업체 문서에는 남기지 않는다
+      if (settlementMemo !== null) {
+        await writeSettlementMemo(companyId, settlementMemo, actor);
+      } else {
+        await moveLegacySettlementMemo(companyId, snap.data(), actor);
+      }
 
       // FieldValue.delete() 는 omitUndefinedDeep 에 넣으면 센티널이 깨짐
       const cleanPatch = omitUndefinedDeep(patch);
@@ -180,6 +188,7 @@ export const adminUpsertCompany = onCall(
         {
           ...cleanPatch,
           password: admin.firestore.FieldValue.delete(),
+          settlementMemo: admin.firestore.FieldValue.delete(),
           updatedAt: now,
           updatedBy: actor,
         },
@@ -207,6 +216,7 @@ export const adminUpsertCompany = onCall(
 
     const isPrimary = document.isOperatorPrimary !== false;
     const password = extractPassword(document);
+    const settlementMemo = extractSettlementMemo(document);
 
     if (isPrimary) {
       if (!password) {
@@ -251,6 +261,9 @@ export const adminUpsertCompany = onCall(
 
     await ref.set(payload);
     await stripPasswordFromCompanyDoc(companyId);
+    if (settlementMemo) {
+      await writeSettlementMemo(companyId, settlementMemo, actor);
+    }
 
     return { ok: true as const, companyId, mode };
   }

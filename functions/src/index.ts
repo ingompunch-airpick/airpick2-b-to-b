@@ -28,6 +28,7 @@ export {
 } from './payments/functions';
 import { runFlightDelayCheck } from './flightDelay/checkFlightDelays';
 import { adminUpsertCompany } from './admin/upsertCompany';
+import { adminMoveSettlementMemos } from './admin/settlementMemo';
 import { adminSetCompanyStatus } from './admin/setCompanyStatus';
 import { adminDeleteCompany } from './admin/deleteCompany';
 import { adminRenameCompany } from './admin/renameCompany';
@@ -65,6 +66,7 @@ export {
   onCompanySheet,
   onCompanySync,
   adminUpsertCompany,
+  adminMoveSettlementMemos,
   adminSetCompanyStatus,
   adminDeleteCompany,
   adminRenameCompany,

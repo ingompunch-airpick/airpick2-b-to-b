@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { moveLegacySettlementMemosOnce, subscribeSettlementMemos } from '../lib/hqPrivateFirestore';
 import { rereadBusinessRegistrations } from '../lib/documentImportApi';
 import { useReservationRange, monthRange } from '../contexts/ReservationRangeContext';
 import { createPortal } from 'react-dom';
@@ -130,6 +131,14 @@ export default function AdminDashboard({
     const [mf, mt] = monthRange(getKSTMonthOnlyString(), 0);
     useReservationRange(mf, mt);
   }
+  /** 정산 메모는 본사 전용 문서에서 읽는다 (공개 업체 문서에 두지 않음) */
+  const [hqMemos, setHqMemos] = useState<Record<string, string>>({});
+  useEffect(() => {
+    moveLegacySettlementMemosOnce();
+    return subscribeSettlementMemos(setHqMemos);
+  }, []);
+  const memoOf = (p: PartnerCompany) => hqMemos[p.companyId] ?? p.settlementMemo ?? '';
+
   /** 「입점 신청 → 새 업체로 등록」에서 넘어온 값 (계약·기준표) */
   const [prefill, setPrefill] = useState(() => peekRegisterPrefill());
   const [activeTab, setActiveTab] = useState<'create' | 'partners'>(() =>
@@ -394,7 +403,7 @@ export default function AdminDashboard({
     setEditRep(p.representative);
     setEditPhone(p.phone);
     setEditPassword(p.password || '');
-    setEditMemo(p.settlementMemo || '');
+    setEditMemo(memoOf(p));
     const company = companies.find((c) => c.id === p.companyId);
     setEditBiz({
       number: company?.businessRegistration?.number || '',
@@ -1054,7 +1063,7 @@ export default function AdminDashboard({
                             대표: {p.representative} • {p.phone}
                           </div>
                           <div className="text-[13px] bg-neutral-900 border border-neutral-800 p-1 rounded-lg mt-1 text-zinc-500 font-mono inline-block">
-                            정산: {p.settlementMemo}
+                            정산: {memoOf(p)}
                           </div>
                         </td>
                         <td className="py-3 px-2 align-middle text-center">

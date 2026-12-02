@@ -88,3 +88,8 @@ export async function adminRenameCompany(input: {
 }): Promise<{ ok: true; companyId: string }> {
   return callAdmin('adminRenameCompany', input);
 }
+
+/** 공개 업체 문서에 남은 예전 정산 메모를 본사 전용 문서로 옮긴다 (여러 번 불러도 같음) */
+export async function adminMoveSettlementMemos(): Promise<{ ok: true; moved: number }> {
+  return callAdmin('adminMoveSettlementMemos', {});
+}
