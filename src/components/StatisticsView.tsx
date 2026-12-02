@@ -971,22 +971,16 @@ export default function StatisticsView({
   const todaySalesRows = activeReservations.filter((r) => salesOnDay(r, todayStr));
   const realTodaySales = todaySalesRows.reduce((sum, r) => sum + (r.totalPrice || 0), 0);
 
-  // 오늘 매출 나눠 보기 — 받은 수단별 · 에어픽 결제 · 미납
-  const todayBreakdown = (() => {
-    const out = { card: 0, account: 0, cash: 0, online: 0, paidOther: 0, unpaid: 0, unpaidCount: 0 };
-    for (const r of todaySalesRows) {
-      const won = Math.max(0, r.totalPrice || 0);
-      if (isOnlinePaid(r)) out.online += won;
-      else if (isReservationUnpaid(r)) {
-        out.unpaid += won;
-        out.unpaidCount += 1;
-      } else if (r.paymentMethod === 'card') out.card += won;
-      else if (r.paymentMethod === 'account') out.account += won;
-      else if (r.paymentMethod === 'cash') out.cash += won;
-      else out.paidOther += won;
-    }
-    return out;
-  })();
+  // 수납 확인 — 이번 달 출고(반납)까지 끝났는데 돈 받은 기록이 없는 예약.
+  // 입고만 한 손님은 대부분 찾을 때 내므로 미납이 정상이라 세지 않는다 (대표 2026-12-03)
+  const uncollectedRows = activeReservations.filter(
+    (r) =>
+      r.status === 'completed_out' &&
+      !isOnlinePaid(r) &&
+      isReservationUnpaid(r) &&
+      reservationExitInMonthThrough(r, currentMonthPrefix, todayStr)
+  );
+  const uncollectedWon = uncollectedRows.reduce((sum, r) => sum + Math.max(0, r.totalPrice || 0), 0);
 
   const realMonthSales = activeReservations
     .filter(salesInMonthThrough)
@@ -1262,46 +1256,6 @@ export default function StatisticsView({
                     ))}
                   </div>
 
-                  {period === 'today' && todaySales > 0 ? (
-                    <div className="mt-auto pt-3 border-t border-neutral-800/60 space-y-1 text-[13px] font-bold">
-                      {todayBreakdown.unpaidCount > 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCrmUnpaidOnly(true);
-                            setCrmSearch('');
-                            setCrmDate(todayStr);
-                            window.setTimeout(() => {
-                              document.getElementById('stats-crm')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                            }, 0);
-                          }}
-                          className="w-full flex items-center justify-between text-rose-300 hover:text-rose-200"
-                        >
-                          <span>미납 {todayBreakdown.unpaidCount}건</span>
-                          <span className="font-mono">
-                            {todayBreakdown.unpaid.toLocaleString()} ›
-                          </span>
-                        </button>
-                      ) : null}
-                      {(
-                        [
-                          ['카드', todayBreakdown.card],
-                          ['계좌', todayBreakdown.account],
-                          ['현금', todayBreakdown.cash],
-                          ['완납', todayBreakdown.paidOther],
-                          ['에어픽 결제', todayBreakdown.online],
-                        ] as const
-                      )
-                        .filter(([, won]) => won > 0)
-                        .map(([label, won]) => (
-                          <div key={label} className="flex items-center justify-between text-zinc-500">
-                            <span>{label}</span>
-                            <span className="font-mono">{won.toLocaleString()}</span>
-                          </div>
-                        ))}
-                    </div>
-                  ) : null}
-
                   {period === 'month' && partnerMix && partnerMix.newCustomers + partnerMix.returningCustomers > 0 ? (
                     <p className="mt-auto pt-3 border-t border-neutral-800/60 text-[13px] font-bold text-zinc-400">
                       신규 <span className="text-sky-300 font-mono">{partnerMix.newCustomers}</span>
@@ -1342,10 +1296,8 @@ export default function StatisticsView({
           if (q) {
             return activeRes.filter((r) => reservationMatchesKeyword(r, q));
           }
-          // 매출 카드 「미납」에서 들어옴 — 오늘 매출에 잡힌 예약 중 미납만
-          if (crmUnpaidOnly && crmDate === todayStr) {
-            return todaySalesRows.filter((r) => !isOnlinePaid(r) && isReservationUnpaid(r));
-          }
+          // 「수납 확인」을 누르면 — 출고했는데 돈 기록이 없는 이번 달 예약만
+          if (crmUnpaidOnly) return uncollectedRows;
           return activeRes.filter(r => {
             if (crmTab === 'today_reserve') return isTodayReserveRow(r, crmDate);
             if (crmTab === 'today_parked') {
@@ -1369,13 +1321,26 @@ export default function StatisticsView({
             <h3 className="px-0.5 text-[13px] text-zinc-400 font-black tracking-wider flex items-center gap-1.5">
               <ClipboardList size={13} className="text-amber-500" />
               주차접수 현황
-              {crmUnpaidOnly && crmDate === todayStr ? (
+              {crmUnpaidOnly ? (
                 <button
                   type="button"
                   onClick={() => setCrmUnpaidOnly(false)}
                   className="ml-auto rounded-lg border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-[12px] text-rose-300"
                 >
-                  오늘 미납만 보는 중 · 해제
+                  수납 확인 목록 보는 중 · 해제
+                </button>
+              ) : uncollectedRows.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCrmUnpaidOnly(true);
+                    setCrmSearch('');
+                  }}
+                  className="ml-auto rounded-lg border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-[12px] text-rose-300 hover:bg-rose-500/20"
+                  title="출고(반납)했는데 돈 받은 기록이 없는 이번 달 예약"
+                >
+                  ⚠ 수납 확인 {uncollectedRows.length}건{' '}
+                  <span className="font-mono">{uncollectedWon.toLocaleString()}</span> ›
                 </button>
               ) : null}
             </h3>
@@ -1412,7 +1377,7 @@ export default function StatisticsView({
                   type="button"
                   onClick={() => { setCrmTab(key); setCrmSearch(''); setCrmUnpaidOnly(false); }}
                   className={`py-2 rounded-lg text-[13px] font-bold transition-all flex flex-col items-center gap-0.5 leading-tight ${
-                    crmTab === key && !crmSearch && !(crmUnpaidOnly && crmDate === todayStr) ? color + ' shadow-sm' : 'text-zinc-400 hover:text-white hover:bg-neutral-800/40'
+                    crmTab === key && !crmSearch && !crmUnpaidOnly ? color + ' shadow-sm' : 'text-zinc-400 hover:text-white hover:bg-neutral-800/40'
                   }`}
                 >
                   <span>{label}</span>
@@ -1489,8 +1454,8 @@ export default function StatisticsView({
                 {(() => {
                   const label = crmSearch.trim()
                     ? '검색 결과'
-                    : crmUnpaidOnly && crmDate === todayStr
-                      ? '오늘 미납'
+                    : crmUnpaidOnly
+                      ? '수납 확인'
                       : crmTab === 'today_reserve'
                       ? '당일 예약'
                       : crmTab === 'today_parked'
