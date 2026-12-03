@@ -53,10 +53,8 @@ export default function ScratchModal({
   getKSTDateTimeString,
   companies = [],
 }: ScratchModalProps) {
-  /** 입고 사진 최소 장수 — 0장 입고는 사고 대응 불가 */
-  const MIN_CHECKIN_PHOTOS = 1;
-  /** 이보다 적으면 입고 전 확인 (전·후·좌·우 등) */
-  const RECOMMENDED_CHECKIN_PHOTOS = 4;
+  /** 입고 사진 최소 장수 — 계약서 제6조②: 주차장에 세운 차 + 차 키 (각 1장 이상). 계기판·외관은 권장(노출 순서 반영) */
+  const MIN_CHECKIN_PHOTOS = 2;
 
   const [uploadedPhotos, setUploadedPhotos] = useState<string[]>([]);
   const [paymentChoice, setPaymentChoice] = useState<PaymentPick>('unpaid');
@@ -449,18 +447,16 @@ export default function ScratchModal({
                   'text-center text-[13px] font-bold',
                   uploadedPhotos.length === 0
                     ? 'text-rose-400'
-                    : uploadedPhotos.length < RECOMMENDED_CHECKIN_PHOTOS
+                    : uploadedPhotos.length < MIN_CHECKIN_PHOTOS
                       ? 'text-amber-400'
                       : 'text-emerald-400'
                 )}
               >
                 {uploadedPhotos.length === 0
-                  ? '사진 없음 — 촬영 후 입고하세요'
-                  : `촬영 ${uploadedPhotos.length}장${
-                      uploadedPhotos.length < RECOMMENDED_CHECKIN_PHOTOS
-                        ? ` · ${RECOMMENDED_CHECKIN_PHOTOS}장 이상 권장`
-                        : ''
-                    }`}
+                  ? '꼭 찍을 것: 주차장에 세운 차 · 차 키'
+                  : uploadedPhotos.length < MIN_CHECKIN_PHOTOS
+                    ? `촬영 ${uploadedPhotos.length}장 · 주차장에 세운 차와 차 키, 2장은 꼭`
+                    : `촬영 ${uploadedPhotos.length}장 · 계기판·외관 사진도 있으면 좋아요`}
               </p>
               <div className="flex gap-2.5">
               <button 
@@ -482,18 +478,9 @@ export default function ScratchModal({
 
                   if (uploadedPhotos.length < MIN_CHECKIN_PHOTOS) {
                     alert(
-                      '차량 사진이 없습니다.\n사고·클레임 대비를 위해 사진을 찍은 뒤 입고해 주세요.'
+                      '주차장에 세운 차 사진과 차 키 사진, 2장은 꼭 찍어 주세요.\n사고·분쟁 때 이 사진으로 확인합니다.'
                     );
                     return;
-                  }
-
-                  if (uploadedPhotos.length < RECOMMENDED_CHECKIN_PHOTOS) {
-                    const ok = window.confirm(
-                      `지금 ${uploadedPhotos.length}장만 있습니다.\n` +
-                        `보통 전·후·좌·우 등 ${RECOMMENDED_CHECKIN_PHOTOS}장 이상 촬영합니다.\n\n` +
-                        `이대로 입고할까요? (취소하면 사진을 더 추가할 수 있습니다)`
-                    );
-                    if (!ok) return;
                   }
 
                   const hasLotChoices = parkingTypeChoices.some((c) => c.kind === 'lot');
