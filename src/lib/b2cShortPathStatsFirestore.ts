@@ -94,6 +94,50 @@ export function sumB2cShortPathVisits(
   return { pageViews, bySource, byNQuery, byDevice };
 }
 
+/** 예약 창 단계 — 날짜별 (Functions recordVisit 이 씀, 11/30부터) */
+export type B2cFunnelDayStat = {
+  date: string;
+  /** open · invalid · confirm · done · fail */
+  steps: Record<string, number>;
+  bySource: Record<string, Record<string, number>>;
+  /** 틀린 칸 이름 → 수 */
+  invalid: Record<string, number>;
+  /** 자동 입력(에이전트·로봇)으로 보이는 단계 수 */
+  auto: Record<string, number>;
+};
+
+export async function fetchB2cFunnelDays(
+  todayYmd = getKSTDateOnlyString()
+): Promise<B2cFunnelDayStat[]> {
+  await ensurePlatformAdminAuth();
+  const start = shiftYmd(todayYmd, -62);
+  const snap = await getDocs(
+    query(
+      collection(db, 'b2cShortPathStats', 'airpick', 'funnel'),
+      where(documentId(), '>=', start),
+      where(documentId(), '<=', todayYmd)
+    )
+  );
+  return snap.docs.map((item) => {
+    const data = item.data() as Record<string, unknown>;
+    const bySource: Record<string, Record<string, number>> = {};
+    const raw = data.bySource;
+    if (raw && typeof raw === 'object') {
+      for (const [source, steps] of Object.entries(raw as Record<string, unknown>)) {
+        const counts = sourcesFromUnknown(steps);
+        if (Object.keys(counts).length) bySource[source] = counts;
+      }
+    }
+    return {
+      date: item.id,
+      steps: sourcesFromUnknown(data.steps),
+      bySource,
+      invalid: sourcesFromUnknown(data.invalid),
+      auto: sourcesFromUnknown(data.auto),
+    };
+  });
+}
+
 /** 처음 들어온 페이지 — 날짜별 { 경로 이름: { 페이지 키: 수 } } (Functions recordVisit 이 씀) */
 export type B2cLandingDayStat = {
   date: string;

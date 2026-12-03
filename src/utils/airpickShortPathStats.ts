@@ -362,6 +362,86 @@ export function aggregateLandingPages(
 }
 
 
+/** 예약 창에서 틀린 칸 — B2C bookingFormCheck 키 */
+const FUNNEL_FIELD_LABELS: Record<string, string> = {
+  name: '이름',
+  tel: '휴대전화',
+  departure_airline: '출국 항공사',
+  departure_flight: '가는 편명',
+  return_airline: '귀국 항공사',
+  return_flight: '오는 편명',
+  car_number: '차량번호',
+  car_model: '차량 모델',
+};
+
+export type FunnelSteps = { open: number; invalid: number; confirm: number; done: number; fail: number };
+
+export type BookingFunnelSummary = {
+  fromYmd: string;
+  toYmd: string;
+  steps: FunnelSteps;
+  /** 자동 입력(에이전트·로봇)으로 보이는 것 — 위 수에 포함됨 */
+  auto: FunnelSteps;
+  rows: ({ source: string; label: string } & FunnelSteps)[];
+  invalidFields: { key: string; label: string; count: number }[];
+};
+
+function emptySteps(): FunnelSteps {
+  return { open: 0, invalid: 0, confirm: 0, done: 0, fail: 0 };
+}
+
+function addSteps(into: FunnelSteps, raw: Record<string, number>) {
+  for (const k of Object.keys(into) as (keyof FunnelSteps)[]) into[k] += Number(raw[k]) || 0;
+}
+
+/**
+ * 예약 창 단계 합계 — 열기 → (칸 오류) → 확인 → 완료 / 실패.
+ * 같은 탭에서 같은 업체 단계는 한 번만 센다(B2C bookingFunnel). 업체 여러 곳 창을 열면 열기는 그만큼.
+ */
+export function aggregateBookingFunnel(opts: {
+  period: ShortPathPeriod;
+  monthPrefix: string;
+  todayYmd?: string;
+  fromYmd?: string;
+  funnelDays: {
+    date: string;
+    steps: Record<string, number>;
+    bySource: Record<string, Record<string, number>>;
+    invalid: Record<string, number>;
+    auto: Record<string, number>;
+  }[];
+  maxRows?: number;
+}): BookingFunnelSummary {
+  const todayYmd = opts.todayYmd || getKSTDateOnlyString();
+  const { fromYmd, toYmd } = shortPathRange(opts.period, opts.monthPrefix, todayYmd, opts.fromYmd);
+  const steps = emptySteps();
+  const auto = emptySteps();
+  const bySource = new Map<string, FunnelSteps>();
+  const invalid = new Map<string, number>();
+  for (const day of opts.funnelDays) {
+    if (day.date < fromYmd || day.date > toYmd) continue;
+    addSteps(steps, day.steps);
+    addSteps(auto, day.auto);
+    for (const [rawSource, raw] of Object.entries(day.bySource)) {
+      const source = canonicalShortPathSource(rawSource);
+      let row = bySource.get(source);
+      if (!row) bySource.set(source, (row = emptySteps()));
+      addSteps(row, raw);
+    }
+    for (const [key, n] of Object.entries(day.invalid)) invalid.set(key, (invalid.get(key) || 0) + (Number(n) || 0));
+  }
+  const rows = [...bySource.entries()]
+    .map(([source, c]) => ({ source, label: shortPathLabel(source), ...c }))
+    .filter((r) => r.open > 0 || r.done > 0)
+    .sort((a, b) => b.open - a.open || b.done - a.done || a.source.localeCompare(b.source))
+    .slice(0, opts.maxRows ?? 10);
+  const invalidFields = [...invalid.entries()]
+    .filter(([, n]) => n > 0)
+    .map(([key, count]) => ({ key, label: FUNNEL_FIELD_LABELS[key] || key, count }))
+    .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+  return { fromYmd, toYmd, steps, auto, rows, invalidFields };
+}
+
 export type DeviceSplitRow = {
   device: 'mobile' | 'pc';
   label: string;

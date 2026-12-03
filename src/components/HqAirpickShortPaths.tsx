@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Reservation } from '../types';
 import {
   aggregateAirpickShortPaths,
+  aggregateBookingFunnel,
   aggregateDeviceSplit,
   aggregateLandingPages,
   aggregatePowerLinkQueries,
@@ -9,9 +10,11 @@ import {
 } from '../utils/airpickShortPathStats';
 import { getKSTDateOnlyString } from '../utils/kstDate';
 import {
+  fetchB2cFunnelDays,
   fetchB2cLandingDays,
   fetchB2cShortPathDays,
   sumB2cShortPathVisits,
+  type B2cFunnelDayStat,
   type B2cLandingDayStat,
   type B2cShortPathDayStat,
 } from '../lib/b2cShortPathStatsFirestore';
@@ -50,6 +53,7 @@ export default function HqAirpickShortPaths({
   const startYmd = range?.fromYmd;
   const [visitDays, setVisitDays] = useState<B2cShortPathDayStat[] | null>(null);
   const [landingDays, setLandingDays] = useState<B2cLandingDayStat[]>([]);
+  const [funnelDays, setFunnelDays] = useState<B2cFunnelDayStat[] | null>(null);
   const [openLanding, setOpenLanding] = useState<string | null>(null);
 
   useEffect(() => {
@@ -68,6 +72,13 @@ export default function HqAirpickShortPaths({
       })
       .catch(() => {
         if (!cancelled) setLandingDays([]);
+      });
+    fetchB2cFunnelDays(todayYmd)
+      .then((rows) => {
+        if (!cancelled) setFunnelDays(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setFunnelDays([]);
       });
     return () => {
       cancelled = true;
@@ -104,6 +115,18 @@ export default function HqAirpickShortPaths({
         visitByDevice: visitSum.byDevice,
       }),
     [reservations, period, monthPrefix, endYmd, startYmd, visitSum]
+  );
+
+  const funnel = useMemo(
+    () =>
+      aggregateBookingFunnel({
+        period,
+        monthPrefix,
+        todayYmd: endYmd,
+        fromYmd: startYmd,
+        funnelDays: funnelDays || [],
+      }),
+    [period, monthPrefix, endYmd, startYmd, funnelDays]
   );
 
   const powerLinkRows = useMemo(
@@ -208,6 +231,76 @@ export default function HqAirpickShortPaths({
             기기 기록 전 예약 {deviceSplit.bookingsWithoutDevice}건은 빠져 있어요 (12/3부터 기록)
           </p>
         ) : null}
+      </div>
+
+      {/* 예약 창 단계 — 어디서 멈추는지 */}
+      <div className="rounded-xl bg-neutral-900/80 border border-neutral-800 px-3 py-2.5 space-y-2">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[13px] text-zinc-400 font-black">예약 창 단계</span>
+          <span className="text-[12px] text-zinc-600 font-bold">11/30부터 기록</span>
+        </div>
+        {funnelDays === null ? (
+          <p className="text-[13px] text-zinc-600 font-bold">불러오는 중…</p>
+        ) : funnel.steps.open === 0 ? (
+          <p className="text-[13px] text-zinc-600 font-bold">이 기간엔 기록이 없어요.</p>
+        ) : (
+          <>
+            <div className="grid grid-cols-3 gap-1.5 text-center">
+              {(
+                [
+                  ['창 열기', funnel.steps.open, null],
+                  ['입력 끝(확인)', funnel.steps.confirm, funnel.steps.open],
+                  ['예약 완료', funnel.steps.done, funnel.steps.confirm],
+                ] as const
+              ).map(([label, n, base]) => (
+                <div key={label} className="rounded-lg bg-neutral-950/60 px-2 py-1.5">
+                  <span className="block text-[12px] text-zinc-500 font-bold">{label}</span>
+                  <span className="block text-lg font-black font-mono text-zinc-100">{n}</span>
+                  <span className="block text-[12px] font-mono font-bold text-emerald-300/90">
+                    {base ? `앞 단계의 ${base > 0 ? ((n / base) * 100).toFixed(0) : 0}%` : '\u00a0'}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <p className="text-[12px] text-zinc-500 font-bold leading-relaxed">
+              창 연 사람 중 완료 {((funnel.steps.done / funnel.steps.open) * 100).toFixed(1)}% · 칸 오류{' '}
+              {funnel.steps.invalid} · 접수 실패 {funnel.steps.fail}
+              {funnel.auto.open > 0 ? ` · 자동 입력(에이전트 등) 열기 ${funnel.auto.open}` : ''}
+            </p>
+            {funnel.invalidFields.length > 0 ? (
+              <p className="text-[12px] text-zinc-400 font-bold leading-relaxed">
+                <span className="text-zinc-500">막힌 칸 </span>
+                {funnel.invalidFields
+                  .slice(0, 6)
+                  .map((f) => `${f.label} ${f.count}`)
+                  .join(' · ')}
+              </p>
+            ) : null}
+            {funnel.rows.length > 0 ? (
+              <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-x-3 gap-y-1 items-baseline text-[13px] pt-1 border-t border-neutral-800">
+                <span className="text-zinc-600 font-bold">경로</span>
+                <span className="text-zinc-600 font-bold text-right w-9">열기</span>
+                <span className="text-zinc-600 font-bold text-right w-9">확인</span>
+                <span className="text-zinc-600 font-bold text-right w-9">완료</span>
+                <span className="text-zinc-600 font-bold text-right w-12">완료율</span>
+                {funnel.rows.map((row) => (
+                  <div key={row.source} className="contents">
+                    <span className="text-zinc-200 font-black truncate min-w-0">{row.label}</span>
+                    <span className="text-zinc-300 font-mono font-black text-right w-9">{row.open}</span>
+                    <span className="text-zinc-300 font-mono font-black text-right w-9">{row.confirm}</span>
+                    <span className="text-fuchsia-300 font-mono font-black text-right w-9">{row.done}</span>
+                    <span className="text-emerald-300 font-mono font-black text-right w-12">
+                      {row.open > 0 ? `${((row.done / row.open) * 100).toFixed(0)}%` : '—'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            <p className="text-[12px] text-zinc-600 font-bold leading-relaxed">
+              같은 탭에서 같은 업체 창은 한 번만 셉니다. 업체 여러 곳 창을 열면 열기는 그만큼 늘어요.
+            </p>
+          </>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-2">
