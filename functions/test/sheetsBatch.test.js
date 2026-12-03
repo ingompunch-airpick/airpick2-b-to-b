@@ -117,6 +117,56 @@ test('planTab: 고치기·추가·중복 지우기', () => {
   assert.equal(plan.headerFix, false);
 });
 
+test('예약번호(AP-…): 주인 예약만 A열에 쓰고, 예전 문서 id 줄을 찾아 고침', () => {
+  const { bookingNoOwner, validBookingNo, buildReservationSheetRow } = require('../lib/sheets/reservationRow.js');
+  assert.equal(validBookingNo({ bookingNo: 'AP-1203-K7PQ' }), 'AP-1203-K7PQ');
+  assert.equal(validBookingNo({ bookingNo: 'AP-1203-K0PQ' }), ''); // 0은 안 쓰는 글자
+  assert.equal(validBookingNo({}), '');
+  // 먼저 만든 예약이 주인 — 나중 예약은 id가 작아도 못 앞섬
+  assert.equal(bookingNoOwner([{ id: 'res_9', createdMs: 100 }, { id: 'res_1', createdMs: 200 }]), 'res_9');
+  assert.equal(bookingNoOwner([{ id: 'res_b', createdMs: 100 }, { id: 'res_a', createdMs: 100 }]), 'res_a');
+
+  const data = { bookingNo: 'AP-1203-K7PQ', status: 'pending', createdBy: 'airpick-b2c' };
+  assert.equal(buildReservationSheetRow('res_1', data, { bookingNoKey: true })[0], 'AP-1203-K7PQ');
+  assert.equal(buildReservationSheetRow('res_2', data, { bookingNoKey: false })[0], 'res_2');
+  assert.equal(buildReservationSheetRow('res_3', { status: 'pending' }, { bookingNoKey: true })[0], 'res_3');
+
+  // 예전 줄(res_1)과 이미 바뀐 줄(AP-…)이 둘 다 있으면 위 줄을 고치고 아래는 지움
+  let plan = planTab({
+    tab: '에어픽',
+    isNew: false,
+    columnA: [['예약ID'], ['res_1'], ['B'], ['AP-1203-K7PQ']],
+    headerRow: HEADERS,
+    upserts: new Map([['res_1', row('AP-1203-K7PQ', 'new')]]),
+  });
+  assert.deepEqual(plan.updates.map((u) => u.row), [2]);
+  assert.equal(plan.updates[0].values[0], 'AP-1203-K7PQ');
+  assert.equal(plan.appends.length, 0);
+  assert.deepEqual(plan.deleteRows, [4]);
+
+  // 번호가 겹친 나중 예약(res_2)은 자기 id로만 찾음 → 주인 줄(AP-…)을 건드리지 않고 새 줄 추가
+  plan = planTab({
+    tab: '에어픽',
+    isNew: false,
+    columnA: [['예약ID'], ['AP-1203-K7PQ']],
+    headerRow: HEADERS,
+    upserts: new Map([['res_2', row('res_2', 'new')]]),
+  });
+  assert.equal(plan.updates.length, 0);
+  assert.equal(plan.appends.length, 1);
+  assert.deepEqual(plan.deleteRows, []);
+
+  // 탭을 옮긴 예약: 예전 탭에선 문서 id·예약번호 어느 쪽 줄이든 지움
+  plan = planTab({
+    tab: '와와',
+    isNew: false,
+    columnA: [['예약ID'], ['AP-1203-K7PQ'], ['B']],
+    headerRow: HEADERS,
+    removals: new Set(['res_1', 'AP-1203-K7PQ']),
+  });
+  assert.deepEqual(plan.deleteRows, [2]);
+});
+
 test('기존 탭: 예약 50건이 바뀌어도 시트 API 5회 이하', async () => {
   const existing = [HEADERS, ...Array.from({ length: 40 }, (_, i) => row(`R${i}`, 'old')), row('R3', 'dup')];
   const { api, tabs, calls } = fakeSheets({ 와와: existing });

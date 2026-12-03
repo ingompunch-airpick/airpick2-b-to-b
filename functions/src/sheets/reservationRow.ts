@@ -17,7 +17,29 @@ function formatSheetPhone(phone: unknown): string {
 
 export type SheetRowExtras = {
   visitCount?: number | null;
+  /**
+   * true면 A열(예약ID)에 손님용 예약번호(AP-…)를 쓴다.
+   * 같은 번호를 가진 예약 중 가장 먼저 만든 예약만 true (bookingNoOwner) — 번호가 겹쳐도 남의 줄을 덮지 않게.
+   */
+  bookingNoKey?: boolean;
 };
+
+const BOOKING_NO_RE = /^AP-\d{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/;
+
+/** 형식에 맞는 손님용 예약번호(AP-MMDD-XXXX). 없거나 형식이 아니면 '' */
+export function validBookingNo(data: Record<string, unknown>): string {
+  const no = typeof data.bookingNo === 'string' ? data.bookingNo.trim() : '';
+  return BOOKING_NO_RE.test(no) ? no : '';
+}
+
+/**
+ * 같은 예약번호를 가진 예약들 중 A열에 그 번호를 쓸 「주인」 — 가장 먼저 만든 문서(같으면 id 순).
+ * 나중에 생긴 예약은 절대 앞설 수 없어 주인이 바뀌지 않는다.
+ */
+export function bookingNoOwner(docs: { id: string; createdMs: number }[]): string {
+  const sorted = [...docs].sort((a, b) => a.createdMs - b.createdMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return sorted[0]?.id || '';
+}
 
 function statusLabel(status: unknown): string {
   switch (status) {
@@ -116,7 +138,7 @@ export function buildReservationSheetRow(
       : '-';
 
   const row: Record<(typeof SHEET_HEADERS)[number], string> = {
-    예약ID: reservationId,
+    예약ID: (extras?.bookingNoKey && validBookingNo(data)) || reservationId,
     상태: statusLabel(data.status),
     유입: bookingSourceLabel(source),
     업체ID: str(data.companyId, ''),

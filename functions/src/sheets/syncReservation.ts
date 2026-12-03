@@ -9,7 +9,7 @@ import {
 } from './constants';
 import { resolveBookingSource } from './bookingSource';
 import { ledgerTargetForReservation } from './companyLedger';
-import { buildReservationSheetRow } from './reservationRow';
+import { bookingNoOwner, buildReservationSheetRow, validBookingNo } from './reservationRow';
 import { isWawaSheetCompany, resolveSheetTabName } from './tabName';
 
 export interface SheetsArchiveConfig {
@@ -167,12 +167,47 @@ function quoteTab(tabName: string): string {
   return `'${tabName.replace(/'/g, "''")}'`;
 }
 
-/** A열(예약ID)에서 해당 예약 행 번호들 (1-based, 헤더 제외) */
+/** 이 예약의 줄을 찾을 A열 값들 — 문서 id + 이번에 쓸 A열 값(예약번호 주인이면 AP-…) */
+export function rowKeysOf(reservationId: string, rowValues: string[]): string[] {
+  const key = String(rowValues[0] || '').trim();
+  return key && key !== reservationId ? [reservationId, key] : [reservationId];
+}
+
+/**
+ * A열에 예약번호(AP-…)를 써도 되는지 — 같은 번호를 가진 예약 중 가장 먼저 만든 예약일 때만.
+ * 예약번호는 손님 쪽에서 만들어 겹칠 수 있으므로(연도 없음·중복 확인 못 할 때도 있음) 남의 줄을 덮지 않게 한다.
+ * 조회 실패는 그대로 던진다(다음 차례에 다시) — 문서 id로 바꿔 쓰면 같은 예약 줄이 두 개 생길 수 있어서.
+ */
+export async function bookingNoKeyFor(
+  reservationId: string,
+  data: Record<string, unknown>
+): Promise<boolean> {
+  const no = validBookingNo(data);
+  if (!no) return false;
+  const snap = await admin
+    .firestore()
+    .collection('reservations')
+    .where('bookingNo', '==', no)
+    .limit(20)
+    .get();
+  const docs = snap.docs.map((d) => {
+    const created = d.createTime?.toMillis?.();
+    const fallback = Date.parse(String(d.get('createdAt') || ''));
+    return {
+      id: d.id,
+      createdMs: Number.isFinite(created) ? Number(created) : Number.isFinite(fallback) ? fallback : Number.MAX_SAFE_INTEGER,
+    };
+  });
+  if (!docs.some((d) => d.id === reservationId)) return false;
+  return bookingNoOwner(docs) === reservationId;
+}
+
+/** A열(예약ID)에서 해당 예약 행 번호들 (1-based, 헤더 제외). 문서 id·예약번호 어느 쪽으로 적혀 있어도 찾는다 */
 async function findRowsByReservationId(
   sheets: sheets_v4.Sheets,
   spreadsheetId: string,
   tabName: string,
-  reservationId: string
+  keys: string[]
 ): Promise<number[]> {
   const res = await sheets.spreadsheets.values.get({
     spreadsheetId,
@@ -182,7 +217,7 @@ async function findRowsByReservationId(
   const rows: number[] = [];
   values.forEach((row, idx) => {
     if (idx === 0) return; // header
-    if (String(row[0] || '').trim() === reservationId) {
+    if (keys.includes(String(row[0] || '').trim())) {
       rows.push(idx + 1);
     }
   });
@@ -265,10 +300,11 @@ async function upsertReservationRow(
   rowValues: string[]
 ): Promise<void> {
   const sheetId = await ensureTabWithHeaders(sheets, spreadsheetId, tabName);
-  let matchedRows = await findRowsByReservationId(sheets, spreadsheetId, tabName, reservationId);
+  const keys = rowKeysOf(reservationId, rowValues);
+  let matchedRows = await findRowsByReservationId(sheets, spreadsheetId, tabName, keys);
   if (matchedRows.length === 0) {
     await appendReservationRow(sheets, spreadsheetId, tabName, rowValues);
-    matchedRows = await findRowsByReservationId(sheets, spreadsheetId, tabName, reservationId);
+    matchedRows = await findRowsByReservationId(sheets, spreadsheetId, tabName, keys);
   } else {
     await updateReservationRow(sheets, spreadsheetId, tabName, matchedRows[0], rowValues);
   }
@@ -383,7 +419,9 @@ export async function syncReservationToSheets(
   const { primary, owned } = await resolveReservationSheetTargets(data);
   const { spreadsheetId, tab: tabName } = primary;
   const visitCount = await fetchCustomerVisitCount(data.phone, data.companyId);
-  const rowValues = buildReservationSheetRow(reservationId, data, { visitCount });
+  const bookingNoKey = await bookingNoKeyFor(reservationId, data);
+  const rowValues = buildReservationSheetRow(reservationId, data, { visitCount, bookingNoKey });
+  const rowKeys = rowKeysOf(reservationId, rowValues);
   const sheetId = await ensureTabWithHeaders(sheets, spreadsheetId, tabName);
 
   const existing = data.sheetsArchive as SheetsArchiveMeta | undefined;
@@ -393,7 +431,7 @@ export async function syncReservationToSheets(
     sheets,
     spreadsheetId,
     tabName,
-    reservationId
+    rowKeys
   );
 
   let rowNumber: number;
@@ -410,7 +448,7 @@ export async function syncReservationToSheets(
         sheets,
         spreadsheetId,
         tabName,
-        reservationId
+        rowKeys
       );
       rowNumber = matchedRows[0] || rowNumber;
       await updateReservationRow(sheets, spreadsheetId, tabName, rowNumber, rowValues);
@@ -425,7 +463,7 @@ export async function syncReservationToSheets(
       sheets,
       spreadsheetId,
       tabName,
-      reservationId
+      rowKeys
     );
     if (matchedRows.length > 1) {
       rowNumber = matchedRows[0];
@@ -435,7 +473,7 @@ export async function syncReservationToSheets(
         sheets,
         spreadsheetId,
         tabName,
-        reservationId
+        rowKeys
       );
       rowNumber = matchedRows[0] || rowNumber;
     }
@@ -458,7 +496,7 @@ export async function syncReservationToSheets(
           sheets,
           spreadsheetId,
           previousTab,
-          reservationId
+          rowKeys
         );
         if (oldRows.length > 0) {
           await deleteSheetRows(sheets, spreadsheetId, oldSheetId, oldRows);
@@ -490,7 +528,7 @@ export async function syncReservationToSheets(
           sheets,
           previousFileId,
           previousFileTab,
-          reservationId
+          rowKeys
         );
         if (oldRows.length > 0) {
           await deleteSheetRows(sheets, previousFileId, oldSheetId, oldRows);

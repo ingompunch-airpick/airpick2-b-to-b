@@ -10,9 +10,11 @@ import {
 } from './batchPlan';
 import { buildReservationSheetRow } from './reservationRow';
 import {
+  bookingNoKeyFor,
   createSheetsClient,
   fetchCustomerVisitCount,
   resolveReservationSheetTargets,
+  rowKeysOf,
   shouldSyncReservationToSheets,
   type SheetTarget,
   type SheetsArchiveConfig,
@@ -162,7 +164,8 @@ export async function drainSheetSyncQueue(
     try {
       const { primary, owned } = await resolveReservationSheetTargets(data);
       const visitCount = await fetchCustomerVisitCount(data.phone, data.companyId);
-      const row = buildReservationSheetRow(item.id, data, { visitCount });
+      const bookingNoKey = await bookingNoKeyFor(item.id, data);
+      const row = buildReservationSheetRow(item.id, data, { visitCount, bookingNoKey });
       item.primary = primary;
 
       addUpsert(opsFor(primary.spreadsheetId), primary.tab, item.id, row);
@@ -181,7 +184,9 @@ export async function drainSheetSyncQueue(
           ? { spreadsheetId: String(archived.spreadsheetId), tab: String(archived.tab) }
           : null;
       if (previous && !sameTarget(previous, primary)) {
-        addRemoval(opsFor(previous.spreadsheetId), previous.tab, item.id);
+        for (const key of rowKeysOf(item.id, row)) {
+          addRemoval(opsFor(previous.spreadsheetId), previous.tab, key);
+        }
         item.spreadsheets.add(previous.spreadsheetId);
       }
     } catch (err) {

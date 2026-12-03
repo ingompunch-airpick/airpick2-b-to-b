@@ -12,7 +12,7 @@ export interface SpreadsheetOps {
   spreadsheetId: string;
   /** 탭 → 예약ID → 행 값 (마지막 상태) */
   upserts: Map<string, Map<string, string[]>>;
-  /** 탭 → 지울 예약ID (탭·파일을 옮긴 예약의 예전 행) */
+  /** 탭 → 지울 A열 값(문서 id·예약번호) (탭·파일을 옮긴 예약의 예전 행) */
   removals: Map<string, Set<string>>;
 }
 
@@ -105,18 +105,27 @@ export function planTab(input: {
   const appends: string[][] = [];
   const deleteRows: number[] = [];
 
+  // A열은 예약번호(AP-…, 그 번호의 주인 예약만)이거나 문서 id → 문서 id와 이번에 쓸 A열 값 둘 다로 찾는다
+  const upsertKeys = new Set<string>();
   for (const [id, values] of upserts) {
-    const rows = index.get(id);
-    if (rows && rows.length) {
+    upsertKeys.add(id);
+    if (cell(values[0])) upsertKeys.add(cell(values[0]));
+  }
+  for (const [id, values] of upserts) {
+    const key = cell(values[0]);
+    const rows = [
+      ...new Set([...(index.get(id) || []), ...(key && key !== id ? index.get(key) || [] : [])]),
+    ].sort((a, b) => a - b);
+    if (rows.length) {
       updates.push({ row: rows[0], values });
       deleteRows.push(...rows.slice(1));
     } else {
       appends.push(values);
     }
   }
-  for (const id of removals) {
-    if (upserts.has(id)) continue;
-    deleteRows.push(...(index.get(id) || []));
+  for (const key of removals) {
+    if (upsertKeys.has(key)) continue;
+    deleteRows.push(...(index.get(key) || []));
   }
 
   return {
