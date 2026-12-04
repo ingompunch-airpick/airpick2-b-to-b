@@ -116,6 +116,8 @@ export async function writeCompanyEmployees(
     .set(
       {
         employees: publicEmployees,
+        // Firestore 규칙이 직원 로그인(employeeId claim)이 아직 목록에 있는지 본다
+        employeeIds: publicEmployees.map((e) => e.id),
         updatedAt: new Date().toISOString(),
       },
       { merge: true }

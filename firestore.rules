@@ -31,7 +31,22 @@ service cloud.firestore {
     }
 
     function isPartner() {
-      return partnerCompanyId().size() > 0;
+      return partnerCompanyId().size() > 0 && employeeStillListed();
+    }
+
+    /**
+     * 직원 로그인(employeeId claim)은 대표 업체 문서의 employeeIds 에 아직 있어야 한다.
+     * 직원을 지우면 이미 로그인한 기기도 바로 데이터를 못 읽는다. (마스터 로그인은 해당 없음)
+     * employeeIds 가 아직 없는 예전 문서는 다음 직원 저장 때부터 확인한다.
+     */
+    function employeeStillListed() {
+      return !('employeeId' in request.auth.token)
+        || employeeListedIn(get(/databases/$(database)/documents/companies/$(partnerCompanyId())).data);
+    }
+
+    function employeeListedIn(company) {
+      return !('employeeIds' in company)
+        || request.auth.token.employeeId in company.employeeIds;
     }
 
     /** 와와 별칭 문서 companyId 합산 */
@@ -707,14 +722,24 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // 본사 수수료 정산 — 업체별 청구·입금 확인 기록. 본사 관리자만.
+    // 본사 수수료 정산 — 업체별 월 정산서 기록(정산서 보냄·납부 확인·지급 완료·월 이용료·조정). 본사 관리자만.
     match /hqSettlements/{docId} {
       allow read: if isPlatformAdmin();
       allow create, update: if isPlatformAdmin()
         && docId.size() <= 160
         && request.resource.data.keys().hasOnly([
-          'periodKey', 'companyId', 'billedAt', 'billedWon', 'paidAt', 'paidWon', 'updatedAt', 'updatedBy'
+          'periodKey', 'companyId', 'billedAt', 'billedWon', 'paidAt', 'paidWon',
+          'payoutAt', 'payoutWon', 'otherChargeWon', 'otherChargeMemo', 'adjustWon', 'adjustMemo',
+          'updatedAt', 'updatedBy'
         ])
+        && (!('otherChargeWon' in request.resource.data) || request.resource.data.otherChargeWon == null
+            || (request.resource.data.otherChargeWon is number && request.resource.data.otherChargeWon >= 0))
+        && (!('adjustWon' in request.resource.data) || request.resource.data.adjustWon == null
+            || request.resource.data.adjustWon is number)
+        && (!('otherChargeMemo' in request.resource.data) || request.resource.data.otherChargeMemo == null
+            || (request.resource.data.otherChargeMemo is string && request.resource.data.otherChargeMemo.size() <= 60))
+        && (!('adjustMemo' in request.resource.data) || request.resource.data.adjustMemo == null
+            || (request.resource.data.adjustMemo is string && request.resource.data.adjustMemo.size() <= 60))
         && request.resource.data.periodKey is string
         && request.resource.data.companyId is string
         && docId == request.resource.data.periodKey + '__' + request.resource.data.companyId;

@@ -58,3 +58,25 @@ test('loginId 중복·빈 값은 막는다', () => {
   assert.equal(planEmployeeSave([{ loginId: ' ', password: 'x' }], new Map(), new Map()).ok, false);
   assert.equal(planEmployeeSave('nope', new Map(), new Map()).ok, false);
 });
+
+const { employeeIdsToLogOut } = require('../lib/admin/employeeSavePlan.js');
+
+test('목록에서 빠진 직원과 비밀번호가 바뀐 직원만 로그인을 끊는다', () => {
+  const before = [
+    { id: 'emp_a', password: 'p1' }, // 그대로
+    { id: 'emp_b', password: 'p2' }, // 삭제
+    { id: 'emp_c', password: 'p3' }, // 비밀번호 변경
+    { id: 'emp_d' }, // 비밀번호가 없어 저장에서 빠진 예전 직원
+  ];
+  const after = [
+    { id: 'emp_a', password: 'p1' },
+    { id: 'emp_c', password: 'new' },
+    { id: 'emp_e', password: 'p5' }, // 새 직원
+  ];
+  assert.deepEqual(employeeIdsToLogOut(before, after).sort(), ['emp_b', 'emp_c', 'emp_d']);
+});
+
+test('바뀐 게 없으면 아무도 끊지 않는다', () => {
+  const list = [{ id: 'emp_a', password: 'p1' }];
+  assert.deepEqual(employeeIdsToLogOut(list, list), []);
+});

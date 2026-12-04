@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type FormEvent, type MutableRefObject, type SetStateAction } from 'react';
 import { onAuthStateChanged, signInAnonymously, signOut, type User } from 'firebase/auth';
-import { auth } from '../firebase';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { auth, db } from '../firebase';
 import type { AppView, Company, CompanyInfo } from '../types';
 import { airportRegionLabel } from '../utils/airport';
 import { formatPartnerDisplayName } from '../utils/companyDisplay';
@@ -270,6 +271,69 @@ export function useSession({ companiesRef, setCurrentView }: UseSessionParams) {
       cancelled = true;
     };
   }, [clearSessionLocalStorage, resetSessionState]);
+
+  /** 서버가 로그인을 끊었을 때(직원 삭제·비밀번호 변경) 화면도 로그인 창으로 보낸다 */
+  const forcePartnerLogout = useCallback(
+    async (message: string) => {
+      resetSessionState();
+      clearSessionLocalStorage();
+      try {
+        await signOut(auth);
+      } catch {
+        /* ignore */
+      }
+      try {
+        await signInAnonymously(auth);
+      } catch (anonErr) {
+        console.warn('Anonymous auth after forced logout:', anonErr);
+      }
+      alert(message);
+    },
+    [clearSessionLocalStorage, resetSessionState]
+  );
+
+  /** 업체·직원으로 일하던 중 로그인이 끊기면(토큰 갱신 거절) 로그인 창으로. 직접 로그아웃은 표시를 먼저 지워서 해당 없음 */
+  useEffect(() => {
+    let partnerUid: string | null = null;
+    const unsub = onAuthStateChanged(auth, (u) => {
+      const was = partnerUid;
+      partnerUid = u && !u.isAnonymous && /^(partner_|emp_)/.test(u.uid) ? u.uid : null;
+      if (!was || partnerUid) return;
+      if (!readLoggedInFlag() || localStorage.getItem('local_is_super_admin') === 'true') return;
+      void forcePartnerLogout('로그인이 끝났습니다. 다시 로그인해 주세요.');
+    });
+    return () => unsub();
+  }, [forcePartnerLogout]);
+
+  /** 직원: 업체 직원 목록(employeeIds)에서 빠지면 바로 로그아웃 */
+  useEffect(() => {
+    if (!isEmployee || !currentCompanyId) return;
+    let done = false;
+    const unsub = onSnapshot(
+      doc(db, 'companies', currentCompanyId),
+      (snap) => {
+        const ids = snap.data()?.employeeIds;
+        // employeeIds 가 없는 예전 문서는 다음 직원 저장 때부터 확인한다
+        if (!Array.isArray(ids) || done) return;
+        void (async () => {
+          const token = await auth.currentUser?.getIdTokenResult().catch(() => null);
+          const myId = token?.claims.employeeId;
+          if (typeof myId !== 'string' || !myId || ids.includes(myId) || done) return;
+          done = true;
+          await forcePartnerLogout(
+            '직원 목록에서 빠져 로그아웃되었습니다. 업체 관리자에게 문의해 주세요.'
+          );
+        })();
+      },
+      () => {
+        /* 읽기 실패는 넘어간다 — 데이터 접근은 규칙이 막는다 */
+      }
+    );
+    return () => {
+      done = true;
+      unsub();
+    };
+  }, [isEmployee, currentCompanyId, forcePartnerLogout]);
   const handleCredentialLogin = useCallback(
     async (e: FormEvent) => {
       e.preventDefault();

@@ -72,3 +72,23 @@ export function legacyPasswordsFromPublic(publicEmployees: unknown): Map<string,
   }
   return out;
 }
+
+/**
+ * 저장 전 직원(before)과 저장 후 직원(after)을 비교해 로그인을 끊을 직원 id.
+ * - 목록에서 빠진 직원 (비밀번호가 없어 저장에서 빠진 직원 포함)
+ * - 비밀번호가 바뀐 직원 (예전 비밀번호로 로그인해 둔 기기를 끊는다)
+ */
+export function employeeIdsToLogOut(
+  before: { id: string; password?: string }[],
+  after: { id: string; password: string }[]
+): string[] {
+  const afterById = new Map(after.map((e) => [e.id, e]));
+  const out = new Set<string>();
+  for (const b of before) {
+    if (!b.id) continue;
+    const a = afterById.get(b.id);
+    if (!a) out.add(b.id);
+    else if (b.password && a.password !== b.password) out.add(b.id);
+  }
+  return [...out];
+}

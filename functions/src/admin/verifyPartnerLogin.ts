@@ -11,6 +11,7 @@ import {
   RateLimitedError,
   recordPasswordFailure,
 } from '../api/passwordAttemptLimit';
+import { employeeAuthUid } from './employeeAuth';
 
 function isPlatformAdminToken(request: CallableRequest): boolean {
   const email =
@@ -175,7 +176,7 @@ export const verifyPartnerLogin = onCall(
       }
 
       const customToken = await tryIssueCustomToken({
-        uid: `emp_${cid}_${emp.id}`.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 128),
+        uid: employeeAuthUid(cid, emp.id),
         companyId: cid,
         partnerRole: emp.role,
         employeeId: emp.id,
