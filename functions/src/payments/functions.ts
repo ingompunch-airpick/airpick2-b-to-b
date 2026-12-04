@@ -118,7 +118,7 @@ export const portoneWebhook = onRequest(
   }
 );
 
-/** 5분마다 — 결제 대기 15분 초과 예약 취소(결제됐는데 확인 못 한 건은 확정) */
+/** 5분마다 — 결제 대기 시간 초과 예약 취소(결제됐는데 확인 못 한 건은 확정) */
 export const expireAwaitingPaymentsJob = onSchedule(
   {
     schedule: 'every 5 minutes',

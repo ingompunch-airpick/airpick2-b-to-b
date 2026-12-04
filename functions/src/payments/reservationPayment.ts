@@ -18,7 +18,7 @@ import { enforceParkingCapacityOnCreate } from '../parkingCapacity';
 /**
  * 예약 결제 상태 — reservations/{id}.payment (서버만 쓴다, Rules 로 손님·업체 수정 금지)
  *   status: awaiting(결제 대기) → paid → refunded | partial_refunded
- *           awaiting → expired(15분 초과, 예약 취소)
+ *           awaiting → expired(PAYMENT_HOLD_MINUTES 초과, 예약 취소)
  * 결제 시도: paymentAttempts/{paymentId} = { reservationId, amount } (서버 전용)
  */
 
@@ -109,7 +109,10 @@ export async function preparePayment(
     throw new PaymentError('cancelled', '취소된 예약입니다. 처음부터 다시 예약해 주세요.');
   }
   if (Date.parse(String(payment.holdUntil || '')) <= Date.now()) {
-    throw new PaymentError('expired', '결제 시간(15분)이 지났습니다. 처음부터 다시 예약해 주세요.');
+    throw new PaymentError(
+      'expired',
+      `결제 시간(${PAYMENT_HOLD_MINUTES}분)이 지났습니다. 처음부터 다시 예약해 주세요.`,
+    );
   }
 
   // 이전 결제 시도가 실제로 결제됐으면 새로 받지 않는다
@@ -183,7 +186,7 @@ async function refundWholePayment(paymentId: string, amount: number, reason: str
   );
 }
 
-/** 15분 초과로 취소된 예약에 결제가 늦게 들어오면 — 자리가 남으면 되살린다 */
+/** 결제 대기 시간 초과로 취소된 예약에 결제가 늦게 들어오면 — 자리가 남으면 되살린다 */
 async function tryReviveLatePaid(reservationId: string): Promise<boolean> {
   const snap = await resRef(reservationId).get();
   const data = snap.data();
@@ -358,7 +361,7 @@ export async function refundReservationPayment(
   return { won: refundWon, ratio };
 }
 
-/** 5분마다 — 결제 대기 15분 지난 예약 정리 */
+/** 5분마다 — 결제 대기 시간(PAYMENT_HOLD_MINUTES) 지난 예약 정리 */
 export async function expireAwaitingPayments(apiSecret: string): Promise<{ expired: number; settled: number }> {
   const snap = await db()
     .collection('reservations')

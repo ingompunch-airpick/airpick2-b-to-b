@@ -12,8 +12,11 @@ export const portoneApiSecret = defineSecret('PORTONE_API_SECRET');
 /** 포트원 웹훅 시크릿 */
 export const portoneWebhookSecret = defineSecret('PORTONE_WEBHOOK_SECRET');
 
-/** 결제 대기 — 지나면 자동 취소 (대표 결정 2026-11-27) */
-export const PAYMENT_HOLD_MINUTES = 15;
+/**
+ * 결제 대기 — 지나면 자동 취소.
+ * 대표 결정: 2026-11-27 15분 → 2026-12-04 30분 (지금은 만차가 없어 넉넉히. 연말·설에 마감이 생기면 15분으로 줄인다)
+ */
+export const PAYMENT_HOLD_MINUTES = 30;
 /** 환불: 맡기는 시간 기준 (B2C APP_CONFIG.refund 와 같게) */
 export const FULL_REFUND_HOURS = 24;
 export const LATE_REFUND_RATIO = 0.5;
@@ -36,7 +39,11 @@ export function isPaymentRequired(data: FirebaseFirestore.DocumentData | undefin
   if (!data) return false;
   if (String(data.createdBy || '') !== B2C_SOURCE) return false;
   const mode = currentPaymentMode();
-  if (mode === 'live') return true;
+  // live 에서도 결제를 고른 화면(paymentRequested)만 결제 대기로 잡는다.
+  // 서비스워커가 옛 화면(결제 단계 없음)을 한 번 더 띄운 손님은 결제를 고를 수 없는데,
+  // 그 예약까지 결제 대기로 잡으면 알림이 막힌 채 결제 대기 시간이 지나면 조용히 취소된다.
+  // 옛 화면이 다 바뀐 뒤(2주쯤) 결제 없는 접수를 막을지는 따로 정한다.
+  if (mode === 'live') return data.paymentRequested === true;
   if (mode === 'test') {
     return (
       data.paymentRequested === true &&

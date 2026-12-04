@@ -479,7 +479,7 @@ export function useReservations({
         await appAlert('결제가 환불된 예약이라 되살릴 수 없습니다. 손님이 새로 예약해야 합니다.');
         return;
       }
-      // 결제 시간(15분)이 지나 자동 취소된 에어픽 예약 — 돈을 안 낸 예약이라 되살리면 미결제 예약이 된다
+      // 결제 대기 시간이 지나 자동 취소된 에어픽 예약 — 돈을 안 낸 예약이라 되살리면 미결제 예약이 된다
       if (
         paidTarget?.status === 'cancelled' &&
         nextStatus !== 'cancelled' &&

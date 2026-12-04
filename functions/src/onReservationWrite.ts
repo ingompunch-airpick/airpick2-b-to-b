@@ -131,7 +131,7 @@ export const onReservationSync = onDocumentWritten(
           err: err instanceof Error ? err.message : String(err),
         });
       }
-      // 온라인 결제 예약은 결제 대기(15분)로 잡고, 알림은 결제 확인 뒤에 보낸다
+      // 온라인 결제 예약은 결제 대기(PAYMENT_HOLD_MINUTES)로 잡고, 알림은 결제 확인 뒤에 보낸다
       try {
         afterData = await ensureAwaitingPayment(reservationId, afterData);
       } catch (err) {
