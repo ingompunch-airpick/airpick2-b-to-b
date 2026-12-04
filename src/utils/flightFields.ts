@@ -1,4 +1,5 @@
 /** 홈페이지·레거시 Firestore 필드 → B2B 표준 항공·여행 필드 */
+import { canonicalAirlineName, TRINITY_AIRLINE_NAME } from './icnAirlineHints';
 
 function pickString(source: Record<string, unknown> | undefined, keys: string[]): string {
   if (!source) return '';
@@ -32,11 +33,12 @@ export const AIRLINE_GROUPS: { label: string; names: readonly string[] }[] = [
       '아시아나항공',
       '진에어',
       '제주항공',
-      '티웨이항공',
+      TRINITY_AIRLINE_NAME,
       '에어부산',
       '에어서울',
       '이스타항공',
       '에어프레미아',
+      '파라타항공',
     ],
   },
   {
@@ -77,7 +79,7 @@ export const DEFAULT_AIRLINES = AIRLINE_GROUPS.flatMap((group) => group.names);
 
 /** 공항 조회 항공사명을 목록 이름에 맞춘다. 없으면 조회값을 그대로 둔다. */
 export function matchAirlineName(raw: string): string {
-  const cleaned = normalizeAirlineName(raw).replace(/\s+/g, '');
+  const cleaned = canonicalAirlineName(normalizeAirlineName(raw)).replace(/\s+/g, '');
   if (!cleaned) return '';
   const exact = DEFAULT_AIRLINES.find((name) => name.replace(/\s+/g, '') === cleaned);
   return exact || normalizeAirlineName(raw);
@@ -90,7 +92,7 @@ export function isListedAirline(
   name: string,
   airlines: readonly string[] = DEFAULT_AIRLINES
 ): boolean {
-  const v = name.trim();
+  const v = canonicalAirlineName(name);
   return Boolean(v) && (airlines as readonly string[]).includes(v);
 }
 
@@ -99,7 +101,7 @@ export function airlineSelectOptions(
   currentValue: string,
   airlines: readonly string[] = DEFAULT_AIRLINES
 ): string[] {
-  const v = currentValue.trim();
+  const v = canonicalAirlineName(currentValue);
   if (!v || airlines.includes(v)) return [...airlines];
   return [v, ...airlines];
 }

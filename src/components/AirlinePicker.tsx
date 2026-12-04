@@ -4,6 +4,7 @@ import {
   OTHER_AIRLINE_VALUE,
   isListedAirline,
 } from '../utils/flightFields';
+import { canonicalAirlineName } from '../utils/icnAirlineHints';
 
 interface AirlinePickerProps {
   value: string;
@@ -55,7 +56,8 @@ export default function AirlinePicker({
       ? 'mt-2 w-full min-h-12 rounded-lg border border-stone-200 bg-white px-3.5 py-3 text-base text-stone-900 outline-none focus:border-stone-400'
       : 'mt-2 w-full px-3 py-2 bg-neutral-950 border border-neutral-850 rounded-xl text-zinc-100 text-[13px] font-bold outline-none focus:border-amber-500';
 
-  const selectValue = mode === 'other' ? OTHER_AIRLINE_VALUE : value;
+  // 옛 이름으로 저장된 값(「티웨이항공」)도 지금 목록 이름으로 골라 보이게
+  const selectValue = mode === 'other' ? OTHER_AIRLINE_VALUE : canonicalAirlineName(value);
 
   return (
     <div>
