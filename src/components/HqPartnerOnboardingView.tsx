@@ -5,6 +5,7 @@ import { adminUpsertCompany } from '../lib/adminCompanyApi';
 import { geocodeQuery, loadNaverMaps } from '../lib/naverMaps';
 import { setRegisterPrefill } from '../lib/registerPrefill';
 import {
+  isOnboardingTodo,
   markOnboardingApplied,
   setOnboardingStatus,
   subscribePartnerOnboarding,
@@ -40,8 +41,7 @@ const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: 'all', label: '전체' },
 ];
 
-const isTodo = (r: PartnerOnboarding) =>
-  r.status === 'new' || (r.status === 'applied' && r.changedAfterApply);
+const isTodo = (r: PartnerOnboarding) => isOnboardingTodo(r);
 
 /** 주소 → 지도 핀 (네이버 지도). 실패한 곳은 등록 화면에서 직접 찍는다 */
 async function geocodeLots(lots: OnboardingLot[]): Promise<Record<number, { lat: number; lng: number }>> {

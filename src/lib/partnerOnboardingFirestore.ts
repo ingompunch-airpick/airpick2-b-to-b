@@ -61,6 +61,12 @@ function normalizeStatus(v: unknown): OnboardingStatus {
   return v === 'applied' || v === 'hold' ? v : 'new';
 }
 
+/** 「처리할 것」 — 메뉴 숫자와 계약·기준표 목록이 같은 규칙을 쓴다 */
+export function isOnboardingTodo(r: { status?: unknown; changedAfterApply?: unknown }): boolean {
+  const status = normalizeStatus(r.status);
+  return status === 'new' || (status === 'applied' && r.changedAfterApply === true);
+}
+
 export function subscribePartnerOnboarding(
   onData: (rows: PartnerOnboarding[]) => void,
   onError?: (err: Error) => void
@@ -100,10 +106,7 @@ export function subscribePendingOnboardingCount(onCount: (n: number) => void): (
     q,
     (snap) =>
       onCount(
-        snap.docs.filter((d) => {
-          const x = d.data();
-          return x.status !== 'hold' && (x.status !== 'applied' || x.changedAfterApply === true);
-        }).length
+        snap.docs.filter((d) => isOnboardingTodo(d.data())).length
       ),
     () => onCount(0)
   );

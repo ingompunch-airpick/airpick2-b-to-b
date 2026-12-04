@@ -62,7 +62,13 @@ export default function HqPartnerApplicationsView({
   companies?: Company[];
   onNavigate?: (view: AppView) => void;
 }) {
-  const [tab, setTab] = useState<'consult' | 'contract'>('consult');
+  const [tab, setTabState] = useState<'consult' | 'contract'>('consult');
+  /** 대표가 탭을 직접 고르면 그 뒤로는 자동으로 바꾸지 않는다 */
+  const [tabChosen, setTabChosen] = useState(false);
+  const setTab = (t: 'consult' | 'contract') => {
+    setTabChosen(true);
+    setTabState(t);
+  };
   const [pendingContracts, setPendingContracts] = useState(0);
   useEffect(() => subscribePendingOnboardingCount(setPendingContracts), []);
   const [rows, setRows] = useState<PartnerApplication[] | null>(null);
@@ -92,6 +98,12 @@ export default function HqPartnerApplicationsView({
     () => (rows || []).filter((r) => filter === 'all' || r.status === filter),
     [rows, filter]
   );
+
+  // 메뉴에 숫자가 떠서 눌렀는데 빈 화면이 나오지 않게 — 새 상담이 없고 처리할 계약·기준표만 있으면 그 탭으로 연다
+  useEffect(() => {
+    if (tabChosen || rows === null) return;
+    if ((counts.new ?? 0) === 0 && pendingContracts > 0) setTabState('contract');
+  }, [tabChosen, rows, counts, pendingContracts]);
 
   const setStatus = async (id: string, status: PartnerApplicationStatus) => {
     setBusyId(id);
