@@ -33,6 +33,20 @@ export function currentPaymentMode(): PaymentMode {
 }
 
 /**
+ * 결제 채널(포트원 TEST/LIVE)이 지금 모드와 다른지.
+ * live 인데 테스트 채널로 결제됐으면 돈이 안 들어왔는데 예약이 확정되고,
+ * test 인데 실연동 채널이면 진짜 돈이 빠진다 — 둘 다 확정하지 않고 취소한다.
+ * 채널 정보가 없으면 판단하지 않는다.
+ */
+export function paymentChannelMismatch(mode: PaymentMode, channelType?: string | null): boolean {
+  const t = String(channelType || '').trim().toUpperCase();
+  if (!t) return false;
+  if (mode === 'live') return t !== 'LIVE';
+  if (mode === 'test') return t !== 'TEST';
+  return false;
+}
+
+/**
  * 이 예약이 온라인 결제 대상인지. 생성 트리거·결제 준비가 같은 답을 내야 한다.
  */
 export function isPaymentRequired(data: FirebaseFirestore.DocumentData | undefined): boolean {

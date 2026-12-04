@@ -3,6 +3,7 @@ import * as admin from 'firebase-admin';
 
 import {
   currentPaymentMode,
+  paymentChannelMismatch,
   isPaymentRequired,
   PAYMENT_HOLD_MINUTES,
   portoneStoreIdParam,
@@ -220,8 +221,15 @@ export async function settlePayment(
     return { state: pay.status === 'CANCELLED' ? 'refunded_late' : 'pending', reservationId };
   }
 
-  const storeId = String(portoneStoreIdParam.value() || '').trim();
   const paidTotal = won(pay.amount?.total);
+  const mode = currentPaymentMode();
+  if (paymentChannelMismatch(mode, pay.channel?.type)) {
+    console.error('[payment] channel/mode mismatch', { paymentId, mode, channel: pay.channel?.type });
+    await refundWholePayment(paymentId, paidTotal, '결제 채널(테스트·실결제) 불일치 자동 취소', apiSecret);
+    return { state: 'refunded_mismatch', reservationId };
+  }
+
+  const storeId = String(portoneStoreIdParam.value() || '').trim();
   if ((storeId && pay.storeId && pay.storeId !== storeId) || paidTotal !== amount || (pay.currency && pay.currency !== 'KRW')) {
     console.error('[payment] amount/store mismatch', { paymentId, paidTotal, amount, store: pay.storeId });
     await refundWholePayment(paymentId, paidTotal, '결제 금액 불일치 자동 취소', apiSecret);

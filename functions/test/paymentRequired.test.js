@@ -17,3 +17,12 @@ test('live: 옛 화면(결제 단계 없음) 예약은 결제 대기로 잡지 �
 test('업체 직접 예약은 결제 대상이 아니다', () => {
   assert.equal(isPaymentRequired({ createdBy: 'partner', companyId: 'sample', paymentRequested: true }), false);
 });
+
+test('결제 채널이 모드와 다르면 확정하지 않는다 (live↔TEST, test↔LIVE)', () => {
+  const { paymentChannelMismatch } = require('../lib/payments/config.js');
+  assert.equal(paymentChannelMismatch('live', 'LIVE'), false);
+  assert.equal(paymentChannelMismatch('live', 'TEST'), true);
+  assert.equal(paymentChannelMismatch('test', 'TEST'), false);
+  assert.equal(paymentChannelMismatch('test', 'LIVE'), true);
+  assert.equal(paymentChannelMismatch('live', undefined), false);
+});

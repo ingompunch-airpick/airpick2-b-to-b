@@ -13,6 +13,8 @@ export type PortonePayment = {
   paidAt?: string;
   amount?: { total?: number; paid?: number; cancelled?: number };
   method?: { type?: string };
+  /** 결제한 채널 — type: LIVE(실연동) | TEST */
+  channel?: { type?: string; key?: string; pgMerchantId?: string };
 };
 
 export class PortoneApiError extends Error {
