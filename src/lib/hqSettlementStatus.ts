@@ -12,9 +12,18 @@ export type HqSettlementStatus = {
   /** 청구한 시각(ISO) · 그때 청구 합계 */
   billedAt?: string | null;
   billedWon?: number | null;
-  /** 입금 확인(또는 에어픽이 지급 완료)한 시각(ISO) · 그때 금액 */
+  /** 업체 납부(5일) 확인한 시각(ISO) · 그때 금액 */
   paidAt?: string | null;
   paidWon?: number | null;
+  /** 에어픽이 지급(10일) 완료한 시각(ISO) · 그때 금액 */
+  payoutAt?: string | null;
+  payoutWon?: number | null;
+  /** 월 이용료 등 업체가 낼 다른 돈 (부가세 포함) · 메모 */
+  otherChargeWon?: number | null;
+  otherChargeMemo?: string | null;
+  /** 이의·차액 조정 (양수 = 에어픽이 더 줌) · 메모 */
+  adjustWon?: number | null;
+  adjustMemo?: string | null;
   updatedAt?: string;
   updatedBy?: string;
 };
@@ -50,10 +59,26 @@ export function subscribeSettlementStatus(
  * 청구·입금 기록 바꾸기. null을 넣으면 그 단계를 되돌린다.
  * 예) { billedAt: now, billedWon: 11000 } / { paidAt: null, paidWon: null }
  */
+export type HqSettlementPatch = Partial<
+  Pick<
+    HqSettlementStatus,
+    | 'billedAt'
+    | 'billedWon'
+    | 'paidAt'
+    | 'paidWon'
+    | 'payoutAt'
+    | 'payoutWon'
+    | 'otherChargeWon'
+    | 'otherChargeMemo'
+    | 'adjustWon'
+    | 'adjustMemo'
+  >
+>;
+
 export async function saveSettlementStatus(
   periodKey: string,
   companyId: string,
-  patch: Pick<HqSettlementStatus, 'billedAt' | 'billedWon' | 'paidAt' | 'paidWon'>
+  patch: HqSettlementPatch
 ): Promise<void> {
   await ensurePlatformAdminAuth();
   await setDoc(

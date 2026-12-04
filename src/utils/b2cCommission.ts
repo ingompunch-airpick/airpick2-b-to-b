@@ -546,3 +546,285 @@ export function downloadCommissionCsv(filename: string, csv: string): void {
   a.click();
   URL.revokeObjectURL(url);
 }
+
+/* ───────────────────────── 월 정산서 (계약서 제17조③, 2026-12-03 대표 최종) ─────────────────────────
+ * 매월 10일(휴일이면 다음 영업일) 지난달 1일~말일 출고 완료분을 한 장으로 정산한다.
+ * - 업체 → 에어픽, 5일까지: 현장 결제 수수료(건당 5,000원 + 부가세) + 월 이용료 등
+ * - 에어픽 → 업체, 10일: 온라인 결제 이용요금 − 수수료(부가세 포함) + 현장 결제에서 손님이 쓴 에어픽 할인·포인트
+ *   5일까지 안 낸 금액은 10일 지급액에서 빼고 지급. 확인된 이의 차액은 다음 정산(조정액).
+ * - 온라인 결제 예약의 쿠폰·포인트는 에어픽 부담 — 업체 몫(정가 − 수수료)은 그대로.
+ */
+
+/** 정산서에 손으로 넣는 값 — 본사 기록(hqSettlements)에서 */
+export type StatementExtras = {
+  /** 월 이용료 등 업체가 낼 다른 돈 (부가세 포함, 0 이상) */
+  otherChargeWon?: number | null;
+  /** 이의·차액 조정 — 양수면 에어픽이 더 줌, 음수면 덜 줌 */
+  adjustWon?: number | null;
+};
+
+export type MonthlyStatementRow = {
+  id: string;
+  name: string;
+  rate: number;
+  onlineCount: number;
+  /** 온라인 결제 이용요금 합 (기준 정가, 할증 포함) */
+  onlineListWon: number;
+  /** 온라인 결제 수수료 합 (부가세 포함) */
+  onlineFeeWon: number;
+  /** 온라인 결제에서 손님이 쓴 쿠폰·포인트 (에어픽 부담 · 참고용) */
+  onlineDiscountWon: number;
+  /** 온라인 결제 업체 몫 = 이용요금 − 수수료 */
+  onlinePayoutWon: number;
+  onsiteCount: number;
+  /** 현장 결제 수수료 (부가세 별도) */
+  onsiteFeeWon: number;
+  onsiteVatWon: number;
+  /** 현장 결제 수수료 (부가세 포함) */
+  onsiteChargeWon: number;
+  /** 현장 결제에서 손님이 쓴 에어픽 쿠폰·포인트 — 에어픽이 업체에 보전 */
+  onsiteDiscountWon: number;
+  otherChargeWon: number;
+  adjustWon: number;
+  /** 5일까지 업체가 낼 돈 = 현장 결제 수수료(부가세 포함) + 월 이용료 등 */
+  dueWon: number;
+  /** 10일 지급액(미납 차감 전) = 온라인 업체 몫 + 현장 할인·포인트 보전 + 조정 */
+  payoutBaseWon: number;
+};
+
+function safeWon(v: unknown): number {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** 출고일 기준 그 달 · 결제 방식 무관 */
+function filterMonthStatementBookings(reservations: Reservation[], monthPrefix: string): Reservation[] {
+  const period = monthPeriod(monthPrefix);
+  return reservations.filter((r) => isCommissionBooking(r) && exitInPeriod(r, period));
+}
+
+function emptyStatementRow(id: string, name: string, rate: number): MonthlyStatementRow {
+  return {
+    id,
+    name,
+    rate,
+    onlineCount: 0,
+    onlineListWon: 0,
+    onlineFeeWon: 0,
+    onlineDiscountWon: 0,
+    onlinePayoutWon: 0,
+    onsiteCount: 0,
+    onsiteFeeWon: 0,
+    onsiteVatWon: 0,
+    onsiteChargeWon: 0,
+    onsiteDiscountWon: 0,
+    otherChargeWon: 0,
+    adjustWon: 0,
+    dueWon: 0,
+    payoutBaseWon: 0,
+  };
+}
+
+/**
+ * 업체별 월 정산서. 예약이 없어도 손으로 넣은 값(월 이용료·조정)이 있으면 줄을 만든다.
+ * @param extras 업체id → 손으로 넣은 값
+ */
+export function buildMonthlyStatementRows(
+  reservations: Reservation[],
+  monthPrefix: string,
+  companies?: Company[],
+  extras: Record<string, StatementExtras | undefined> = {}
+): MonthlyStatementRow[] {
+  const map = new Map<string, MonthlyStatementRow>();
+  const companyName = (id: string): string => {
+    const found = (companies || []).find((c) => String(c.id || '').trim().toLowerCase() === id);
+    return String(found?.name || '').trim() || id;
+  };
+
+  for (const r of filterMonthStatementBookings(reservations, monthPrefix)) {
+    const { id, name } = companyIdAndName(r);
+    const rate = rateByCompanyId(companies, id);
+    let row = map.get(id);
+    if (!row) {
+      row = emptyStatementRow(id, name, rate);
+      map.set(id, row);
+    }
+    const c = computeCommission(r, rate);
+    if (c.kind === 'rate') {
+      row.onlineCount += 1;
+      row.onlineListWon += c.baseWon;
+      row.onlineFeeWon += c.feeWon;
+      row.onlineDiscountWon += c.couponWon + c.pointWon;
+      row.onlinePayoutWon += Math.max(0, c.baseWon - c.feeWon);
+    } else {
+      row.onsiteCount += 1;
+      row.onsiteFeeWon += c.feeWon;
+      row.onsiteDiscountWon += c.couponWon + c.pointWon;
+    }
+  }
+
+  for (const [rawId, ex] of Object.entries(extras)) {
+    const id = rawId.trim().toLowerCase();
+    if (!id || isAirpickHeadquarters(id)) continue;
+    const other = Math.max(0, safeWon(ex?.otherChargeWon));
+    const adjust = safeWon(ex?.adjustWon);
+    if (other === 0 && adjust === 0 && !map.has(id)) continue;
+    let row = map.get(id);
+    if (!row) {
+      row = emptyStatementRow(id, companyName(id), rateByCompanyId(companies, id));
+      map.set(id, row);
+    }
+    row.otherChargeWon = other;
+    row.adjustWon = adjust;
+  }
+
+  for (const row of map.values()) {
+    row.onsiteVatWon = commissionVatWon(row.onsiteFeeWon);
+    row.onsiteChargeWon = row.onsiteFeeWon + row.onsiteVatWon;
+    row.dueWon = row.onsiteChargeWon + row.otherChargeWon;
+    row.payoutBaseWon = row.onlinePayoutWon + row.onsiteDiscountWon + row.adjustWon;
+  }
+
+  return [...map.values()].sort(
+    (a, b) =>
+      b.payoutBaseWon - a.payoutBaseWon ||
+      b.dueWon - a.dueWon ||
+      a.name.localeCompare(b.name, 'ko')
+  );
+}
+
+export type StatementSettlement = {
+  /** 10일 지급액에서 뺀 미납 */
+  deductedWon: number;
+  /** 10일에 보낼 돈 */
+  payoutWon: number;
+  /** 빼고도 남은, 업체가 더 낼 돈 */
+  stillOwedWon: number;
+};
+
+/**
+ * 10일 정산 — 5일 납부를 확인했으면 그대로, 아니면 업체가 낼 돈을 지급액에서 뺀다.
+ * @param duePaid 업체가 5일 납부를 마쳤는지 (본사 「납부 확인」)
+ */
+export function settleStatement(row: MonthlyStatementRow, duePaid: boolean): StatementSettlement {
+  const deductible = duePaid ? 0 : row.dueWon;
+  const net = row.payoutBaseWon - deductible;
+  return {
+    deductedWon: Math.min(deductible, Math.max(0, row.payoutBaseWon)),
+    payoutWon: Math.max(0, net),
+    stillOwedWon: Math.max(0, -net),
+  };
+}
+
+export function sumMonthlyStatements(rows: MonthlyStatementRow[]): MonthlyStatementRow {
+  const acc = emptyStatementRow('all', '전체', B2C_COMMISSION_RATE);
+  for (const r of rows) {
+    acc.onlineCount += r.onlineCount;
+    acc.onlineListWon += r.onlineListWon;
+    acc.onlineFeeWon += r.onlineFeeWon;
+    acc.onlineDiscountWon += r.onlineDiscountWon;
+    acc.onlinePayoutWon += r.onlinePayoutWon;
+    acc.onsiteCount += r.onsiteCount;
+    acc.onsiteFeeWon += r.onsiteFeeWon;
+    acc.onsiteVatWon += r.onsiteVatWon;
+    acc.onsiteChargeWon += r.onsiteChargeWon;
+    acc.onsiteDiscountWon += r.onsiteDiscountWon;
+    acc.otherChargeWon += r.otherChargeWon;
+    acc.adjustWon += r.adjustWon;
+    acc.dueWon += r.dueWon;
+    acc.payoutBaseWon += r.payoutBaseWon;
+  }
+  return acc;
+}
+
+/** 정산 일정 — 지난달 출고분 → 다음 달 5일 납부·10일 지급 (휴일은 따지지 않음) */
+export function statementSchedule(monthPrefix: string): { endYmd: string; dueYmd: string; payYmd: string } {
+  const [y, m] = monthPrefix.split('-').map(Number);
+  const endYmd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  const next = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
+  return { endYmd, dueYmd: `${next}-05`, payYmd: `${next}-10` };
+}
+
+function md(ymd: string): string {
+  return `${Number(ymd.slice(5, 7))}월 ${Number(ymd.slice(8, 10))}일`;
+}
+
+/** 업체에 카톡으로 보낼 정산서 글 */
+export function buildStatementText(
+  row: MonthlyStatementRow,
+  monthPrefix: string,
+  opts: { otherMemo?: string; adjustMemo?: string } = {}
+): string {
+  const { dueYmd, payYmd } = statementSchedule(monthPrefix);
+  const month = Number(monthPrefix.slice(5, 7));
+  const won = (n: number) => `${n.toLocaleString()}원`;
+  const lines: string[] = [`[에어픽] ${row.name} ${month}월 정산 (${month}월 출고 완료분)`];
+  if (row.onlineCount > 0) {
+    lines.push(
+      `· 온라인 결제 ${row.onlineCount}건: 이용요금 ${won(row.onlineListWon)} − 수수료 ${won(row.onlineFeeWon)}(부가세 포함) = ${won(row.onlinePayoutWon)}`
+    );
+  }
+  if (row.onsiteDiscountWon > 0) {
+    lines.push(`· 현장 결제 손님이 쓴 에어픽 할인·포인트 보전: ${won(row.onsiteDiscountWon)}`);
+  }
+  if (row.adjustWon !== 0) {
+    lines.push(`· 조정${opts.adjustMemo ? `(${opts.adjustMemo})` : ''}: ${row.adjustWon > 0 ? '+' : '−'}${won(Math.abs(row.adjustWon))}`);
+  }
+  lines.push(`→ ${md(payYmd)} 지급 예정: ${won(Math.max(0, row.payoutBaseWon))}`);
+  if (row.dueWon > 0) {
+    lines.push('');
+    lines.push(`업체가 ${md(dueYmd)}까지 보내 주실 돈: ${won(row.dueWon)}`);
+    if (row.onsiteCount > 0) {
+      lines.push(`· 현장 결제 수수료 ${row.onsiteCount}건: ${won(row.onsiteChargeWon)}(부가세 포함)`);
+    }
+    if (row.otherChargeWon > 0) {
+      lines.push(`· ${opts.otherMemo || '월 이용료 등'}: ${won(row.otherChargeWon)}`);
+    }
+    lines.push(`${md(dueYmd)}까지 입금이 확인되지 않으면 ${md(payYmd)} 지급액에서 빼고 지급해요.`);
+  }
+  lines.push('');
+  lines.push('휴일이면 다음 영업일이에요. 이의는 지급일부터 7일 안에 알려 주세요.');
+  return lines.join('\n');
+}
+
+/** 지급 목록 CSV (UTF-8 BOM) — 토스 지급대행 승인 뒤 받는 양식에 맞춰 옮겨 쓴다 */
+export function buildPayoutCsv(
+  items: { row: MonthlyStatementRow; settlement: StatementSettlement }[],
+  monthPrefix: string
+): string {
+  const header = ['정산월', '업체ID', '업체명', '지급액', '미납차감', '업체가더낼돈', '메모'];
+  const month = Number(monthPrefix.slice(5, 7));
+  const lines = [header.join(',')];
+  for (const { row, settlement } of items) {
+    if (settlement.payoutWon <= 0 && settlement.stillOwedWon <= 0) continue;
+    lines.push(
+      [
+        monthPrefix,
+        row.id,
+        csvEscape(row.name),
+        settlement.payoutWon,
+        settlement.deductedWon,
+        settlement.stillOwedWon,
+        csvEscape(`에어픽 ${month}월 정산`),
+      ].join(',')
+    );
+  }
+  return `﻿${lines.join('\n')}`;
+}
+
+/** 정산서 건별 — 결제 방식 무관, 그 달 출고분 */
+export function listMonthStatementBookings(
+  reservations: Reservation[],
+  monthPrefix: string,
+  companyId?: string,
+  companies?: Company[]
+): B2cCommissionBookingRow[] {
+  const all = [
+    ...listB2cCommissionBookings(reservations, monthPeriod(monthPrefix), companyId, companies),
+    ...listB2cCommissionBookings(reservations, { kind: 'half', monthPrefix, half: 1 }, companyId, companies),
+    ...listB2cCommissionBookings(reservations, { kind: 'half', monthPrefix, half: 2 }, companyId, companies),
+  ];
+  return all.sort(
+    (a, b) => b.exitYmd.localeCompare(a.exitYmd) || a.carNumber.localeCompare(b.carNumber, 'ko')
+  );
+}

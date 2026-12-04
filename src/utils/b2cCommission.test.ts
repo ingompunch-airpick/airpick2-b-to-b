@@ -4,10 +4,14 @@ import assert from 'node:assert/strict';
 import type { Company, Reservation } from '../types';
 import {
   buildB2cCommissionRows,
+  buildMonthlyStatementRows,
+  buildStatementText,
   companyCommissionRate,
   computeCommission,
   filterB2cCommissionEligible,
   monthPeriod,
+  settleStatement,
+  statementSchedule,
 } from './b2cCommission';
 
 /** KST 시각 → createdAt(ISO UTC). 예: kst('2026-12-31T23:59') */
@@ -170,4 +174,58 @@ test('업체 행: 쿠폰·포인트가 수수료(부가세 포함)보다 크면 
   // 건당 5,000 + 부가세 500 − 7,000 = −1,500
   assert.equal(rows[0].billWon, -1500);
   assert.equal(rows[0].billPayableWon, 1500);
+});
+
+/* ── 월 정산서 (제17조③: 5일 납부 · 10일 지급) ── */
+
+const outDec = (over: Partial<Reservation> = {}) =>
+  booking({ departureDate: '2026-12-01', arrivalDate: '2026-12-10', ...over });
+
+test('월 정산서 — 온라인은 지급, 현장은 5일 납부, 쿠폰·포인트 보전', () => {
+  const rows = buildMonthlyStatementRows(
+    [
+      // 온라인 40,000원 · 19.5% → 수수료 7,800 · 업체 몫 32,200 (쿠폰은 에어픽 부담이라 몫 그대로)
+      outDec({ id: 'a', ...paid, signupCouponWon: 5000, totalPrice: 35000 }),
+      // 현장 2건 → 10,000 + 부가세 1,000 · 그중 1건 포인트 2,000 보전
+      outDec({ id: 'b' }),
+      outDec({ id: 'c', pointSpentWon: 2000, totalPrice: 38000 }),
+    ],
+    '2026-12',
+    [{ id: 'demo', name: '데모' } as Company],
+    { demo: { otherChargeWon: 33000 } }
+  );
+  assert.equal(rows.length, 1);
+  const r = rows[0];
+  assert.equal(r.onlineCount, 1);
+  assert.equal(r.onlineFeeWon, 7800);
+  assert.equal(r.onlinePayoutWon, 32200);
+  assert.equal(r.onsiteCount, 2);
+  assert.equal(r.onsiteChargeWon, 11000);
+  assert.equal(r.onsiteDiscountWon, 2000);
+  assert.equal(r.dueWon, 11000 + 33000);
+  assert.equal(r.payoutBaseWon, 32200 + 2000);
+
+  // 5일 납부 확인 → 그대로 지급
+  assert.deepEqual(settleStatement(r, true), { deductedWon: 0, payoutWon: 34200, stillOwedWon: 0 });
+  // 미납 → 지급액에서 빼고, 모자라면 남은 돈
+  assert.deepEqual(settleStatement(r, false), { deductedWon: 34200, payoutWon: 0, stillOwedWon: 9800 });
+});
+
+test('월 정산서 — 예약 없어도 월 이용료·조정이 있으면 줄이 생김, 일정은 다음 달 5·10일', () => {
+  const rows = buildMonthlyStatementRows([], '2026-12', [{ id: 'gayu', name: '가유' } as Company], {
+    gayu: { otherChargeWon: 50000, adjustWon: -3000 },
+    empty: { otherChargeWon: 0 },
+  });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].name, '가유');
+  assert.equal(rows[0].dueWon, 50000);
+  assert.equal(rows[0].payoutBaseWon, -3000);
+  assert.deepEqual(statementSchedule('2026-12'), {
+    endYmd: '2026-12-31',
+    dueYmd: '2027-01-05',
+    payYmd: '2027-01-10',
+  });
+  const text = buildStatementText(rows[0], '2026-12', { otherMemo: '12월 앱 이용료' });
+  assert.match(text, /1월 5일까지 보내 주실 돈: 50,000원/);
+  assert.match(text, /12월 앱 이용료: 50,000원/);
 });

@@ -1,32 +1,38 @@
 /**
- * 본사 대시보드 · 정산 탭
- * B2C 출고완료만 · 현장 결제 건당 5,000원(부가세 별도) · 온라인 결제 정가×업체 요율(부가세 포함, 1차 19.5%)
- * 월별 = 현장 결제 청구용 · 반월 = 온라인 결제 지급용
+ * 본사 대시보드 · 정산 탭 — 업체별 월 정산서 (계약서 제17조③, 2026-12-03 대표 최종)
+ * 지난달 1일~말일 출고 완료분(B2C)을 한 장으로:
+ * - 업체 → 에어픽, 다음 달 5일까지: 현장 결제 수수료(건당 5,000원 + 부가세) + 월 이용료 등
+ * - 에어픽 → 업체, 다음 달 10일: 온라인 결제 이용요금 − 수수료(부가세 포함) + 현장 결제 할인·포인트 보전 ± 조정
+ *   5일까지 안 낸 금액은 10일 지급액에서 뺀다. 지급은 토스페이먼츠 지급대행.
  */
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, Download } from 'lucide-react';
 import type { Company, Reservation } from '../types';
 import { getKSTDateOnlyString, toKSTDateOnlyString } from '../utils/kstDate';
-import { isOnlinePaid } from '../utils/paymentStatus';
 import {
   saveSettlementStatus,
   subscribeSettlementStatus,
+  type HqSettlementPatch,
   type HqSettlementStatus,
 } from '../lib/hqSettlementStatus';
 import { monthLabelFromPrefix, shiftMonthPrefix } from '../utils/hqAnalytics';
 import {
   B2C_COMMISSION_START_YMD,
-  buildB2cCommissionRows,
   buildCommissionCsv,
+  buildMonthlyStatementRows,
+  buildPayoutCsv,
+  buildStatementText,
   commissionKindLabel,
   downloadCommissionCsv,
-  listB2cCommissionBookings,
-  periodKey,
+  listMonthStatementBookings,
+  monthPeriod,
   rateLabelPercent,
+  settleStatement,
+  statementSchedule,
   sumAffiliateCustomerDiscountInMonth,
-  sumB2cCommissionRows,
-  type B2cCommissionCompanyRow,
-  type CommissionPeriod,
+  sumMonthlyStatements,
+  type MonthlyStatementRow,
+  type StatementExtras,
 } from '../utils/b2cCommission';
 
 type Props = {
@@ -36,19 +42,6 @@ type Props = {
   onMonthPrefixChange: (next: string) => void;
 };
 
-type ViewMode = 'month' | 'half';
-
-function halfLabel(half: 1 | 2): string {
-  return half === 1 ? '1~15일' : '16일~말일';
-}
-
-/** 반월 출고분 지급일 — 1~15일분은 다음 달 1일, 16일~말일분은 다음 달 15일 */
-function halfPayoutLabel(monthPrefix: string, half: 1 | 2): string {
-  const next = shiftMonthPrefix(monthPrefix, 1);
-  const m = parseInt(next.slice(5, 7), 10);
-  return `${m}월 ${half === 1 ? 1 : 15}일 지급 (휴일이면 다음 영업일)`;
-}
-
 /** ISO 시각 → 한국 날짜 「12/5」 */
 function kstMd(iso?: string | null): string {
   const ymd = toKSTDateOnlyString(iso || '');
@@ -56,22 +49,12 @@ function kstMd(iso?: string | null): string {
   return `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}`;
 }
 
-/** 기간 마감 뒤 청구일·입금(지급) 기한 (YYYY-MM-DD). 휴일은 따지지 않음 */
-function settlementDue(period: CommissionPeriod): { endYmd: string; billDue: string; payDue: string } {
-  const next = shiftMonthPrefix(period.monthPrefix, 1);
-  if (period.kind === 'month') {
-    const [y, m] = period.monthPrefix.split('-').map(Number);
-    const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-    return { endYmd: end, billDue: `${next}-05`, payDue: `${next}-10` };
-  }
-  const [y, m] = period.monthPrefix.split('-').map(Number);
-  const end =
-    period.half === 1
-      ? `${period.monthPrefix}-15`
-      : new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-  const pay = `${next}-${period.half === 1 ? '01' : '15'}`;
-  return { endYmd: end, billDue: pay, payDue: pay };
+/** 「2027-01-05」 → 「1/5」 */
+function ymdMd(ymd: string): string {
+  return `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}`;
 }
+
+const won = (n: number) => `${n.toLocaleString()}원`;
 
 export default function HqCommissionSettlementView({
   reservations,
@@ -81,105 +64,76 @@ export default function HqCommissionSettlementView({
 }: Props) {
   const todayYmd = getKSTDateOnlyString();
   const monthMax = todayYmd.slice(0, 7);
-  const todayHalf: 1 | 2 = parseInt(todayYmd.slice(8, 10), 10) <= 15 ? 1 : 2;
-  const [mode, setMode] = useState<ViewMode>('month');
-  const [half, setHalf] = useState<1 | 2>(1);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [showDetail, setShowDetail] = useState(false);
   const [statusById, setStatusById] = useState<Record<string, HqSettlementStatus>>({});
   const [statusError, setStatusError] = useState('');
   const [savingId, setSavingId] = useState('');
-  /** 온라인 결제 예약이 하나라도 생기기 전(결제 오픈 전)에는 반월 보기를 숨긴다 */
-  const hasOnline = useMemo(() => reservations.some((r) => isOnlinePaid(r)), [reservations]);
-
-  const period: CommissionPeriod = useMemo(
-    () => (mode === 'month' ? { kind: 'month', monthPrefix } : { kind: 'half', monthPrefix, half }),
-    [mode, monthPrefix, half]
-  );
-
-  const canGoNext =
-    mode === 'month'
-      ? monthPrefix < monthMax
-      : monthPrefix < monthMax || (monthPrefix === monthMax && half < todayHalf);
-
-  const goPrev = () => {
-    setFocusId(null);
-    if (mode === 'month' || half === 1) {
-      onMonthPrefixChange(shiftMonthPrefix(monthPrefix, -1));
-      if (mode === 'half') setHalf(2);
-    } else {
-      setHalf(1);
-    }
-  };
-  const goNext = () => {
-    if (!canGoNext) return;
-    setFocusId(null);
-    if (mode === 'month' || half === 2) {
-      onMonthPrefixChange(shiftMonthPrefix(monthPrefix, 1));
-      if (mode === 'half') setHalf(1);
-    } else {
-      setHalf(2);
-    }
-  };
-  const switchMode = (next: ViewMode) => {
-    setFocusId(null);
-    setMode(next);
-    if (next === 'half') setHalf(monthPrefix === monthMax ? todayHalf : 1);
-  };
+  const [copiedId, setCopiedId] = useState('');
 
   const started = monthPrefix >= B2C_COMMISSION_START_YMD.slice(0, 7);
-  const rows = useMemo(
-    () => (started ? buildB2cCommissionRows(reservations, period, companies) : []),
-    [started, reservations, period, companies]
-  );
-  const sum = useMemo(() => sumB2cCommissionRows(rows), [rows]);
-  const affiliateSum = useMemo(
-    () => sumAffiliateCustomerDiscountInMonth(reservations, monthPrefix),
-    [reservations, monthPrefix]
-  );
-  const bookings = useMemo(
-    () =>
-      focusId ? listB2cCommissionBookings(reservations, period, focusId, companies) : [],
-    [focusId, reservations, period, companies]
-  );
+  const schedule = statementSchedule(monthPrefix);
+  const monthEnded = todayYmd > schedule.endYmd;
 
-  const exportCsv = (companyId?: string) => {
-    const list = listB2cCommissionBookings(reservations, period, companyId, companies);
-    if (list.length === 0) return;
-    const suffix = companyId || 'all';
-    downloadCommissionCsv(
-      `airpick-commission-${periodKey(period)}-${suffix}.csv`,
-      buildCommissionCsv(list, period)
-    );
-  };
-
-  const pKey = periodKey(period);
   useEffect(() => {
     setStatusById({});
     setStatusError('');
     try {
       return subscribeSettlementStatus(
-        pKey,
+        monthPrefix,
         (map) => setStatusById(map),
-        () => setStatusError('청구·입금 기록을 불러오지 못했습니다.')
+        () => setStatusError('정산 기록을 불러오지 못했습니다.')
       );
     } catch {
-      setStatusError('청구·입금 기록을 불러오지 못했습니다.');
+      setStatusError('정산 기록을 불러오지 못했습니다.');
       return undefined;
     }
-  }, [pKey]);
+  }, [monthPrefix]);
 
-  const due = settlementDue(period);
-  const periodEnded = todayYmd > due.endYmd;
+  const extras = useMemo(() => {
+    const out: Record<string, StatementExtras> = {};
+    for (const [id, st] of Object.entries(statusById)) {
+      out[id] = { otherChargeWon: st.otherChargeWon, adjustWon: st.adjustWon };
+    }
+    return out;
+  }, [statusById]);
 
-  const saveStatus = async (
-    companyId: string,
-    patch: Pick<HqSettlementStatus, 'billedAt' | 'billedWon' | 'paidAt' | 'paidWon'>
-  ) => {
+  const rows = useMemo(
+    () => (started ? buildMonthlyStatementRows(reservations, monthPrefix, companies, extras) : []),
+    [started, reservations, monthPrefix, companies, extras]
+  );
+  const settled = useMemo(
+    () => rows.map((row) => ({ row, settlement: settleStatement(row, Boolean(statusById[row.id]?.paidAt)) })),
+    [rows, statusById]
+  );
+  const sum = useMemo(() => sumMonthlyStatements(rows), [rows]);
+  const payoutTotal = settled.reduce((acc, s) => acc + s.settlement.payoutWon, 0);
+  const unpaidDue = rows.reduce((acc, r) => (statusById[r.id]?.paidAt ? acc : acc + r.dueWon), 0);
+  const payoutDone = settled.filter((s) => s.settlement.payoutWon > 0 && statusById[s.row.id]?.payoutAt).length;
+  const payoutTargets = settled.filter((s) => s.settlement.payoutWon > 0).length;
+  const affiliateSum = useMemo(
+    () => sumAffiliateCustomerDiscountInMonth(reservations, monthPrefix),
+    [reservations, monthPrefix]
+  );
+  const bookings = useMemo(
+    () => (focusId ? listMonthStatementBookings(reservations, monthPrefix, focusId, companies) : []),
+    [focusId, reservations, monthPrefix, companies]
+  );
+
+  const phase =
+    !monthEnded
+      ? { text: `${Number(monthPrefix.slice(5, 7))}월 출고분 집계 중 · 말일에 마감`, tone: 'zinc' as const }
+      : todayYmd <= schedule.dueYmd
+        ? { text: `업체 납부 기간 · ${ymdMd(schedule.dueYmd)}까지`, tone: 'fuchsia' as const }
+        : todayYmd <= schedule.payYmd
+          ? { text: `지급 준비 · ${ymdMd(schedule.payYmd)} 지급`, tone: 'fuchsia' as const }
+          : { text: '지급일 지남', tone: payoutDone < payoutTargets ? ('rose' as const) : ('zinc' as const) };
+
+  const saveStatus = async (companyId: string, patch: HqSettlementPatch) => {
     setSavingId(companyId);
     setStatusError('');
     try {
-      await saveSettlementStatus(pKey, companyId, patch);
+      await saveSettlementStatus(monthPrefix, companyId, patch);
     } catch (err) {
       setStatusError(
         err instanceof Error && /permission/i.test(err.message)
@@ -191,27 +145,54 @@ export default function HqCommissionSettlementView({
     }
   };
 
-  const doneCount = rows.filter((r) => {
-    const amount = mode === 'month' ? r.billWon : r.partnerPayoutWon;
-    return amount === 0 || Boolean(statusById[r.id]?.paidAt);
-  }).length;
-  const unpaidWon = rows.reduce((acc, r) => {
-    const st = statusById[r.id];
-    return st?.paidAt || r.billWon <= 0 ? acc : acc + r.billWon;
-  }, 0);
+  const copyStatement = async (row: MonthlyStatementRow) => {
+    const st = statusById[row.id];
+    const text = buildStatementText(row, monthPrefix, {
+      otherMemo: st?.otherChargeMemo || undefined,
+      adjustMemo: st?.adjustMemo || undefined,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(row.id);
+      window.setTimeout(() => setCopiedId((p) => (p === row.id ? '' : p)), 2000);
+      if (!st?.billedAt) {
+        await saveStatus(row.id, { billedAt: new Date().toISOString(), billedWon: row.payoutBaseWon - row.dueWon });
+      }
+    } catch {
+      setStatusError('복사하지 못했습니다. 브라우저 권한을 확인해 주세요.');
+    }
+  };
 
-  const periodLabel =
-    mode === 'month'
-      ? monthLabelFromPrefix(monthPrefix)
-      : `${monthLabelFromPrefix(monthPrefix)} ${halfLabel(half)}`;
+  const exportBookingsCsv = (companyId?: string) => {
+    const list = listMonthStatementBookings(reservations, monthPrefix, companyId, companies);
+    if (list.length === 0) return;
+    downloadCommissionCsv(
+      `airpick-statement-${monthPrefix}-${companyId || 'all'}.csv`,
+      buildCommissionCsv(list, monthPeriod(monthPrefix))
+    );
+  };
+
+  const exportPayoutCsv = () => {
+    downloadCommissionCsv(`airpick-payout-${monthPrefix}.csv`, buildPayoutCsv(settled, monthPrefix));
+  };
+
+  const goPrev = () => {
+    setFocusId(null);
+    onMonthPrefixChange(shiftMonthPrefix(monthPrefix, -1));
+  };
+  const goNext = () => {
+    if (monthPrefix >= monthMax) return;
+    setFocusId(null);
+    onMonthPrefixChange(shiftMonthPrefix(monthPrefix, 1));
+  };
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[15px] font-black text-fuchsia-300 tracking-wider">B2C 수수료 정산</p>
+          <p className="text-[15px] font-black text-fuchsia-300 tracking-wider">업체 월 정산</p>
           <p className="text-[13px] text-zinc-400 font-bold mt-1">
-            에어픽 앱 예약 · 출고 완료일 기준 · 수수료율은 부가세 포함{' '}
+            에어픽 앱 예약 · 출고 완료일 기준 · 다음 달 5일 납부 · 10일 지급{' '}
             <button
               type="button"
               onClick={() => setShowDetail((v) => !v)}
@@ -222,59 +203,43 @@ export default function HqCommissionSettlementView({
           </p>
           {showDetail ? (
             <p className="text-[13px] text-zinc-500 font-bold mt-1.5 leading-relaxed max-w-xl">
-              업체 홈페이지·현장 등록 예약은 수수료 없음 · 현장 결제는 건당 5,000원(부가세 500원 별도) ·
-              온라인 결제는 정가(할증 포함)×업체 요율(1차 19.5%, 부가세 포함) · 쿠폰·포인트는 에어픽 부담(청구에서
-              빼 줌) · 세무 처리는 세무사 확인 전
+              업체가 5일까지 낼 돈 = 현장 결제 수수료(건당 5,000원 + 부가세) + 월 이용료 등 · 에어픽이 10일에 줄 돈 =
+              온라인 결제 이용요금 − 수수료(요율, 부가세 포함) + 현장 결제 손님이 쓴 에어픽 할인·포인트 ± 조정 · 5일까지 안
+              낸 돈은 10일 지급액에서 뺌 · 온라인 결제의 쿠폰·포인트는 에어픽 부담 · 휴일이면 다음 영업일 · 이의는 지급일부터
+              7일 · 지급은 토스페이먼츠 지급대행 · 세무 처리는 세무사 확인 전
             </p>
           ) : null}
         </div>
-        <div className="flex flex-col items-end gap-1.5">
-          {hasOnline || mode === 'half' ? (
-          <div className="flex items-center gap-1 bg-neutral-900/80 border border-neutral-800 rounded-xl p-1">
-            {(['month', 'half'] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => switchMode(m)}
-                className={`px-2.5 py-1 rounded-lg text-[12px] font-black ${
-                  mode === m ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                {m === 'month' ? '월별 · 현장 결제' : '반월 · 온라인 결제'}
-              </button>
-            ))}
-          </div>
-          ) : null}
-          <div className="flex items-center gap-1 bg-neutral-900/80 border border-neutral-800 rounded-xl px-1.5 py-1">
-            <button
-              type="button"
-              onClick={goPrev}
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-neutral-800"
-              aria-label="이전 기간"
-            >
-              <ChevronLeft size={16} />
-            </button>
-            <span className="text-[15px] font-black text-white font-mono px-2 min-w-[5.5rem] text-center">
-              {periodLabel}
-            </span>
-            <button
-              type="button"
-              disabled={!canGoNext}
-              onClick={goNext}
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-neutral-800 disabled:opacity-30"
-              aria-label="다음 기간"
-            >
-              <ChevronRight size={16} />
-            </button>
-          </div>
+        <div className="flex items-center gap-1 bg-neutral-900/80 border border-neutral-800 rounded-xl px-1.5 py-1">
+          <button
+            type="button"
+            onClick={goPrev}
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-neutral-800"
+            aria-label="이전 달"
+          >
+            <ChevronLeft size={16} />
+          </button>
+          <span className="text-[15px] font-black text-white font-mono px-2 min-w-[5.5rem] text-center">
+            {monthLabelFromPrefix(monthPrefix)}
+          </span>
+          <button
+            type="button"
+            disabled={monthPrefix >= monthMax}
+            onClick={goNext}
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-neutral-800 disabled:opacity-30"
+            aria-label="다음 달"
+          >
+            <ChevronRight size={16} />
+          </button>
         </div>
       </div>
 
-      <p className="text-[13px] text-zinc-500 font-bold">
-        {mode === 'month'
-          ? '현장 결제 건 · 업체가 손님에게 받은 뒤 수수료 청구 (말일 기준 다음 달 5일 청구·10일 입금)'
-          : `온라인 결제 건 · 토스페이먼츠 지급대행 · ${halfPayoutLabel(monthPrefix, half)}`}
-      </p>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Chip text={`${Number(monthPrefix.slice(5, 7))}월 출고분`} tone="zinc" />
+        <Chip text={`${ymdMd(schedule.dueYmd)} 업체 납부 마감`} tone="zinc" />
+        <Chip text={`${ymdMd(schedule.payYmd)} 지급`} tone="zinc" />
+        <Chip text={`지금: ${phase.text}`} tone={phase.tone} />
+      </div>
 
       {!started ? (
         <p className="text-[14px] text-zinc-500 font-bold py-6 text-center">
@@ -283,61 +248,34 @@ export default function HqCommissionSettlementView({
       ) : (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {mode === 'month' ? (
-              <>
-                <Kpi
-                  label="청구할 돈 (부가세 포함)"
-                  value={`${sum.billReceivableWon.toLocaleString()}원`}
-                  sub={`${sum.count}건 · 건당 ${sum.flatCount} · 요율 ${sum.rateCount}`}
-                  tone="fuchsia"
-                />
-                <Kpi
-                  label="에어픽 줄 돈"
-                  value={`${sum.billPayableWon.toLocaleString()}원`}
-                  sub="쿠폰·포인트가 수수료보다 큰 업체"
-                  tone={sum.billPayableWon > 0 ? 'amber' : undefined}
-                />
-              </>
-            ) : (
-              <>
-                <Kpi
-                  label="업체에 보낼 돈"
-                  value={`${sum.partnerPayoutWon.toLocaleString()}원`}
-                  sub="정가 − 수수료(부가세 포함)"
-                  tone="fuchsia"
-                />
-                <Kpi
-                  label="쿠폰·포인트 (에어픽 부담)"
-                  value={`${(sum.couponWon + sum.pointWon).toLocaleString()}원`}
-                  sub={`쿠폰 ${sum.couponWon.toLocaleString()} · 포인트 ${sum.pointWon.toLocaleString()}`}
-                />
-              </>
-            )}
+            <Kpi
+              label={`${ymdMd(schedule.payYmd)} 지급할 돈`}
+              value={won(payoutTotal)}
+              sub={`지급 완료 ${payoutDone}/${payoutTargets}곳`}
+              tone="fuchsia"
+            />
+            <Kpi
+              label={`${ymdMd(schedule.dueYmd)}까지 받을 돈`}
+              value={won(sum.dueWon)}
+              sub={`현장 수수료 ${won(sum.onsiteChargeWon)} · 이용료 등 ${won(sum.otherChargeWon)}`}
+            />
+            <Kpi
+              label="아직 안 낸 돈"
+              value={won(unpaidDue)}
+              sub={unpaidDue > 0 ? '납부 확인 전 · 10일 지급에서 차감' : '남은 금액 없음'}
+              tone={unpaidDue > 0 && todayYmd > schedule.dueYmd ? 'amber' : undefined}
+            />
             <Kpi
               label="수수료 (부가세 포함)"
-              value={`${sum.chargeWon.toLocaleString()}원`}
-              sub={`그중 부가세 ${sum.vatWon.toLocaleString()}`}
-            />
-            <Kpi
-              label={mode === 'month' ? '입금 확인' : '지급 완료'}
-              value={`${doneCount}/${rows.length}곳`}
-              sub={
-                mode === 'month'
-                  ? unpaidWon > 0
-                    ? `아직 ${unpaidWon.toLocaleString()}원`
-                    : '남은 금액 없음'
-                  : `지급일 ${due.payDue.slice(5).replace('-', '/')}`
-              }
-              tone={
-                mode === 'month' && unpaidWon > 0 && todayYmd > due.payDue ? 'amber' : undefined
-              }
+              value={won(sum.onlineFeeWon + sum.onsiteChargeWon)}
+              sub={`온라인 ${sum.onlineCount}건 · 현장 ${sum.onsiteCount}건 · 할인·P ${won(
+                sum.onlineDiscountWon + sum.onsiteDiscountWon
+              )}`}
             />
           </div>
-          {statusError ? (
-            <p className="text-[13px] text-rose-300 font-bold">{statusError}</p>
-          ) : null}
+          {statusError ? <p className="text-[13px] text-rose-300 font-bold">{statusError}</p> : null}
 
-          {affiliateSum > 0 && mode === 'month' ? (
+          {affiliateSum > 0 ? (
             <p className="text-[13px] text-zinc-500 font-bold">
               제휴 링크 고객할인 합 {affiliateSum.toLocaleString()}원 · 상세는 마케팅 제휴
             </p>
@@ -347,34 +285,42 @@ export default function HqCommissionSettlementView({
             <p className="text-[13px] text-zinc-500 font-bold">
               업체 {rows.length}곳 · 출고 완료가 바뀌면 숫자도 바뀌어요
             </p>
-            <button
-              type="button"
-              disabled={sum.count === 0}
-              onClick={() => exportCsv()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-black border border-neutral-700 text-zinc-200 hover:bg-neutral-800 disabled:opacity-40"
-            >
-              <Download size={14} />
-              전체 CSV
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={payoutTargets === 0 && settled.every((s) => s.settlement.stillOwedWon === 0)}
+                onClick={exportPayoutCsv}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-black border border-fuchsia-500/40 text-fuchsia-100 bg-fuchsia-500/10 hover:bg-fuchsia-500/20 disabled:opacity-40"
+              >
+                <Download size={14} />
+                지급 목록
+              </button>
+              <button
+                type="button"
+                disabled={sum.onlineCount + sum.onsiteCount === 0}
+                onClick={() => exportBookingsCsv()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-black border border-neutral-700 text-zinc-200 hover:bg-neutral-800 disabled:opacity-40"
+              >
+                <Download size={14} />
+                건별 CSV
+              </button>
+            </div>
           </div>
 
           {rows.length === 0 ? (
             <p className="text-[14px] text-zinc-500 font-bold py-8 text-center">
-              {mode === 'month'
-                ? '이달 출고 완료된 에어픽(B2C) 현장 결제 예약이 없습니다.'
-                : '이 기간에 출고 완료된 에어픽(B2C) 온라인 결제 예약이 없습니다.'}
+              이달 출고 완료된 에어픽(B2C) 예약이 없습니다.
             </p>
           ) : (
             <div className="space-y-2">
-              {rows.map((row) => {
+              {settled.map(({ row, settlement }) => {
                 const open = focusId === row.id;
+                const st = statusById[row.id];
                 return (
                   <div
                     key={row.id}
                     className={`rounded-2xl border px-3.5 py-3 ${
-                      open
-                        ? 'border-fuchsia-500/40 bg-fuchsia-500/5'
-                        : 'border-neutral-800 bg-[#121214]'
+                      open ? 'border-fuchsia-500/40 bg-fuchsia-500/5' : 'border-neutral-800 bg-[#121214]'
                     }`}
                   >
                     <button
@@ -383,61 +329,62 @@ export default function HqCommissionSettlementView({
                       className="w-full text-left flex flex-wrap items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <span className="text-[15px] font-black text-white truncate block">
-                          {row.name}
-                        </span>
-                        <span className="text-[13px] text-zinc-500 font-bold font-mono">
-                          {rowKindSummary(row)}
-                        </span>
+                        <span className="text-[15px] font-black text-white truncate block">{row.name}</span>
+                        <span className="text-[13px] text-zinc-500 font-bold font-mono">{rowSummary(row)}</span>
                       </div>
                       <div className="text-right shrink-0">
-                        <NetAmount net={mode === 'month' ? row.billWon : row.partnerPayoutWon} payout={mode === 'half'} />
+                        <span className="text-[15px] font-black font-mono text-emerald-300 block">
+                          지급 {won(settlement.payoutWon)}
+                        </span>
                         <span className="text-[13px] text-zinc-500 font-bold">
-                          {open ? '접기' : '건별 · CSV'}
+                          {row.dueWon > 0 ? `납부 ${won(row.dueWon)} · ` : ''}
+                          {open ? '접기' : '자세히'}
                         </span>
                       </div>
                     </button>
 
-                    {mode === 'month' ? (
-                      <div className="grid grid-cols-4 gap-2 mt-2.5">
-                        <Mini label="수수료(부가세 포함)" value={row.chargeWon} accent />
-                        <Mini label="그중 부가세" value={row.vatWon} />
-                        <Mini label="쿠폰·포인트" value={row.couponWon + row.pointWon} minus />
-                        <Mini label="청구 합계" value={row.billWon} green />
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-4 gap-2 mt-2.5">
-                        <Mini label="정가" value={row.listRevenue} />
-                        <Mini label="수수료(부가세 포함)" value={row.chargeWon} accent />
-                        <Mini label="쿠폰·포인트" value={row.couponWon + row.pointWon} minus />
-                        <Mini label="보낼 돈" value={row.partnerPayoutWon} green />
-                      </div>
-                    )}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2.5">
+                      <Mini label="온라인 업체 몫" value={row.onlinePayoutWon} />
+                      <Mini label="할인·포인트 보전" value={row.onsiteDiscountWon} />
+                      <Mini label="업체가 낼 돈(5일)" value={row.dueWon} accent />
+                      <Mini label="10일 지급" value={settlement.payoutWon} green />
+                    </div>
 
                     <StatusBar
-                      mode={mode}
-                      billWon={mode === 'month' ? row.billWon : row.partnerPayoutWon}
-                      status={statusById[row.id]}
-                      periodEnded={periodEnded}
+                      row={row}
+                      settlement={settlement}
+                      status={st}
+                      monthEnded={monthEnded}
                       todayYmd={todayYmd}
-                      billDue={due.billDue}
-                      payDue={due.payDue}
+                      dueYmd={schedule.dueYmd}
+                      payYmd={schedule.payYmd}
                       saving={savingId === row.id}
+                      copied={copiedId === row.id}
                       onSave={(patch) => saveStatus(row.id, patch)}
+                      onCopy={() => copyStatement(row)}
                     />
 
                     {open ? (
-                      <div className="mt-3 space-y-2 border-t border-neutral-800 pt-3">
+                      <div className="mt-3 space-y-3 border-t border-neutral-800 pt-3">
+                        <ExtrasEditor
+                          key={`${monthPrefix}-${row.id}-${st?.updatedAt || ''}`}
+                          status={st}
+                          saving={savingId === row.id}
+                          onSave={(patch) => saveStatus(row.id, patch)}
+                        />
                         <div className="flex justify-end">
                           <button
                             type="button"
-                            onClick={() => exportCsv(row.id)}
+                            onClick={() => exportBookingsCsv(row.id)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-black border border-neutral-700 text-zinc-300 hover:bg-neutral-800"
                           >
                             <Download size={12} />
-                            이 업체 CSV
+                            이 업체 건별 CSV
                           </button>
                         </div>
+                        {bookings.length === 0 ? (
+                          <p className="text-[13px] text-zinc-500 font-bold">이달 출고 완료 예약 없음</p>
+                        ) : null}
                         {bookings.map((b) => (
                           <div
                             key={b.id}
@@ -445,17 +392,13 @@ export default function HqCommissionSettlementView({
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="flex items-center gap-1.5 min-w-0">
-                                <span className="text-[13px] font-black text-white truncate">
-                                  {b.carNumber}
-                                </span>
+                                <span className="text-[13px] font-black text-white truncate">{b.carNumber}</span>
                                 <span
                                   className={`text-[12px] font-black px-1.5 py-0.5 rounded-md shrink-0 ${
-                                    b.kind === 'flat'
-                                      ? 'bg-sky-500/15 text-sky-300'
-                                      : 'bg-fuchsia-500/15 text-fuchsia-300'
+                                    b.online ? 'bg-fuchsia-500/15 text-fuchsia-300' : 'bg-sky-500/15 text-sky-300'
                                   }`}
                                 >
-                                  {commissionKindLabel(b.kind, b.rate)}
+                                  {b.online ? '온라인' : '현장'} · {commissionKindLabel(b.kind, b.rate)}
                                 </span>
                               </span>
                               <span className="text-[13px] text-zinc-500 font-mono shrink-0">
@@ -463,20 +406,16 @@ export default function HqCommissionSettlementView({
                               </span>
                             </div>
                             <div className="grid grid-cols-4 gap-1 mt-1.5 text-[13px] font-mono">
-                              <span className="text-zinc-400">
-                                정가 {b.baseWon.toLocaleString()}
-                              </span>
-                              <span className="text-fuchsia-300">
-                                수수료 {b.feeWon.toLocaleString()}
-                              </span>
+                              <span className="text-zinc-400">정가 {b.baseWon.toLocaleString()}</span>
+                              <span className="text-fuchsia-300">수수료 {b.feeWon.toLocaleString()}</span>
                               <span className="text-zinc-500">
-                                쿠폰·P{' '}
+                                할인·P{' '}
                                 {b.couponWon + b.pointWon > 0
-                                  ? `−${(b.couponWon + b.pointWon).toLocaleString()}`
+                                  ? (b.couponWon + b.pointWon).toLocaleString()
                                   : '0'}
                               </span>
-                              <span className="text-right">
-                                <NetAmount net={b.netWon} small />
+                              <span className="text-right text-emerald-300">
+                                {b.online ? `업체 몫 ${b.partnerPayoutWon.toLocaleString()}` : ''}
                               </span>
                             </div>
                             {b.estimatedPricing ? (
@@ -504,32 +443,26 @@ export default function HqCommissionSettlementView({
   );
 }
 
-function rowKindSummary(row: B2cCommissionCompanyRow): string {
+function rowSummary(row: MonthlyStatementRow): string {
   const parts: string[] = [];
-  if (row.flatCount > 0) parts.push(`건당 ${row.flatCount}건`);
-  if (row.rateCount > 0) parts.push(`${rateLabelPercent(row.rate)}% ${row.rateCount}건`);
-  return parts.join(' · ');
+  if (row.onlineCount > 0) parts.push(`온라인 ${row.onlineCount}건 · ${rateLabelPercent(row.rate)}%`);
+  if (row.onsiteCount > 0) parts.push(`현장 ${row.onsiteCount}건`);
+  if (row.otherChargeWon > 0) parts.push('이용료 등');
+  if (row.adjustWon !== 0) parts.push('조정');
+  return parts.join(' · ') || '예약 없음';
 }
 
-/** 양수 = 에어픽 받을 돈, 음수 = 에어픽 줄 돈 (payout이면 업체에 보낼 돈) */
-function NetAmount({ net, small, payout }: { net: number; small?: boolean; payout?: boolean }) {
-  const size = small ? 'text-[13px]' : 'text-[15px] font-black block';
-  if (payout) {
-    return <span className={`${size} text-emerald-300 font-mono`}>보낼 돈 {net.toLocaleString()}원</span>;
-  }
-  if (net < 0) {
-    return (
-      <span className={`${size} text-amber-300 font-mono`}>
-        줄 돈 {Math.abs(net).toLocaleString()}원
-      </span>
-    );
-  }
-  return (
-    <span className={`${size} text-fuchsia-300 font-mono`}>
-      {small ? '받을 ' : ''}
-      {net.toLocaleString()}원
-    </span>
-  );
+type ChipTone = 'zinc' | 'amber' | 'rose' | 'emerald' | 'fuchsia';
+
+function Chip({ text, tone }: { text: string; tone: ChipTone }) {
+  const cls = {
+    zinc: 'bg-neutral-800 text-zinc-300',
+    amber: 'bg-amber-500/15 text-amber-300',
+    rose: 'bg-rose-500/15 text-rose-300',
+    emerald: 'bg-emerald-500/15 text-emerald-300',
+    fuchsia: 'bg-fuchsia-500/15 text-fuchsia-200',
+  }[tone];
+  return <span className={`text-[12px] font-black px-2 py-0.5 rounded-md ${cls}`}>{text}</span>;
 }
 
 function Kpi({
@@ -556,12 +489,8 @@ function Kpi({
   return (
     <div className={`rounded-2xl border px-3 py-3 ${box}`}>
       <span className={`text-[13px] font-bold block ${labelColor}`}>{label}</span>
-      <span className={`text-lg sm:text-xl font-black font-mono tracking-tight ${valueColor}`}>
-        {value}
-      </span>
-      {sub ? (
-        <span className="text-[13px] text-zinc-500 font-bold font-mono block mt-0.5">{sub}</span>
-      ) : null}
+      <span className={`text-lg sm:text-xl font-black font-mono tracking-tight ${valueColor}`}>{value}</span>
+      {sub ? <span className="text-[13px] text-zinc-500 font-bold font-mono block mt-0.5">{sub}</span> : null}
     </div>
   );
 }
@@ -571,13 +500,11 @@ function Mini({
   value,
   accent,
   green,
-  minus,
 }: {
   label: string;
   value: number;
   accent?: boolean;
   green?: boolean;
-  minus?: boolean;
 }) {
   return (
     <div>
@@ -587,110 +514,216 @@ function Mini({
           accent ? 'text-fuchsia-300' : green ? 'text-emerald-300' : 'text-zinc-200'
         }`}
       >
-        {minus && value > 0 ? '−' : ''}
-        {value.toLocaleString()}
+        {value < 0 ? '−' : ''}
+        {Math.abs(value).toLocaleString()}
       </span>
     </div>
   );
 }
 
-/** 업체별 청구·입금(지급) 단계 — 월별: 청구함 → 입금 확인, 반월·줄 돈: 지급 완료 한 번 */
+/** 업체별 단계 — 정산서 보냄 · 5일 납부 확인 · 10일 지급 완료 */
 function StatusBar({
-  mode,
-  billWon,
+  row,
+  settlement,
   status,
-  periodEnded,
+  monthEnded,
   todayYmd,
-  billDue,
-  payDue,
+  dueYmd,
+  payYmd,
   saving,
+  copied,
   onSave,
+  onCopy,
 }: {
-  mode: 'month' | 'half';
-  billWon: number;
+  row: MonthlyStatementRow;
+  settlement: ReturnType<typeof settleStatement>;
   status?: HqSettlementStatus;
-  periodEnded: boolean;
+  monthEnded: boolean;
   todayYmd: string;
-  billDue: string;
-  payDue: string;
+  dueYmd: string;
+  payYmd: string;
   saving: boolean;
-  onSave: (patch: Pick<HqSettlementStatus, 'billedAt' | 'billedWon' | 'paidAt' | 'paidWon'>) => void;
+  copied: boolean;
+  onSave: (patch: HqSettlementPatch) => void;
+  onCopy: () => void;
 }) {
   const now = () => new Date().toISOString();
-  const chip = (text: string, tone: 'zinc' | 'amber' | 'rose' | 'emerald' | 'fuchsia') => {
-    const cls = {
-      zinc: 'bg-neutral-800 text-zinc-300',
-      amber: 'bg-amber-500/15 text-amber-300',
-      rose: 'bg-rose-500/15 text-rose-300',
-      emerald: 'bg-emerald-500/15 text-emerald-300',
-      fuchsia: 'bg-fuchsia-500/15 text-fuchsia-200',
-    }[tone];
-    return (
-      <span key={text} className={`text-[12px] font-black px-2 py-0.5 rounded-md ${cls}`}>
-        {text}
-      </span>
-    );
-  };
-  const button = (label: string, onClick: () => void, primary = true) => (
+  const button = (label: string, onClick: () => void, primary = true, icon?: ReactElement) => (
     <button
+      key={label}
       type="button"
       disabled={saving}
       onClick={(e) => {
         e.stopPropagation();
         onClick();
       }}
-      className={`px-2.5 py-1 rounded-lg text-[12px] font-black border disabled:opacity-40 ${
+      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-black border disabled:opacity-40 ${
         primary
           ? 'border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-100 hover:bg-fuchsia-500/25'
           : 'border-neutral-700 text-zinc-400 hover:text-white'
       }`}
     >
+      {icon}
       {saving ? '저장 중…' : label}
     </button>
   );
 
   const chips: ReactElement[] = [];
   const actions: ReactElement[] = [];
-  const paid = Boolean(status?.paidAt);
-  const billed = Boolean(status?.billedAt);
 
-  if (billWon === 0) {
-    chips.push(chip('정산할 금액 없음', 'zinc'));
-  } else if (!periodEnded) {
-    chips.push(chip(mode === 'month' ? '기간이 끝나면 청구' : '기간이 끝나면 지급', 'zinc'));
-  } else if (paid) {
-    chips.push(
-      chip(
-        `${mode === 'month' && billWon > 0 ? '입금 확인' : '지급 완료'} ${kstMd(status?.paidAt)}`,
-        'emerald'
-      )
-    );
-    if (status?.paidWon != null && status.paidWon !== Math.abs(billWon)) {
-      chips.push(chip(`확인 때 ${status.paidWon.toLocaleString()}원 · 지금 ${Math.abs(billWon).toLocaleString()}원`, 'amber'));
-    }
-    actions.push(button('되돌리기', () => onSave({ paidAt: null, paidWon: null }), false));
-  } else if (mode === 'half' || billWon < 0) {
-    // 에어픽이 보내는 돈 — 한 번에 「지급 완료」
-    chips.push(chip(`에어픽이 ${Math.abs(billWon).toLocaleString()}원 보낼 차례`, 'fuchsia'));
-    if (todayYmd > payDue) chips.push(chip('지급일 지남', 'rose'));
-    actions.push(button('지급 완료', () => onSave({ paidAt: now(), paidWon: Math.abs(billWon) })));
-  } else if (billed) {
-    chips.push(chip(`청구 ${kstMd(status?.billedAt)} · ${Number(status?.billedWon || 0).toLocaleString()}원`, 'fuchsia'));
-    if (status?.billedWon != null && status.billedWon !== billWon) {
-      chips.push(chip(`청구 뒤 금액 바뀜 · 지금 ${billWon.toLocaleString()}원`, 'amber'));
-    }
-    if (todayYmd > payDue) chips.push(chip('미입금', 'rose'));
-    actions.push(button('되돌리기', () => onSave({ billedAt: null, billedWon: null }), false));
-    actions.push(button('입금 확인', () => onSave({ paidAt: now(), paidWon: billWon })));
+  if (!monthEnded) {
+    chips.push(<Chip key="open" text="이달 집계 중 · 말일 뒤 정산" tone="zinc" />);
   } else {
-    chips.push(chip(`청구 전 · ${billDue.slice(5).replace('-', '/')}까지`, todayYmd > billDue ? 'rose' : 'zinc'));
-    actions.push(button('청구함', () => onSave({ billedAt: now(), billedWon: billWon })));
+    // 정산서
+    if (status?.billedAt) chips.push(<Chip key="billed" text={`정산서 보냄 ${kstMd(status.billedAt)}`} tone="zinc" />);
+    actions.push(button(copied ? '복사됨' : '정산서 복사', onCopy, false, <Copy size={12} />));
+
+    // 5일 납부
+    if (row.dueWon > 0) {
+      if (status?.paidAt) {
+        chips.push(<Chip key="paid" text={`납부 확인 ${kstMd(status.paidAt)}`} tone="emerald" />);
+        if (status.paidWon != null && status.paidWon !== row.dueWon) {
+          chips.push(
+            <Chip key="paid-diff" text={`확인 때 ${won(status.paidWon)} · 지금 ${won(row.dueWon)}`} tone="amber" />
+          );
+        }
+        actions.push(button('납부 되돌리기', () => onSave({ paidAt: null, paidWon: null }), false));
+      } else {
+        chips.push(
+          todayYmd > dueYmd ? (
+            <Chip key="due" text={`미납 ${won(row.dueWon)} → 10일 지급에서 차감`} tone="rose" />
+          ) : (
+            <Chip key="due" text={`${ymdMd(dueYmd)}까지 납부 ${won(row.dueWon)}`} tone="fuchsia" />
+          )
+        );
+        actions.push(button('납부 확인', () => onSave({ paidAt: now(), paidWon: row.dueWon })));
+      }
+    }
+
+    // 10일 지급
+    if (settlement.payoutWon > 0) {
+      if (status?.payoutAt) {
+        chips.push(<Chip key="payout" text={`지급 완료 ${kstMd(status.payoutAt)}`} tone="emerald" />);
+        if (status.payoutWon != null && status.payoutWon !== settlement.payoutWon) {
+          chips.push(
+            <Chip
+              key="payout-diff"
+              text={`지급 때 ${won(status.payoutWon)} · 지금 ${won(settlement.payoutWon)}`}
+              tone="amber"
+            />
+          );
+        }
+        actions.push(button('지급 되돌리기', () => onSave({ payoutAt: null, payoutWon: null }), false));
+      } else {
+        chips.push(
+          <Chip
+            key="payout"
+            text={`${ymdMd(payYmd)} 지급 ${won(settlement.payoutWon)}${
+              settlement.deductedWon > 0 ? ` (미납 ${won(settlement.deductedWon)} 뺌)` : ''
+            }`}
+            tone={todayYmd > payYmd ? 'rose' : 'fuchsia'}
+          />
+        );
+        actions.push(button('지급 완료', () => onSave({ payoutAt: now(), payoutWon: settlement.payoutWon })));
+      }
+    } else if (row.dueWon === 0 && row.payoutBaseWon <= 0) {
+      chips.push(<Chip key="none" text="정산할 금액 없음" tone="zinc" />);
+    }
+
+    if (settlement.stillOwedWon > 0) {
+      chips.push(<Chip key="owed" text={`업체가 더 낼 돈 ${won(settlement.stillOwedWon)}`} tone="amber" />);
+    }
   }
 
   return (
     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-neutral-800/70 pt-2.5">
       <div className="flex flex-wrap items-center gap-1.5">{chips}</div>
-      {actions.length ? <div className="flex items-center gap-1.5">{actions}</div> : null}
+      {actions.length ? <div className="flex flex-wrap items-center gap-1.5">{actions}</div> : null}
+    </div>
+  );
+}
+
+/** 월 이용료 등 · 조정 — 손으로 넣는 값 */
+function ExtrasEditor({
+  status,
+  saving,
+  onSave,
+}: {
+  status?: HqSettlementStatus;
+  saving: boolean;
+  onSave: (patch: HqSettlementPatch) => void;
+}) {
+  const [other, setOther] = useState(status?.otherChargeWon ? String(status.otherChargeWon) : '');
+  const [otherMemo, setOtherMemo] = useState(status?.otherChargeMemo || '');
+  const [adjust, setAdjust] = useState(status?.adjustWon ? String(status.adjustWon) : '');
+  const [adjustMemo, setAdjustMemo] = useState(status?.adjustMemo || '');
+
+  const toWon = (v: string, allowMinus: boolean): number | null => {
+    const cleaned = v.replace(/[^\d-]/g, '');
+    if (!cleaned || cleaned === '-') return null;
+    const n = parseInt(cleaned, 10);
+    if (!Number.isFinite(n)) return null;
+    return allowMinus ? n : Math.max(0, n);
+  };
+
+  const input =
+    'w-full rounded-lg bg-neutral-950 border border-neutral-800 px-2.5 py-1.5 text-[13px] font-bold text-white placeholder:text-zinc-600 focus:outline-none focus:border-fuchsia-500/50';
+
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-[7rem_1fr] gap-2 items-center">
+        <span className="text-[13px] text-zinc-400 font-bold">월 이용료 등</span>
+        <div className="grid grid-cols-2 gap-2">
+          <input
+            inputMode="numeric"
+            value={other}
+            onChange={(e) => setOther(e.target.value)}
+            placeholder="원 (부가세 포함)"
+            className={input}
+          />
+          <input
+            value={otherMemo}
+            maxLength={60}
+            onChange={(e) => setOtherMemo(e.target.value)}
+            placeholder="메모 (정산서에 나감)"
+            className={input}
+          />
+        </div>
+        <span className="text-[13px] text-zinc-400 font-bold">조정 (±)</span>
+        <div className="grid grid-cols-2 gap-2">
+          <input
+            inputMode="numeric"
+            value={adjust}
+            onChange={(e) => setAdjust(e.target.value)}
+            placeholder="원 · 덜 주면 앞에 −"
+            className={input}
+          />
+          <input
+            value={adjustMemo}
+            maxLength={60}
+            onChange={(e) => setAdjustMemo(e.target.value)}
+            placeholder="메모 (예: 11월 이의 차액)"
+            className={input}
+          />
+        </div>
+      </div>
+      <div className="flex justify-end">
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() =>
+            onSave({
+              otherChargeWon: toWon(other, false),
+              otherChargeMemo: otherMemo.trim() || null,
+              adjustWon: toWon(adjust, true),
+              adjustMemo: adjustMemo.trim() || null,
+            })
+          }
+          className="px-3 py-1.5 rounded-lg text-[12px] font-black border border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-100 hover:bg-fuchsia-500/25 disabled:opacity-40"
+        >
+          {saving ? '저장 중…' : '저장'}
+        </button>
+      </div>
     </div>
   );
 }
