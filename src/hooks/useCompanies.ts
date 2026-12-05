@@ -353,7 +353,16 @@ export function useCompanies({
         await ensureFirestoreAuth();
         await setDoc(doc(db, 'companies', companyId), { isOpen }, { merge: true });
       } catch (err: unknown) {
+        // 예전엔 실패해도 화면만 바뀌어 「마감했는데 예약이 계속 들어오는」 일이 생길 수 있었다
         console.warn(`Firestore setDoc for companies/${companyId} failed:`, err);
+        setCompanies((prev) =>
+          prev.map((c) => (c.id === companyId ? { ...c, isOpen: !isOpen } : c))
+        );
+        window.alert(
+          `예약 받기 설정을 저장하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.\n(${
+            err instanceof Error ? err.message : String(err)
+          })`
+        );
       }
     },
     [companyInfo]

@@ -373,11 +373,15 @@ export default function MasterSettingsView({
       const res = await upsertCompanyEmployees({
         companyId: companyInfo.id,
         employees: nextEmployees,
+        op: { type: 'add', employee: newEmployee },
       });
       ({ employees: nextEmployees, skipped: skippedIds } = applySavedEmployees(nextEmployees, res));
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
       alert(
-        `직원을 저장하지 못했어요.\n다시 로그인한 뒤 해 주세요.\n(${err instanceof Error ? err.message : String(err)})`
+        /권한|로그인/.test(msg)
+          ? `직원을 저장하지 못했어요.\n다시 로그인한 뒤 해 주세요.\n(${msg})`
+          : `직원을 저장하지 못했어요.\n${msg}`
       );
       return;
     }
@@ -425,14 +429,19 @@ export default function MasterSettingsView({
     let skippedIds: string[] = [];
 
     try {
+      const target = employeeList.find((emp) => emp.id === empId);
       const res = await upsertCompanyEmployees({
         companyId: companyInfo.id,
         employees: nextEmployees,
+        op: { type: 'remove', employeeId: empId, loginId: target?.loginId },
       });
       ({ employees: nextEmployees, skipped: skippedIds } = applySavedEmployees(nextEmployees, res));
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
       alert(
-        `직원을 삭제하지 못했어요.\n다시 로그인한 뒤 해 주세요.\n(${err instanceof Error ? err.message : String(err)})`
+        /권한|로그인/.test(msg)
+          ? `직원을 삭제하지 못했어요.\n다시 로그인한 뒤 해 주세요.\n(${msg})`
+          : `직원을 삭제하지 못했어요.\n${msg}`
       );
       return;
     }

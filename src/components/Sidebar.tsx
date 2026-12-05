@@ -1,4 +1,5 @@
 ﻿import React from 'react';
+import { APP_VERSION } from '../constants/appVersion';
 import {
   X,
   Camera,
@@ -374,7 +375,7 @@ export default function Sidebar({
           </div>
 
           <p className="text-[13px] text-zinc-650 font-mono text-center mt-3">
-            에어픽 1.0.8
+            에어픽 {APP_VERSION}
           </p>
         </div>
 

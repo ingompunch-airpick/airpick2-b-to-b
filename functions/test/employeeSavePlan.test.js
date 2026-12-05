@@ -80,3 +80,82 @@ test('바뀐 게 없으면 아무도 끊지 않는다', () => {
   const list = [{ id: 'emp_a', password: 'p1' }];
   assert.deepEqual(employeeIdsToLogOut(list, list), []);
 });
+
+const {
+  applyEmployeeChange,
+  currentEmployeesFrom,
+  parseEmployeeOp,
+} = require('../lib/admin/employeeSavePlan.js');
+
+const server = [
+  { id: 'emp_a', loginId: 'kim01', password: 'p1', name: '김기사', role: 'driver' },
+  { id: 'emp_b', loginId: 'lee02', password: 'p2', name: '이기사', role: 'driver' },
+  { id: 'emp_c', loginId: 'park03', password: 'p3', name: '박기사', role: 'admin' }, // 다른 기기에서 방금 추가
+];
+
+test('새 앱 추가: 서버 목록에 한 명만 더한다', () => {
+  const plan = applyEmployeeChange(server, parseEmployeeOp({
+    type: 'add', employee: { id: 'emp_d', loginId: 'Choi04', password: 'p4', name: '최기사' },
+  }), undefined);
+  assert.equal(plan.ok, true);
+  assert.deepEqual(plan.employees.map((e) => e.loginId), ['kim01', 'lee02', 'park03', 'choi04']);
+});
+
+test('새 앱 삭제: 그 한 명만 뺀다', () => {
+  const plan = applyEmployeeChange(server, parseEmployeeOp({ type: 'remove', employeeId: 'emp_b' }), undefined);
+  assert.deepEqual(plan.employees.map((e) => e.id), ['emp_a', 'emp_c']);
+});
+
+test('예전 앱 추가: 오래된 목록(박기사 없음)이 와도 박기사를 지우지 않는다', () => {
+  const stale = [
+    { id: 'emp_a', loginId: 'kim01' },
+    { id: 'emp_b', loginId: 'lee02' },
+    { id: 'emp_d', loginId: 'choi04', password: 'p4', name: '최기사' },
+  ];
+  const plan = applyEmployeeChange(server, null, stale);
+  assert.equal(plan.ok, true);
+  assert.deepEqual(plan.employees.map((e) => e.loginId), ['kim01', 'lee02', 'park03', 'choi04']);
+  assert.deepEqual(plan.ignoredStale, ['park03']);
+});
+
+test('예전 앱 삭제: 한 명만 빠졌으면 그 한 명 삭제', () => {
+  const plan = applyEmployeeChange(server, null, [
+    { id: 'emp_a', loginId: 'kim01' },
+    { id: 'emp_c', loginId: 'park03' },
+  ]);
+  assert.deepEqual(plan.employees.map((e) => e.loginId), ['kim01', 'park03']);
+});
+
+test('예전 앱 삭제인데 둘 이상 빠졌으면(오래된 목록) 아무도 지우지 않는다', () => {
+  const plan = applyEmployeeChange(server, null, [{ id: 'emp_a', loginId: 'kim01' }]);
+  assert.deepEqual(plan.employees.map((e) => e.loginId), ['kim01', 'lee02', 'park03']);
+  assert.deepEqual(plan.ignoredStale, ['lee02', 'park03']);
+});
+
+test('추가 때 같은 로그인 ID·빈 비밀번호는 막는다', () => {
+  assert.equal(applyEmployeeChange(server, parseEmployeeOp({ type: 'add', employee: { loginId: 'KIM01', password: 'x' } })).ok, false);
+  assert.equal(applyEmployeeChange(server, parseEmployeeOp({ type: 'add', employee: { loginId: 'new9' } })).ok, false);
+});
+
+test('예전 공개 목록에만 있는 직원도 현재 목록에 포함한다 (비밀번호 없으면 skipped)', () => {
+  const cur = currentEmployeesFrom([server[0]], [
+    { id: 'emp_a', loginId: 'kim01' },
+    { id: 'emp_x', loginId: 'old01', password: 'legacy' },
+    { id: 'emp_y', loginId: 'ghost' },
+  ]);
+  const plan = applyEmployeeChange(cur, parseEmployeeOp({ type: 'remove', employeeId: 'nope' }));
+  assert.deepEqual(plan.employees.map((e) => e.loginId), ['kim01', 'old01']);
+  assert.deepEqual(plan.skipped, ['ghost']);
+});
+
+test('예전 앱 목록에 이미 지운 직원(비밀번호 없음)이 남아 있어도 새 직원 추가는 된다', () => {
+  const plan = applyEmployeeChange(server, null, [
+    { id: 'emp_a', loginId: 'kim01' },
+    { id: 'emp_b', loginId: 'lee02' },
+    { id: 'emp_c', loginId: 'park03' },
+    { id: 'emp_z', loginId: 'deleted9' },
+    { id: 'emp_d', loginId: 'choi04', password: 'p4' },
+  ]);
+  assert.equal(plan.ok, true);
+  assert.deepEqual(plan.employees.map((e) => e.loginId), ['kim01', 'lee02', 'park03', 'choi04']);
+});

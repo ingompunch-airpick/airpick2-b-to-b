@@ -11,6 +11,7 @@ import {
   downloadImageFromUrl,
   photoDownloadFilename,
 } from '../utils/downloadImage';
+import { isNativePartnerApp } from '../utils/hqWebOnly';
 import { cn } from '../lib/utils';
 
 type DateRange = '7d' | '30d' | 'all';
@@ -107,6 +108,11 @@ function GalleryModal({
   };
 
   const handleDownloadAll = async () => {
+    if (isNativePartnerApp()) {
+      // 앱에서는 사진마다 브라우저 창이 열리므로 한 장씩 저장하게 안내
+      alert('앱에서는 사진을 한 장씩 눌러 저장해 주세요. (브라우저에서 사진을 길게 눌러 저장)');
+      return;
+    }
     setDownloading('all');
     try {
       await downloadAllImages(urls, carLabel);

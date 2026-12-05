@@ -11,7 +11,7 @@ type PhotoTab = 'register' | 'search';
 interface Props {
   onBack: () => void;
   reservations: Reservation[];
-  onUpdateImages: (resId: string, imageUrls: string[]) => Promise<void>;
+  onUpdateImages: (resId: string, imageUrls: string[], opts?: { replace?: boolean }) => Promise<void>;
   /** 대표·부관리자·본사만 — 입고 뒤 잘못 넣은 사진 빼기 */
   onRemovePhoto?: (resId: string, url: string) => Promise<string[]>;
 }

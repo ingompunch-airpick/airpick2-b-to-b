@@ -84,18 +84,30 @@ export type UpsertEmployeesResult = {
  * 직원 목록 저장 (비밀번호 → secrets).
  * 권한은 Gate 로그인 시 발급된 Auth 토큰 기준 — 마스터 비번을 브라우저에 저장하지 않음.
  */
+export type EmployeeChange =
+  | { type: 'add'; employee: Employee }
+  | { type: 'remove'; employeeId: string; loginId?: string };
+
 export async function upsertCompanyEmployees(input: {
   companyId: string;
   employees: Employee[];
+  /** 이번에 바꾸는 한 명. 서버는 이것만 반영하고 목록 전체로 덮어쓰지 않는다 */
+  op: EmployeeChange;
   masterPassword?: string;
 }): Promise<UpsertEmployeesResult> {
   const call = httpsCallable<
-    { companyId: string; employees: Employee[]; masterPassword?: string },
+    {
+      companyId: string;
+      employees: Employee[];
+      op: EmployeeChange;
+      masterPassword?: string;
+    },
     UpsertEmployeesResult
   >(functions, 'upsertCompanyEmployees');
   try {
     const result = await call({
       companyId: input.companyId,
+      op: input.op,
       masterPassword: input.masterPassword?.trim() || undefined,
       employees: input.employees.map((e) => ({
         id: e.id,

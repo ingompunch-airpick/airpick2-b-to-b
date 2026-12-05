@@ -601,7 +601,18 @@ export default function SearchReceptionView({
       editSearchedDepartureTerminal,
       editSearchedArrivalTerminal
     );
-    const computedPrice = getCalculatePrice(partner, depFullStr, arrFullStr, editSearchedIsIndoor, isT2);
+    const grossPrice = partnerObj
+      ? getCalculatePrice(partner, depFullStr, arrFullStr, editSearchedIsIndoor, isT2)
+      : 0;
+    // 손님이 쓴 포인트·옛 가입 쿠폰은 다시 계산해도 빼 둔다 (예약 상세 수정과 같은 기준)
+    const discountWon =
+      Math.max(0, Math.floor(Number(editingSearchedRes.pointSpentWon) || 0)) +
+      Math.max(0, Math.floor(Number(editingSearchedRes.signupCouponWon) || 0));
+    // 업체 요금을 못 읽었으면(0) 받아 둔 금액을 덮지 않는다
+    const computedPrice =
+      grossPrice > 0
+        ? Math.max(0, grossPrice - discountWon)
+        : Number(editingSearchedRes.totalPrice) || 0;
     const totalPrice = editSearchedPriceManual
       ? Math.max(0, Math.round(Number(editSearchedTotalPrice) || 0))
       : computedPrice;
@@ -648,10 +659,12 @@ export default function SearchReceptionView({
         prev.map((r) => (r.id === editingSearchedRes.id ? { ...r, ...updatePayload } : r))
       );
       alert('예약 정보가 수정됐습니다.');
-    } catch (_) {
-      alert('수정 저장에 실패했습니다.\n\n인터넷 연결 후 다시 저장해 주세요.');
-    } finally {
       setEditingSearchedRes(null);
+    } catch (err) {
+      // 실패하면 고친 내용이 남아 있게 창을 닫지 않는다
+      alert(
+        `수정 저장에 실패했습니다.\n\n인터넷 연결 후 다시 저장해 주세요.\n(${err instanceof Error ? err.message : String(err)})`
+      );
     }
   };
 

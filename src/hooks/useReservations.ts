@@ -608,16 +608,25 @@ export function useReservations({
   );
 
   const handleUpdateReservationImages = useCallback(
-    async (resId: string, imageUrls: string[]) => {
+    /**
+     * 차량 사진 저장.
+     * - 기본(추가): 서버에 지금 있는 사진 + 보낸 사진 (다른 폰에서 방금 올린 사진을 지우지 않게)
+     * - replace: 보낸 목록 그대로 (사진 빼기)
+     * 예전에는 setState 안에서 현재 사진을 읽어, 빼기가 저장되지 않거나(빠진 사진이 다시 합쳐짐)
+     * 반대로 추가 때 다른 사진이 빠지는 일이 생길 수 있었다.
+     */
+    async (resId: string, imageUrls: string[], opts?: { replace?: boolean }) => {
       const operatorName = resolveOperatorLabel({ isEmployee, employeeName, isSuperAdmin });
       await ensureFirestoreAuth();
 
-      let merged = imageUrls;
-      setReservations((prev) => {
-        const current = prev.find((r) => r.id === resId);
-        merged = mergeReservationImageUrls(current?.images, imageUrls);
-        return prev;
-      });
+      let merged = mergeReservationImageUrls([], imageUrls);
+      if (!opts?.replace) {
+        const snap = await getDoc(doc(db, 'reservations', resId)).catch(() => null);
+        const serverImages = snap?.exists()
+          ? getReservationPhotoUrls({ ...(snap.data() as Reservation), id: resId })
+          : allReservations.find((r) => r.id === resId)?.images;
+        merged = mergeReservationImageUrls(serverImages, imageUrls);
+      }
 
       const stamp = {
         images: merged,
@@ -641,7 +650,7 @@ export function useReservations({
         prev.map((r) => (r.id === resId ? { ...r, ...stamp } : r))
       );
     },
-    [isEmployee, employeeName, isSuperAdmin]
+    [isEmployee, employeeName, isSuperAdmin, allReservations]
   );
 
   /**

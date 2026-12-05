@@ -10,7 +10,7 @@ interface Props {
   onBack?: () => void;
   embedded?: boolean;
   reservations: Reservation[];
-  onUpdateImages: (resId: string, imageUrls: string[]) => Promise<void>;
+  onUpdateImages: (resId: string, imageUrls: string[], opts?: { replace?: boolean }) => Promise<void>;
 }
 
 // ── 카드 1개 ───────────────────────────────────────────
@@ -19,7 +19,7 @@ function PhotoCard({
   onUpdateImages,
 }: {
   res: Reservation;
-  onUpdateImages: (resId: string, imageUrls: string[]) => Promise<void>;
+  onUpdateImages: (resId: string, imageUrls: string[], opts?: { replace?: boolean }) => Promise<void>;
 }) {
   const [previews, setPreviews] = useState<string[]>(res.images ?? []);
   const [isSaving, setIsSaving] = useState(false);
@@ -79,7 +79,7 @@ function PhotoCard({
     if (!onlyRemote) return;
     setIsSaving(true);
     try {
-      await onUpdateImages(res.id!, next);
+      await onUpdateImages(res.id!, next, { replace: true });
       setSaved(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : '삭제 저장에 실패했습니다.');
@@ -227,8 +227,8 @@ export default function ScratchUploadView({
       !doneIds.has(r.id)
   );
 
-  const handleUpdateImages = async (resId: string, urls: string[]) => {
-    await onUpdateImages(resId, urls);
+  const handleUpdateImages = async (resId: string, urls: string[], opts?: { replace?: boolean }) => {
+    await onUpdateImages(resId, urls, opts);
     setDoneIds((prev) => new Set([...prev, resId]));
   };
 

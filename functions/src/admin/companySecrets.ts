@@ -157,8 +157,26 @@ export async function resolveEmployeeForVerify(
     role: pub.role === 'admin' ? 'admin' : 'driver',
   };
 
+  // 비밀번호만 secrets 로 옮긴다. 공개 직원 목록은 그대로 두고(다른 직원을 지우지 않게)
+  // 이 직원 칸의 비밀번호만 지우고, 로그인 확인용 employeeIds 에 이 직원을 넣는다.
   const existing = await readSecretEmployees(companyId);
-  const next = [...existing.filter((e) => e.loginId !== want), migrated];
-  await writeCompanyEmployees(companyId, next);
+  const next = normalizeSecretEmployees([...existing.filter((e) => e.loginId !== want), migrated]);
+  await companyLoginSecretsRef(companyId).set(
+    { employees: next, employeesUpdatedAt: new Date().toISOString() },
+    { merge: true }
+  );
+  const publicNext = publicEmps.map((e) => {
+    const lid = typeof e?.loginId === 'string' ? e.loginId.trim().toLowerCase() : '';
+    if (lid !== want) return e;
+    const { password: _pw, ...rest } = e as Record<string, unknown>;
+    return { ...rest, id: migrated.id };
+  });
+  const prevIds = Array.isArray(companySnap.data()?.employeeIds)
+    ? (companySnap.data()?.employeeIds as unknown[]).filter((x): x is string => typeof x === 'string')
+    : null;
+  const update: Record<string, unknown> = { employees: publicNext };
+  // employeeIds 가 아직 없는 예전 문서는 규칙이 확인하지 않으므로 그대로 둔다
+  if (prevIds) update.employeeIds = Array.from(new Set([...prevIds, migrated.id]));
+  await admin.firestore().collection('companies').doc(companyId).set(update, { merge: true });
   return migrated;
 }

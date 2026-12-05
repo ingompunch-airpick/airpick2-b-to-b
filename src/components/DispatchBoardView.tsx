@@ -4,6 +4,7 @@ import { ChevronDown, ChevronUp, Download, Printer, Settings2 } from 'lucide-rea
 import type { Company, Reservation } from '../types';
 import DateNavBar from './DateNavBar';
 import { getKSTDateOnlyString } from '../utils/kstDate';
+import { HQ_WEB_ORIGIN, isNativePartnerApp } from '../utils/hqWebOnly';
 import { normalizeDateString } from '../utils/reservationNormalize';
 import {
   formatParkingLotLabel,
@@ -342,11 +343,18 @@ export default function DispatchBoardView({
     [companies, prefs.features.maskPhoneOnPrint]
   );
 
+  /** 앱(안드로이드 웹뷰)은 인쇄·파일 내려받기가 안 된다 — 누르면 아무 일도 없던 문제 */
+  const webOnlyNotice = () => {
+    window.alert(`인쇄·CSV 저장은 PC 웹에서 해 주세요.\n${HQ_WEB_ORIGIN}\n(같은 아이디로 로그인)`);
+  };
+
   const handlePrint = () => {
+    if (isNativePartnerApp()) return webOnlyNotice();
     window.print();
   };
 
   const handleCsv = () => {
+    if (isNativePartnerApp()) return webOnlyNotice();
     const day = normalizeDateString(selectedDate) || getKSTDateOnlyString();
     const cols = prefs.features.csvVisibleOnly
       ? visibleCols
