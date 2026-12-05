@@ -218,10 +218,73 @@ export async function lookupCustomerByBookingNo(
   };
 }
 
-/** 예약번호(AP-…)면 예약번호, 전화(01…)면 전화, 아니면 차량번호 */
+/** 「홍길동」 또는 「홍길동 12/20」 — 이름(정확히 같은 이름) + 입고·출고 날짜(월/일)로 좁히기 */
+export function parseNameQuery(raw: string): { name: string; monthDay: string | null } | null {
+  const parts = String(raw || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return null;
+  let monthDay: string | null = null;
+  const nameParts: string[] = [];
+  for (const p of parts) {
+    const m = p.match(/^(?:\d{4}[./-])?(\d{1,2})[./-](\d{1,2})$/);
+    if (m && !monthDay) {
+      monthDay = `${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+      continue;
+    }
+    nameParts.push(p);
+  }
+  const name = nameParts.join(' ');
+  if (!name || /\d/.test(name)) return null;
+  return { name, monthDay };
+}
+
+export async function lookupCustomerByName(raw: string): Promise<HqCustomerLookupResult> {
+  await ensurePlatformAdminAuth();
+  const parsed = parseNameQuery(raw);
+  if (!parsed) throw new Error('이름을 입력해 주세요. 날짜로 좁히려면 「홍길동 12/20」처럼 입력하세요.');
+  const snap = await getDocs(
+    query(collection(db, 'reservations'), where('userName', '==', parsed.name))
+  );
+  let rows: Reservation[] = [];
+  for (const d of snap.docs) {
+    const [row] = normalizeDocsArray([{ id: d.id, ...d.data() }]);
+    if (row?.id) rows.push(row);
+  }
+  if (parsed.monthDay) {
+    const md = parsed.monthDay;
+    rows = rows.filter(
+      (r) => String(r.departureDate || '').endsWith(md) || String(r.arrivalDate || '').endsWith(md)
+    );
+  }
+  rows.sort((a, b) => String(b.departureDate || '').localeCompare(String(a.departureDate || '')));
+  // 한 사람만 나오면 그 사람 전화로 다른 예약·방문 기록까지 붙인다
+  const phones = new Set(rows.map((r) => normalizePhoneDigits(String(r.phone || ''))).filter(Boolean));
+  if (phones.size === 1) {
+    const only = [...phones][0];
+    if (only.length >= 10 && only.startsWith('01')) {
+      try {
+        const byPhone = await lookupCustomerByPhone(only);
+        const rest = byPhone.reservations.filter((r) => !rows.some((f) => f.id === r.id));
+        return { ...byPhone, reservations: [...rows, ...rest].slice(0, 50) };
+      } catch {
+        /* 이름 결과만 */
+      }
+    }
+  }
+  return {
+    phoneKey: '',
+    phoneDisplay: `이름 ${parsed.name}${parsed.monthDay ? ` · ${parsed.monthDay.replace('-', '/')}` : ''}${
+      phones.size > 1 ? ` (${phones.size}명)` : ''
+    }`,
+    customer: null,
+    reservations: rows.slice(0, 50),
+  };
+}
+
+/** 예약번호(AP-…)면 예약번호, 전화(01…)면 전화, 한글·영문 이름이면 이름, 아니면 차량번호 */
 export async function lookupHqCustomer(raw: string): Promise<HqCustomerLookupResult> {
   const trimmed = String(raw || '').trim();
   if (normalizeBookingNoInput(trimmed)) return lookupCustomerByBookingNo(trimmed);
+  if (parseNameQuery(trimmed) && !/^\d/.test(trimmed)) return lookupCustomerByName(trimmed);
   const phoneDigits = normalizePhoneDigits(trimmed);
   if (phoneDigits.length >= 10 && phoneDigits.startsWith('01')) {
     return lookupCustomerByPhone(trimmed);
