@@ -419,6 +419,10 @@ export default function App() {
         return;
       }
       await handleUpdateValetStatus(id, 'request_out');
+    } else if (st === 'cancelled') {
+      // 본사 고객 조회·업체 상세에서 바로 되살리기 (환불 끝난 건·결제 시간 초과 건은 안에서 막힘)
+      if (!await appConfirm(`${driverDetailRes.userName || '손님'}님 취소 건을 「예약완료」로 복구할까요?`)) return;
+      await handleUpdateValetStatus(id, 'pending');
     } else {
       return;
     }

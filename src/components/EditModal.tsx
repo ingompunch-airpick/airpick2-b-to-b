@@ -268,7 +268,8 @@ export default function EditModal({
       driverDetailRes.status === 'request_out');
   /** 기사: 입고→입고예정, 출고→출고예정 / 담당자: 입고완료·출고완료 되돌리기 */
   const revertLabel = (() => {
-    if (!onRevertStatus || cancelled) return null;
+    if (!onRevertStatus) return null;
+    if (cancelled) return '접수 복구';
     const st = driverDetailRes.status;
     if (st === 'pending_in') return '예약완료로 되돌리기';
     if (st === 'request_out') return '출고예정으로 되돌리기';
