@@ -3,7 +3,9 @@
  * 지난달 1일~말일 출고 완료분(B2C)을 한 장으로:
  * - 업체 → 에어픽, 다음 달 5일까지: 현장 결제 수수료(건당 5,000원 + 부가세) + 월 이용료 등
  * - 에어픽 → 업체, 다음 달 10일: 온라인 결제 이용요금 − 수수료(부가세 포함) + 현장 결제 할인·포인트 보전 ± 조정
- *   5일까지 안 낸 금액은 10일 지급액에서 뺀다. 지급은 토스페이먼츠 지급대행.
+ *   5일까지 안 낸 금액은 10일 지급액에서 뺀다.
+ * 지급: 지급대행 없이 에어픽 계좌에서 직접 이체(2026-12-05 대표 결정) — 업체 계좌는 본사 전용 문서에 두고,
+ *   「이체 목록」 CSV를 은행 대량이체에 옮겨 붙인다.
  */
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { ChevronLeft, ChevronRight, Copy, Download } from 'lucide-react';
@@ -16,6 +18,7 @@ import {
   type HqSettlementStatus,
 } from '../lib/hqSettlementStatus';
 import { monthLabelFromPrefix, shiftMonthPrefix } from '../utils/hqAnalytics';
+import { savePayoutAccount, subscribePayoutAccounts } from '../lib/hqPrivateFirestore';
 import {
   B2C_COMMISSION_START_YMD,
   buildCommissionCsv,
@@ -24,6 +27,7 @@ import {
   buildStatementText,
   commissionKindLabel,
   downloadCommissionCsv,
+  hasPayoutAccount,
   listMonthStatementBookings,
   monthPeriod,
   rateLabelPercent,
@@ -32,6 +36,7 @@ import {
   sumAffiliateCustomerDiscountInMonth,
   sumMonthlyStatements,
   type MonthlyStatementRow,
+  type PayoutAccount,
   type StatementExtras,
 } from '../utils/b2cCommission';
 
@@ -70,6 +75,35 @@ export default function HqCommissionSettlementView({
   const [statusError, setStatusError] = useState('');
   const [savingId, setSavingId] = useState('');
   const [copiedId, setCopiedId] = useState('');
+  const [accounts, setAccounts] = useState<Record<string, PayoutAccount>>({});
+  const [accountSavingId, setAccountSavingId] = useState('');
+
+  useEffect(() => {
+    try {
+      return subscribePayoutAccounts(
+        (map) => setAccounts(map),
+        () => setStatusError('업체 지급 계좌를 불러오지 못했습니다.')
+      );
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  const saveAccount = async (companyId: string, account: PayoutAccount) => {
+    setAccountSavingId(companyId);
+    setStatusError('');
+    try {
+      await savePayoutAccount(companyId, account);
+    } catch (err) {
+      setStatusError(
+        err instanceof Error && /permission/i.test(err.message)
+          ? '계좌 저장 권한이 없습니다. 규칙(firestore:rules) 배포가 필요해요.'
+          : '계좌를 저장하지 못했습니다. 잠시 후 다시 눌러 주세요.'
+      );
+    } finally {
+      setAccountSavingId('');
+    }
+  };
 
   const started = monthPrefix >= B2C_COMMISSION_START_YMD.slice(0, 7);
   const schedule = statementSchedule(monthPrefix);
@@ -111,6 +145,9 @@ export default function HqCommissionSettlementView({
   const unpaidDue = rows.reduce((acc, r) => (statusById[r.id]?.paidAt ? acc : acc + r.dueWon), 0);
   const payoutDone = settled.filter((s) => s.settlement.payoutWon > 0 && statusById[s.row.id]?.payoutAt).length;
   const payoutTargets = settled.filter((s) => s.settlement.payoutWon > 0).length;
+  const missingAccounts = settled.filter(
+    (s) => s.settlement.payoutWon > 0 && !hasPayoutAccount(accounts[s.row.id])
+  ).length;
   const affiliateSum = useMemo(
     () => sumAffiliateCustomerDiscountInMonth(reservations, monthPrefix),
     [reservations, monthPrefix]
@@ -173,7 +210,7 @@ export default function HqCommissionSettlementView({
   };
 
   const exportPayoutCsv = () => {
-    downloadCommissionCsv(`airpick-payout-${monthPrefix}.csv`, buildPayoutCsv(settled, monthPrefix));
+    downloadCommissionCsv(`airpick-payout-${monthPrefix}.csv`, buildPayoutCsv(settled, monthPrefix, accounts));
   };
 
   const goPrev = () => {
@@ -206,7 +243,7 @@ export default function HqCommissionSettlementView({
               업체가 5일까지 낼 돈 = 현장 결제 수수료(건당 5,000원 + 부가세) + 월 이용료 등 · 에어픽이 10일에 줄 돈 =
               온라인 결제 이용요금 − 수수료(요율, 부가세 포함) + 현장 결제 손님이 쓴 에어픽 할인·포인트 ± 조정 · 5일까지 안
               낸 돈은 10일 지급액에서 뺌 · 온라인 결제의 쿠폰·포인트는 에어픽 부담 · 휴일이면 다음 영업일 · 이의는 지급일부터
-              7일 · 지급은 토스페이먼츠 지급대행 · 세무 처리는 세무사 확인 전
+              7일 · 지급은 지급대행 없이 에어픽 계좌에서 직접 이체(「이체 목록」을 은행 대량이체에 옮겨 붙임) · 세무 처리는 세무사 확인 전
             </p>
           ) : null}
         </div>
@@ -284,16 +321,19 @@ export default function HqCommissionSettlementView({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[13px] text-zinc-500 font-bold">
               업체 {rows.length}곳 · 출고 완료가 바뀌면 숫자도 바뀌어요
+              {missingAccounts > 0 ? (
+                <span className="text-amber-300"> · 지급 계좌 없는 업체 {missingAccounts}곳</span>
+              ) : null}
             </p>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                disabled={payoutTargets === 0 && settled.every((s) => s.settlement.stillOwedWon === 0)}
+                disabled={payoutTargets === 0}
                 onClick={exportPayoutCsv}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-black border border-fuchsia-500/40 text-fuchsia-100 bg-fuchsia-500/10 hover:bg-fuchsia-500/20 disabled:opacity-40"
               >
                 <Download size={14} />
-                지급 목록
+                이체 목록
               </button>
               <button
                 type="button"
@@ -331,6 +371,17 @@ export default function HqCommissionSettlementView({
                       <div className="min-w-0">
                         <span className="text-[15px] font-black text-white truncate block">{row.name}</span>
                         <span className="text-[13px] text-zinc-500 font-bold font-mono">{rowSummary(row)}</span>
+                        <span
+                          className={`text-[13px] font-bold block ${
+                            hasPayoutAccount(accounts[row.id])
+                              ? 'text-zinc-500'
+                              : settlement.payoutWon > 0
+                                ? 'text-amber-300'
+                                : 'text-zinc-600'
+                          }`}
+                        >
+                          {accountLabel(accounts[row.id])}
+                        </span>
                       </div>
                       <div className="text-right shrink-0">
                         <span className="text-[15px] font-black font-mono text-emerald-300 block">
@@ -366,6 +417,12 @@ export default function HqCommissionSettlementView({
 
                     {open ? (
                       <div className="mt-3 space-y-3 border-t border-neutral-800 pt-3">
+                        <PayoutAccountEditor
+                          key={`acc-${row.id}-${JSON.stringify(accounts[row.id] || {})}`}
+                          account={accounts[row.id]}
+                          saving={accountSavingId === row.id}
+                          onSave={(account) => saveAccount(row.id, account)}
+                        />
                         <ExtrasEditor
                           key={`${monthPrefix}-${row.id}-${st?.updatedAt || ''}`}
                           status={st}
@@ -405,6 +462,12 @@ export default function HqCommissionSettlementView({
                                 접수 {b.createdYmd.slice(5)} · 출고 {b.exitYmd.slice(5)}
                               </span>
                             </div>
+                            {b.online && b.paymentId ? (
+                              <p className="text-[12px] text-zinc-500 font-mono mt-1 truncate">
+                                결제번호 {b.paymentId} · {b.paidWon.toLocaleString()}원
+                                {b.paidYmd ? ` · ${b.paidYmd.slice(5)} 결제` : ''}
+                              </p>
+                            ) : null}
                             <div className="grid grid-cols-4 gap-1 mt-1.5 text-[13px] font-mono">
                               <span className="text-zinc-400">정가 {b.baseWon.toLocaleString()}</span>
                               <span className="text-fuchsia-300">수수료 {b.feeWon.toLocaleString()}</span>
@@ -441,6 +504,12 @@ export default function HqCommissionSettlementView({
       )}
     </div>
   );
+}
+
+/** 「국민 123-45-6789 홍길동」, 없으면 안내 */
+function accountLabel(a?: PayoutAccount): string {
+  if (!hasPayoutAccount(a)) return '지급 계좌 없음 · 자세히에서 입력';
+  return `${a?.payoutBank} ${a?.payoutAccount} ${a?.payoutHolder}`;
 }
 
 function rowSummary(row: MonthlyStatementRow): string {
@@ -722,6 +791,56 @@ function ExtrasEditor({
           className="px-3 py-1.5 rounded-lg text-[12px] font-black border border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-100 hover:bg-fuchsia-500/25 disabled:opacity-40"
         >
           {saving ? '저장 중…' : '저장'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** 업체 지급 계좌 — 은행·계좌번호·예금주 (본사만 보는 문서) */
+function PayoutAccountEditor({
+  account,
+  saving,
+  onSave,
+}: {
+  account?: PayoutAccount;
+  saving: boolean;
+  onSave: (account: PayoutAccount) => void;
+}) {
+  const [bank, setBank] = useState(account?.payoutBank || '');
+  const [number, setNumber] = useState(account?.payoutAccount || '');
+  const [holder, setHolder] = useState(account?.payoutHolder || '');
+  const input =
+    'w-full rounded-lg bg-neutral-950 border border-neutral-800 px-2.5 py-1.5 text-[13px] font-bold text-white placeholder:text-zinc-600 focus:outline-none focus:border-fuchsia-500/50';
+  const changed =
+    bank.trim() !== (account?.payoutBank || '') ||
+    number.replace(/[^0-9-]/g, '') !== (account?.payoutAccount || '') ||
+    holder.trim() !== (account?.payoutHolder || '');
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-[7rem_1fr] gap-2 items-center">
+        <span className="text-[13px] text-zinc-400 font-bold">지급 계좌</span>
+        <div className="grid grid-cols-3 gap-2">
+          <input value={bank} maxLength={30} onChange={(e) => setBank(e.target.value)} placeholder="은행 (예: 국민)" className={input} />
+          <input
+            inputMode="numeric"
+            value={number}
+            maxLength={30}
+            onChange={(e) => setNumber(e.target.value.replace(/[^0-9-]/g, ''))}
+            placeholder="계좌번호"
+            className={input}
+          />
+          <input value={holder} maxLength={40} onChange={(e) => setHolder(e.target.value)} placeholder="예금주" className={input} />
+        </div>
+      </div>
+      <div className="flex justify-end">
+        <button
+          type="button"
+          disabled={saving || !changed}
+          onClick={() => onSave({ payoutBank: bank, payoutAccount: number, payoutHolder: holder })}
+          className="px-3 py-1.5 rounded-lg text-[12px] font-black border border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-100 hover:bg-fuchsia-500/25 disabled:opacity-40"
+        >
+          {saving ? '저장 중…' : '계좌 저장'}
         </button>
       </div>
     </div>

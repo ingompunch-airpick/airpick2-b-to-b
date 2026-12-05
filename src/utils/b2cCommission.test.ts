@@ -4,11 +4,15 @@ import assert from 'node:assert/strict';
 import type { Company, Reservation } from '../types';
 import {
   buildB2cCommissionRows,
+  buildCommissionCsv,
   buildMonthlyStatementRows,
+  buildPayoutCsv,
   buildStatementText,
   companyCommissionRate,
   computeCommission,
   filterB2cCommissionEligible,
+  hasPayoutAccount,
+  listMonthStatementBookings,
   monthPeriod,
   settleStatement,
   statementSchedule,
@@ -228,4 +232,41 @@ test('월 정산서 — 예약 없어도 월 이용료·조정이 있으면 줄�
   const text = buildStatementText(rows[0], '2026-12', { otherMemo: '12월 앱 이용료' });
   assert.match(text, /1월 5일까지 보내 주실 돈: 50,000원/);
   assert.match(text, /12월 앱 이용료: 50,000원/);
+});
+
+test('이체 목록 — 보낼 돈 있는 업체만, 계좌번호는 숫자만(앞 0 유지), 계좌 없으면 표시', () => {
+  const rows = buildMonthlyStatementRows(
+    [
+      booking({ ...paid, id: 'a', companyId: 'aaa', companyName: '가' }),
+      booking({ id: 'b', companyId: 'bbb', companyName: '나' }),
+    ],
+    '2027-01'
+  );
+  const items = rows.map((row) => ({ row, settlement: settleStatement(row, false) }));
+  const csv = buildPayoutCsv(items, '2027-01', {
+    aaa: { payoutBank: '국민', payoutAccount: '012-34-5678', payoutHolder: '가대표' },
+  });
+  const lines = csv.replace(/^\ufeff/, '').split('\n');
+  assert.equal(lines[0].split(',')[0], '입금은행');
+  assert.equal(lines.length, 2); // 현장 결제만 있는 나(지급 0원)는 빠짐
+  assert.equal(lines[1], '국민,="012345678",가대표,32200,에어픽1월정산,가,aaa,2027-01,0,');
+  const missing = buildPayoutCsv(items, '2027-01', {});
+  assert.ok(missing.split('\n')[1].endsWith(',계좌 없음'));
+  assert.equal(hasPayoutAccount({ payoutBank: '국민', payoutAccount: '--', payoutHolder: '가' }), false);
+});
+
+test('건별 CSV — 온라인 결제는 결제번호·결제금액·결제일을 붙인다', () => {
+  const r = booking({
+    id: 'a',
+    payment: { status: 'paid', amount: 38000, paidAt: kst('2027-01-02T09:00'), paymentId: 'apabc123' },
+  });
+  const list = listMonthStatementBookings([r, booking({ id: 'b' })], '2027-01');
+  const online = list.find((b) => b.id === 'a');
+  assert.equal(online?.paymentId, 'apabc123');
+  assert.equal(online?.paidWon, 38000);
+  assert.equal(online?.paidYmd, '2027-01-02');
+  const csv = buildCommissionCsv(list, monthPeriod('2027-01'));
+  const header = csv.replace(/^\ufeff/, '').split('\n')[0].split(',');
+  assert.deepEqual(header.slice(-3), ['결제번호', '결제금액', '결제일']);
+  assert.ok(csv.includes(',apabc123,38000,2027-01-02'));
 });
