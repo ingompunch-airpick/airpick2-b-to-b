@@ -532,7 +532,26 @@ service cloud.firestore {
     // 업체별 정산 메모(계약 조건) — 본사만 읽는다. 쓰기는 서버(adminUpsertCompany)만.
     match /companyHqPrivate/{companyId} {
       allow read: if isPlatformAdmin();
-      allow write: if false;
+      // 본사 앱 정산 탭 — 업체 지급 계좌(은행·계좌번호·예금주)만 본사 관리자가 직접 쓴다. 정산 메모는 Functions 만.
+      allow create: if isPlatformAdmin()
+        && companyId.size() <= 80
+        && request.resource.data.keys().hasOnly(
+             ['payoutBank', 'payoutAccount', 'payoutHolder', 'payoutUpdatedAt', 'payoutUpdatedBy'])
+        && payoutAccountFieldsOk(request.resource.data);
+      allow update: if isPlatformAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['payoutBank', 'payoutAccount', 'payoutHolder', 'payoutUpdatedAt', 'payoutUpdatedBy'])
+        && payoutAccountFieldsOk(request.resource.data);
+      allow delete: if false;
+    }
+
+    function payoutAccountFieldsOk(d) {
+      return (!('payoutBank' in d) || d.payoutBank == null || (d.payoutBank is string && d.payoutBank.size() <= 30))
+        && (!('payoutAccount' in d) || d.payoutAccount == null
+            || (d.payoutAccount is string && d.payoutAccount.matches('^[0-9-]{0,30}$')))
+        && (!('payoutHolder' in d) || d.payoutHolder == null || (d.payoutHolder is string && d.payoutHolder.size() <= 40))
+        && (!('payoutUpdatedAt' in d) || d.payoutUpdatedAt is string)
+        && (!('payoutUpdatedBy' in d) || d.payoutUpdatedBy is string);
     }
 
     match /partnerOnboarding/{contractId} {

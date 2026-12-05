@@ -422,6 +422,10 @@ export type B2cCommissionBookingRow = CommissionBreakdown & {
   exitYmd: string;
   carNumber: string;
   online: boolean;
+  /** 온라인 결제 번호(포트원 paymentId = 토스 주문번호) · 실제 결제 금액 · 결제일 — 토스 정산내역과 맞춰 보는 값 */
+  paymentId: string;
+  paidWon: number;
+  paidYmd: string;
   /** signupCouponWon / listPrice 필드가 예약에 없음 */
   estimatedPricing: boolean;
   /** 서버 기본 요금·인정 쿠폰 기준으로 바꿔 계산함 */
@@ -458,6 +462,9 @@ export function listB2cCommissionBookings(
         exitYmd: exitDateYmd(r),
         carNumber: String(r.carNumber || '').trim() || '—',
         online: isOnlinePaid(r),
+        paymentId: isOnlinePaid(r) ? String(r.payment?.paymentId || '').trim() : '',
+        paidWon: isOnlinePaid(r) ? Math.max(0, Math.round(Number(r.payment?.amount) || 0)) : 0,
+        paidYmd: isOnlinePaid(r) ? toKSTDateOnlyString(r.payment?.paidAt || '') : '',
         estimatedPricing: !hasList && !hasCouponField,
         adjusted: commissionAdjusted(r),
       };
@@ -504,6 +511,9 @@ export function buildCommissionCsv(
     '에어픽받을돈',
     '에어픽줄돈',
     '업체몫',
+    '결제번호',
+    '결제금액',
+    '결제일',
   ];
   const lines = [header.join(',')];
   for (const b of bookings) {
@@ -525,6 +535,9 @@ export function buildCommissionCsv(
         b.receivableWon,
         b.payableWon,
         b.partnerPayoutWon,
+        b.paymentId,
+        b.online ? b.paidWon : '',
+        b.paidYmd,
       ].join(',')
     );
   }
@@ -787,29 +800,66 @@ export function buildStatementText(
   return lines.join('\n');
 }
 
-/** 지급 목록 CSV (UTF-8 BOM) — 토스 지급대행 승인 뒤 받는 양식에 맞춰 옮겨 쓴다 */
+/** 업체 지급 계좌 — 본사만 읽는 companyHqPrivate/{업체id} */
+export type PayoutAccount = {
+  payoutBank?: string | null;
+  payoutAccount?: string | null;
+  payoutHolder?: string | null;
+};
+
+/** 은행·계좌번호·예금주가 다 있는지 */
+export function hasPayoutAccount(a?: PayoutAccount | null): boolean {
+  return Boolean(
+    String(a?.payoutBank || '').trim() &&
+      String(a?.payoutAccount || '').replace(/\D/g, '') &&
+      String(a?.payoutHolder || '').trim()
+  );
+}
+
+/**
+ * 이체 목록 CSV (UTF-8 BOM) — 지급대행 없이 에어픽 계좌에서 은행 앱 「대량이체」로 보낼 때 쓴다.
+ * 보낼 돈(10일 지급액)이 있는 업체만. 계좌번호는 숫자만 남긴다(앞 0 유지를 위해 글자로).
+ * 은행마다 업로드 양식 칸 순서가 달라서, 이 파일에서 은행·계좌·예금주·금액을 옮겨 붙인다.
+ */
 export function buildPayoutCsv(
   items: { row: MonthlyStatementRow; settlement: StatementSettlement }[],
-  monthPrefix: string
+  monthPrefix: string,
+  accounts: Record<string, PayoutAccount | undefined> = {}
 ): string {
-  const header = ['정산월', '업체ID', '업체명', '지급액', '미납차감', '업체가더낼돈', '메모'];
+  const header = [
+    '입금은행',
+    '입금계좌',
+    '예금주',
+    '이체금액',
+    '받는분통장표시',
+    '업체명',
+    '업체ID',
+    '정산월',
+    '미납차감',
+    '계좌확인',
+  ];
   const month = Number(monthPrefix.slice(5, 7));
   const lines = [header.join(',')];
   for (const { row, settlement } of items) {
-    if (settlement.payoutWon <= 0 && settlement.stillOwedWon <= 0) continue;
+    if (settlement.payoutWon <= 0) continue;
+    const acc = accounts[row.id];
+    const digits = String(acc?.payoutAccount || '').replace(/\D/g, '');
     lines.push(
       [
-        monthPrefix,
-        row.id,
-        csvEscape(row.name),
+        csvEscape(String(acc?.payoutBank || '').trim()),
+        digits ? `="${digits}"` : '',
+        csvEscape(String(acc?.payoutHolder || '').trim()),
         settlement.payoutWon,
+        csvEscape(`에어픽${month}월정산`),
+        csvEscape(row.name),
+        row.id,
+        monthPrefix,
         settlement.deductedWon,
-        settlement.stillOwedWon,
-        csvEscape(`에어픽 ${month}월 정산`),
+        hasPayoutAccount(acc) ? '' : '계좌 없음',
       ].join(',')
     );
   }
-  return `﻿${lines.join('\n')}`;
+  return `\ufeff${lines.join('\n')}`;
 }
 
 /** 정산서 건별 — 결제 방식 무관, 그 달 출고분 */
