@@ -111,6 +111,7 @@ function formatLocalDisplay(value: string): string {
   const [hhRaw, mm = '00'] = time.split(':');
   const hh = Number(hhRaw);
   if (!Number.isFinite(hh)) return `${datePart} ${time}`;
+  if (hh < 6) return `${datePart} ${String(hh).padStart(2, '0')}:${mm}`;
   const period = hh < 12 ? '오전' : '오후';
   const h12 = hh % 12 === 0 ? 12 : hh % 12;
   return `${datePart} ${period} ${h12}:${mm}`;
@@ -1142,6 +1143,11 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
                 min={depLocal || minDep}
                 onChange={setArrLocal}
               />
+              {/T0[0-5]:/.test(arrLocal) ? (
+                <p className="mt-1.5 text-[13px] font-semibold text-amber-700">
+                  새벽 도착이면 날짜가 인천에 도착하는 날인지 확인해 주세요.
+                </p>
+              ) : null}
               {parkingCapacity ? (
                 <p
                   className={`mt-1.5 text-[13px] font-semibold ${

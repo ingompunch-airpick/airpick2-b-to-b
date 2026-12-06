@@ -30,7 +30,9 @@ function toLocal(parts: Parts): string {
   return `${parts.y}-${pad(parts.m)}-${pad(parts.d)}T${pad(parts.h)}:${pad(parts.min)}`;
 }
 
+/** 0~5시는 「00」~「05」 (「오전 12」를 정오로 착각하는 일 방지, 손님 사이트와 같음 12-06) */
 function hourText(hour: number): string {
+  if (hour < 6) return pad(hour);
   const half = hour < 12 ? '오전' : '오후';
   const h12 = hour % 12 || 12;
   return `${half} ${h12}`;
