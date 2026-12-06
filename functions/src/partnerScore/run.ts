@@ -148,6 +148,7 @@ export function toScoreReservation(
   // 사진을 지운 뒤인데 장수 기록이 없으면(2026-11-28 전 삭제분) 모름
   const photoUnknown = Boolean(data.photosPurgedAt) && purged === 0 && current === 0;
   const carDigits = String(data.carNumber ?? '').replace(/\D/g, '');
+  const phoneDigits = String(data.phone ?? '').replace(/\D/g, '');
   return {
     id,
     companyId: resolve(data.companyId, data.companyName),
@@ -164,6 +165,7 @@ export function toScoreReservation(
     cancelledMs: timeMs(data.cancelledAt),
     carTail: carDigits.slice(-4),
     price: reservationAmount(data),
+    customerKey: phoneDigits.length >= 9 ? phoneDigits : '',
   };
 }
 
@@ -210,6 +212,24 @@ async function loadReservations(
   return [...rows].map(([id, data]) => toScoreReservation(id, data, resolve));
 }
 
+/** 재방문·신규 판단용 — 그달 전 12개월의 에어픽 예약 */
+const HISTORY_MONTHS = 12;
+async function loadHistory(
+  month: string,
+  resolve: CompanyIndex['resolve']
+): Promise<ScoreReservation[]> {
+  const rows = new Map<string, Record<string, unknown>>();
+  await queryRange(
+    'departureDate',
+    `${shiftMonth(month, -HISTORY_MONTHS)}-01`,
+    addDaysYmd(`${month}-01`, -1),
+    rows
+  );
+  return [...rows]
+    .map(([id, data]) => toScoreReservation(id, data, resolve))
+    .filter((r) => r.airpick);
+}
+
 async function loadReviews(month: string, resolve: CompanyIndex['resolve']): Promise<ScoreReview[]> {
   const startMs = kstMs(`${month}-01`)!;
   const endMs = kstMs(`${shiftMonth(month, 1)}-01`)!;
@@ -235,6 +255,7 @@ function summaryRow(s: CompanyScore) {
     companyId: s.companyId,
     companyName: s.companyName,
     score: s.score,
+    newPartner: s.newPartner,
     status: s.status,
     rank: s.rank,
     weight: s.weight,
@@ -245,6 +266,7 @@ function summaryRow(s: CompanyScore) {
     volumeAmount: s.items.volume.amount,
     volumeRank: s.items.volume.rank,
     points: {
+      revisit: s.items.revisit.points,
       photo: s.items.photo.points,
       parking: s.items.parking.points,
       speed: s.items.speed.points,
@@ -274,9 +296,10 @@ export async function computeAndStoreMonth(
 ): Promise<ScoreRunResult> {
   const nowMs = options.nowMs ?? Date.now();
   const companies = await loadCompanies();
-  const [reservations, reviews] = await Promise.all([
+  const [reservations, reviews, history] = await Promise.all([
     loadReservations(month, companies.resolve),
     loadReviews(month, companies.resolve),
+    loadHistory(month, companies.resolve),
   ]);
   const result = computeMonthScores({
     month,
@@ -284,6 +307,7 @@ export async function computeAndStoreMonth(
     companies: companies.list,
     reservations,
     reviews,
+    history,
   });
 
   const computedAt = new Date(nowMs).toISOString();

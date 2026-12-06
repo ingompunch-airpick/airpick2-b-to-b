@@ -38,7 +38,18 @@ function many(companyId, n, over = {}) {
   return Array.from({ length: n }, () => good(companyId, over));
 }
 
-function run(reservations, reviews = [], companies, nowMs = CONFIRM_AT, month = MONTH) {
+/** 2026-06 에어픽 입고 1건 — 신규 업체(첫 입고 2개월 100점)가 아니게 */
+function oldVisit(companyId, over = {}) {
+  return good(companyId, {
+    departureYmd: '2026-06-10',
+    arrivalYmd: '2026-06-13',
+    checkInMs: kstMs('2026-06-10', '10:30'),
+    checkOutMs: kstMs('2026-06-13', '18:00'),
+    ...over,
+  });
+}
+
+function run(reservations, reviews = [], companies, nowMs = CONFIRM_AT, month = MONTH, history) {
   const ids = companies || [...new Set(reservations.map((r) => r.companyId))];
   return computeMonthScores({
     month,
@@ -46,6 +57,7 @@ function run(reservations, reviews = [], companies, nowMs = CONFIRM_AT, month = 
     companies: ids.map((id) => ({ id, name: id })),
     reservations,
     reviews,
+    history: history ?? ids.map((id) => oldVisit(id)),
   });
 }
 
@@ -53,12 +65,14 @@ function pick(result, id) {
   return result.companies.find((c) => c.companyId === id);
 }
 
-test('모두 잘 처리하면 100점 + 거래액 1위 20 = 120, 1등 가중치 5·배지', () => {
+test('모두 잘 처리하면 100점 + 거래액 1위 5 = 105, 1등 가중치 5·배지', () => {
   const r = run(many('a', 6));
   const a = pick(r, 'a');
-  assert.equal(a.score, 120);
+  assert.equal(a.score, 105);
+  assert.equal(a.newPartner, false);
+  assert.equal(a.items.revisit.points, 30); // 2027-03 전에는 만점
   assert.equal(a.items.volume.amount, 240000);
-  assert.equal(a.items.volume.points, 20);
+  assert.equal(a.items.volume.points, 5);
   assert.equal(a.status, 'ranked');
   assert.equal(a.rank, 1);
   assert.equal(a.weight, 5);
@@ -71,8 +85,8 @@ test('사진 3장·주차장 안 고름은 비율만큼 깎이고 부족한 예�
   const a = pick(run(rows), 'a');
   assert.equal(a.items.photo.ok, 9);
   assert.equal(a.items.photo.total, 10);
-  assert.equal(a.items.photo.points, 22.5);
-  assert.equal(a.items.parking.points, 13.5);
+  assert.equal(a.items.photo.points, 13.5);
+  assert.equal(a.items.parking.points, 9);
   assert.equal(a.status, 'ranked'); // 90% ≥ 80%
   assert.deepEqual(
     a.misses.map((m) => m.kind).sort(),
@@ -128,7 +142,7 @@ test('입고 처리 속도: 3시간 안 통과 · 넘기면 감점 · 안 누르
   const a = pick(run(rows), 'a');
   assert.equal(a.items.speed.total, 8);
   assert.equal(a.items.speed.ok, 6);
-  assert.equal(a.items.speed.points, 15);
+  assert.equal(a.items.speed.points, 7.5);
   const notes = a.misses.filter((m) => m.kind === 'speed').map((m) => m.note).sort();
   assert.deepEqual(notes, ['맡기는 시각 4시간 30분 뒤 입고완료', '입고완료 안 누름']);
 });
@@ -159,16 +173,16 @@ test('찾는 날이 아직 안 온 예약은 출고 계산에 넣지 않는다',
   const now = kstMs('2026-12-12', '13:00');
   const a = pick(run(many('a', 5, { status: 'completed_in', checkOutMs: null }), [], ['a'], now), 'a');
   assert.equal(a.items.checkout.total, 0);
-  assert.equal(a.items.checkout.points, 15);
+  assert.equal(a.items.checkout.points, 10);
   assert.equal(a.minimum.checkoutOpen, 0);
 });
 
-test('업체 사정 취소: 1건 5점·통과(1~3월) · 2건 0점·미달 · 손님 요청 취소는 안 셈', () => {
+test('업체 사정 취소: 1건 2.5점·통과(1~3월) · 2건 0점·미달 · 손님 요청 취소는 안 셈', () => {
   const cancel = (by) =>
     good('a', { status: 'cancelled', cancelledBy: by, cancelledMs: kstMs('2026-12-05', '09:00') });
   let a = pick(run([...many('a', 6), cancel('partner'), cancel('customer_request'), cancel('customer')]), 'a');
   assert.equal(a.items.cancel.count, 1);
-  assert.equal(a.items.cancel.points, 5);
+  assert.equal(a.items.cancel.points, 2.5);
   assert.equal(a.status, 'ranked');
   a = pick(run([...many('a', 6), cancel('partner'), cancel('partner')]), 'a');
   assert.equal(a.items.cancel.points, 0);
@@ -183,10 +197,10 @@ test('후기: 1~3점 한 건마다 −5, 다른 달 후기는 안 셈', () => {
   ];
   const a = pick(run(many('a', 6), reviews), 'a');
   assert.equal(a.items.review.low, 1);
-  assert.equal(a.items.review.points, 10);
+  assert.equal(a.items.review.points, 15);
 });
 
-test('앱 거래액: 에어픽·자체 예약 모두 · 입고까지 간 것만 · 순위 1위 20 · 2위 15 · 3위 10 · 그 밖 5', () => {
+test('앱 거래액: 에어픽·자체 예약 모두 · 입고까지 간 것만 · 순위 1위 5 · 2위 4 · 3위 3 · 그 밖 2', () => {
   const r = run([
     ...many('a', 6),
     ...many('a', 10, { airpick: false }),
@@ -200,9 +214,9 @@ test('앱 거래액: 에어픽·자체 예약 모두 · 입고까지 간 것만 
   assert.equal(pick(r, 'a').items.volume.ownCount, 10);
   assert.deepEqual(
     ['a', 'b', 'c', 'd', 'e'].map((id) => [pick(r, id).items.volume.rank, pick(r, id).items.volume.points]),
-    [[1, 20], [2, 15], [3, 10], [4, 5], [null, 0]]
+    [[1, 5], [2, 4], [3, 3], [4, 2], [null, 0]]
   );
-  assert.equal(pick(r, 'b').score, 115);
+  assert.equal(pick(r, 'b').score, 104);
 });
 
 test('에어픽 입고 5건 미만은 순위 없이 가중치 1 · 출고 미처리는 그래도 미달', () => {
@@ -233,7 +247,7 @@ test('순위: 1등 5 · 2등 3 · 3등 2 · 80점 못 넘으면 1등도 1 · 동
   // 사진 100%, 주차 0% → 주차 기준 미달이라 below
   assert.equal(pick(r, 'a').status, 'below');
 
-  // 속도 0 · 후기 0 · 출고 늦음(다음 날 오전) → 100 − 20 − 15 − 15 + 거래액 20 = 70
+  // 속도 0 · 후기 1~3점 3건 · 출고 늦음(다음 날 오전) → 100 − 10 − 15 − 10 + 거래액 5 = 70
   const weakRows = { checkInMs: kstMs('2026-12-10', '20:00'), checkOutMs: kstMs('2026-12-14', '09:00') };
   const reviews = [1, 2, 3].map((n) => ({
     id: `v${n}`, companyId: 'a', rating: 1, createdMs: kstMs('2026-12-20', '10:00'),
@@ -245,18 +259,18 @@ test('순위: 1등 5 · 2등 3 · 3등 2 · 80점 못 넘으면 1등도 1 · 동
   assert.equal(a.weight, 1);
   assert.equal(a.badge, false);
 
-  // 동점(95) → 입고 속도 같음 → 후기 점수 높은 y가 앞
+  // 동점(95) → 입고 속도 같음 → 후기 점수 높은 y가 앞 (x 후기 −5 · y 출고 3/6 늦음 −5)
   r = run(
     [
       ...many('x', 6),
-      ...many('y', 6),
-      good('y', { status: 'cancelled', cancelledBy: 'partner', cancelledMs: kstMs('2026-12-03', '09:00') }),
+      ...many('y', 3),
+      ...many('y', 3, { checkOutMs: kstMs('2026-12-14', '09:00') }),
     ],
     [{ id: 'v9', companyId: 'x', rating: 2, createdMs: kstMs('2026-12-20', '10:00') }]
   );
-  // 같은 거래액이라 둘 다 거래액 1위 +20
-  assert.equal(pick(r, 'x').score, 115);
-  assert.equal(pick(r, 'y').score, 115);
+  // 같은 거래액이라 둘 다 거래액 1위 +5
+  assert.equal(pick(r, 'x').score, 100);
+  assert.equal(pick(r, 'y').score, 100);
   assert.equal(pick(r, 'y').rank, 1);
   assert.equal(pick(r, 'x').rank, 2);
 });
@@ -378,7 +392,7 @@ test('업체 임박 취소: 24시간 안은 2건(미달) · 3시간 안은 현�
   const cancelAt = (ymd, hm, by = 'partner') =>
     good('a', { status: 'cancelled', cancelledBy: by, cancelledMs: kstMs(ymd, hm) });
   let a = pick(run([...many('a', 6), cancelAt('2026-12-08', '09:00')]), 'a'); // 49시간 전
-  assert.deepEqual([a.items.cancel.count, a.items.cancel.weighted, a.items.cancel.points], [1, 1, 5]);
+  assert.deepEqual([a.items.cancel.count, a.items.cancel.weighted, a.items.cancel.points], [1, 1, 2.5]);
   assert.equal(a.status, 'ranked');
 
   a = pick(run([...many('a', 6), cancelAt('2026-12-09', '20:00')]), 'a'); // 14시간 전
@@ -395,4 +409,69 @@ test('업체 임박 취소: 24시간 안은 2건(미달) · 3시간 안은 현�
   a = pick(run([...many('a', 6), cancelAt('2026-12-10', '09:00', 'flight_cancelled')]), 'a');
   assert.equal(a.items.cancel.count, 0);
   assert.equal(a.status, 'ranked');
+});
+
+test('에어픽 재방문: 2027-03부터 반영 · 같은 업체를 에어픽으로 다시 쓴 손님 비율 20%면 만점 · 감점 없음', () => {
+  const mar = (over = {}) => ({
+    departureYmd: '2027-03-10',
+    arrivalYmd: '2027-03-13',
+    checkInMs: kstMs('2027-03-10', '10:30'),
+    checkOutMs: kstMs('2027-03-13', '18:00'),
+    ...over,
+  });
+  const at = kstMs('2027-04-01', '13:00');
+  // 그달 입고 10건 · 그중 1명은 전에 a를 에어픽으로 썼다 → 10% → 15점
+  const rows = Array.from({ length: 10 }, (_, i) => good('a', mar({ customerKey: `0101000000${i}` })));
+  const history = [oldVisit('a', { customerKey: '01010000000' }), oldVisit('a', { customerKey: '01099999999' })];
+  let a = pick(run(rows, [], ['a'], at, '2027-03', history), 'a');
+  assert.equal(a.items.revisit.applied, true);
+  assert.deepEqual([a.items.revisit.returning, a.items.revisit.total, a.items.revisit.points], [1, 10, 15]);
+
+  // 2명(20%) 이상이면 만점
+  history.push(oldVisit('a', { customerKey: '01010000001' }));
+  a = pick(run(rows, [], ['a'], at, '2027-03', history), 'a');
+  assert.equal(a.items.revisit.points, 30);
+
+  // 전에 다른 업체(b)를 썼던 손님 · 취소만 했던 손님은 재방문으로 안 센다
+  const other = [oldVisit('a'), oldVisit('b', { customerKey: '01010000000' }),
+    oldVisit('a', { customerKey: '01010000001', status: 'cancelled' })];
+  a = pick(run(rows, [], ['a', 'b'], at, '2027-03', other), 'a');
+  assert.equal(a.items.revisit.returning, 0);
+  assert.equal(a.items.revisit.points, 0);
+
+  // 2027-02까지는 측정만 하고 만점
+  const feb = rows.map((r) => ({ ...r, departureYmd: '2027-02-10', arrivalYmd: '2027-02-13',
+    checkInMs: kstMs('2027-02-10', '10:30'), checkOutMs: kstMs('2027-02-13', '18:00') }));
+  a = pick(run(feb, [], ['a'], kstMs('2027-03-01', '13:00'), '2027-02', history), 'a');
+  assert.equal(a.items.revisit.applied, false);
+  assert.equal(a.items.revisit.returning, 2);
+  assert.equal(a.items.revisit.points, 30);
+});
+
+test('신규 업체: 에어픽 첫 입고 달과 다음 달은 100점 · 입고가 적어도 순위에 · 최소 기준은 그대로', () => {
+  const slow = { checkInMs: kstMs('2026-12-10', '20:00'), photoCount: 0 };
+  // n은 12월이 첫 입고 (11월 기록 없음) — 사진 0장·늦은 입고여도 100점
+  let r = run([...many('a', 6), ...many('n', 2, slow)], [], ['a', 'n'], CONFIRM_AT, MONTH, [oldVisit('a')]);
+  const n = pick(r, 'n');
+  assert.equal(n.newPartner, true);
+  assert.equal(n.status, 'ranked');
+  assert.equal(n.score, 100 + n.items.volume.points);
+  // 11월에 첫 입고했으면 12월까지 신규
+  r = run([...many('n', 2, slow)], [], ['n'], CONFIRM_AT, MONTH, [good('n', { departureYmd: '2026-11-20' })]);
+  assert.equal(pick(r, 'n').newPartner, true);
+  // 10월에 첫 입고했으면 12월엔 신규 아님
+  r = run([...many('n', 2, slow)], [], ['n'], CONFIRM_AT, MONTH, [good('n', { departureYmd: '2026-10-20' })]);
+  assert.equal(pick(r, 'n').newPartner, false);
+  // 신규여도 출고 미처리는 미달
+  r = run([good('n', { status: 'completed_in', checkOutMs: null })], [], ['n'], CONFIRM_AT, MONTH, []);
+  assert.equal(pick(r, 'n').newPartner, true);
+  assert.equal(pick(r, 'n').status, 'below');
+});
+
+test('휴대전화로 같은 손님을 알아본다 (숫자만, 9자리 미만이면 모름)', () => {
+  const { toScoreReservation } = require('../lib/partnerScore/run.js');
+  const same = (id) => id;
+  assert.equal(toScoreReservation('k1', { phone: '010-1234-5678' }, same).customerKey, '01012345678');
+  assert.equal(toScoreReservation('k2', { phone: '1234' }, same).customerKey, '');
+  assert.equal(toScoreReservation('k3', {}, same).customerKey, '');
 });

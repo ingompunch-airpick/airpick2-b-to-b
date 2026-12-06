@@ -24,7 +24,11 @@ export type OpsCompanyScore = {
   strict: boolean;
   airpickIntakes: number;
   checkedIn: number;
+  /** 에어픽 첫 입고 2개월 안 — 점수를 100점으로 본다 */
+  newPartner?: boolean;
   items: {
+    /** 에어픽 재방문 — 2026-12 개정 전 기록에는 없다 */
+    revisit?: { returning: number; total: number; points: number; max: number; applied: boolean };
     photo: OpsRatioItem;
     parking: OpsRatioItem;
     speed: OpsRatioItem;

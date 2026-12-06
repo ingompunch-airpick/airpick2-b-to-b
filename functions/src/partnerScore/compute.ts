@@ -4,9 +4,12 @@
  *
  * ① 최소 기준 — 하나라도 못 넘으면 기준 미달(추천순 아래쪽)
  *    입고 사진·주차 위치 80%(판정월 2027-03부터 90%) · 출고 미처리 0건 · 업체 사정 취소 월 1건 이하(→ 0건)
- * ② 점수 100점 + 앱 거래액 가산
- *    사진 25 · 주차 위치 15 · 입고 처리 속도 20 · 출고 처리 15 · 후기 15 · 업체 사정 취소 10
- *    + 그달 앱에 등록돼 입고까지 간 모든 예약(에어픽·자체) 금액 순위: 1위 20 · 2위 15 · 3위 10 · 그 밖 5
+ * ② 점수 100점 + 앱 거래액 가산 (2026-12 개정)
+ *    에어픽 재방문 30 · 후기 20 · 사진 15 · 주차 위치 10 · 입고 처리 속도 10 · 출고 처리 10 · 업체 사정 취소 5
+ *    + 그달 앱에 등록돼 입고까지 간 모든 예약(에어픽·자체) 금액 순위: 1위 5 · 2위 4 · 3위 3 · 그 밖 2
+ *    재방문: 그달 에어픽 입고 중, 전에 같은 업체를 에어픽으로 쓴 손님의 비율. 20%면 만점. 감점은 없다.
+ *            2027-03 판정월부터 반영 — 그전에는 모두 만점(측정만 한다).
+ *    신규 업체: 에어픽 첫 입고 달과 그다음 달(2개월)은 100점으로 본다. 출고 미처리·업체 취소 최소 기준은 그대로.
  * ③ 순위 — 에어픽 입고 5건 이상만. 1등 5 · 2등 3 · 3등 2 (80점 이상일 때만) · 그 밖 1 · 미달 0
  */
 
@@ -25,7 +28,12 @@ export const SCORE_POLICY = {
   volumeOnlyMonths: ['2026-11'] as readonly string[],
   lenient: { ratio: 0.8, partnerCancels: 1 },
   strict: { ratio: 0.9, partnerCancels: 0 },
-  points: { photo: 25, parking: 15, speed: 20, checkout: 15, review: 15, cancel: 10 },
+  points: { revisit: 30, review: 20, photo: 15, parking: 10, speed: 10, checkout: 10, cancel: 5 },
+  /** 에어픽 재방문 — 이 판정월부터 점수에 반영. 이 비율이면 만점. 에어픽 입고가 이보다 적으면 만점 */
+  revisit: { fromMonth: '2027-03', fullRatio: 0.2, minIntakes: 5 },
+  /** 신규 업체 — 에어픽 첫 입고 달부터 이 개월 수만큼 100점 */
+  newPartnerMonths: 2,
+  newPartnerScore: 100,
   reviewPenalty: 5,
   /** 맡기는 시각 이 시간 안에 업체가 취소하면 「임박 취소」 — 2건으로 센다 */
   lateCancelHours: 24,
@@ -33,8 +41,8 @@ export const SCORE_POLICY = {
   onsiteCancelHours: 3,
   lowReviewMax: 3,
   /** 앱 거래액 순위별 가산 — 1위·2위·3위, 그 밖(거래 있음) */
-  volumeBonus: [20, 15, 10],
-  volumeBonusRest: 5,
+  volumeBonus: [5, 4, 3],
+  volumeBonusRest: 2,
   missLimit: 80,
 } as const;
 
@@ -69,6 +77,8 @@ export type ScoreReservation = {
   carTail: string;
   /** 거래액 (에어픽은 정가, 자체 예약은 받을 금액) */
   price: number;
+  /** 같은 손님인지 보는 값 (휴대전화 숫자). 모르면 '' — 화면·저장에는 쓰지 않는다 */
+  customerKey?: string;
 };
 
 export type ScoreReview = {
@@ -100,11 +110,15 @@ export type CompanyScore = {
   companyName: string;
   month: string;
   strict: boolean;
+  /** 에어픽 첫 입고 2개월 안 — 점수를 100점으로 본다 */
+  newPartner: boolean;
   /** 이달 에어픽 맡기는 예약 (취소 제외) */
   airpickIntakes: number;
   /** 그중 입고완료 */
   checkedIn: number;
   items: {
+    /** returning: 전에 이 업체를 에어픽으로 쓴 손님 · total: 그달 에어픽 입고 · applied: 점수 반영 달인지 */
+    revisit: { returning: number; total: number; points: number; max: number; applied: boolean };
     photo: RatioItem;
     parking: RatioItem;
     speed: RatioItem;
@@ -210,7 +224,9 @@ function scoreCompany(
   month: string,
   nowMs: number,
   rows: ScoreReservation[],
-  reviews: ScoreReview[]
+  reviews: ScoreReview[],
+  /** 이 업체의 그달 전 에어픽 예약 (재방문·신규 판단용) */
+  history: ScoreReservation[] = []
 ): CompanyScore {
   const P = SCORE_POLICY;
   const strict = isStrictMonth(month);
@@ -397,6 +413,7 @@ function scoreCompany(
   const ownCount = done.filter((r) => !r.airpick).length;
 
   const items: CompanyScore['items'] = {
+    revisit: { returning: 0, total: 0, points: 0, max: P.points.revisit, applied: false },
     photo: ratioItem(photoOk, photoTotal, P.points.photo),
     parking: ratioItem(parkingOk, checkedIn.length, P.points.parking),
     speed: ratioItem(speedOk, speedTotal, P.points.speed),
@@ -417,14 +434,54 @@ function scoreCompany(
     volume: { amount, count: done.length, ownCount, rank: null, points: 0 },
   };
 
-  const score = round1(
-    items.photo.points +
+  // 에어픽 재방문 — 전에 이 업체를 에어픽으로 쓴(입고까지 간) 손님이 다시 에어픽으로 온 비율
+  const airpickRows = [...history, ...rows].filter(
+    (r) => r.airpick && r.status !== 'cancelled' && r.departureYmd
+  );
+  const visits = airpickRows.filter((r) => r.customerKey);
+  const keyed = intakes.filter((r) => r.customerKey);
+  let returning = 0;
+  for (const r of keyed) {
+    const before = visits.some(
+      (v) =>
+        v.id !== r.id &&
+        v.customerKey === r.customerKey &&
+        isCheckedIn(v) &&
+        `${v.departureYmd} ${v.departureHm}` < `${r.departureYmd} ${r.departureHm}`
+    );
+    if (before) returning += 1;
+  }
+  const revisitApplied = month >= P.revisit.fromMonth;
+  const revisitPoints =
+    !revisitApplied || keyed.length < P.revisit.minIntakes
+      ? P.points.revisit
+      : Math.min(1, returning / keyed.length / P.revisit.fullRatio) * P.points.revisit;
+  items.revisit = {
+    returning,
+    total: keyed.length,
+    points: round1(revisitPoints),
+    max: P.points.revisit,
+    applied: revisitApplied,
+  };
+
+  // 신규 업체 — 에어픽 첫 입고 달부터 2개월
+  const firstMonth = airpickRows
+    .filter((r) => isCheckedIn(r) || r.departureYmd.startsWith(month))
+    .map((r) => r.departureYmd.slice(0, 7))
+    .sort()[0];
+  const newPartner =
+    firstMonth != null && firstMonth >= shiftMonth(month, -(P.newPartnerMonths - 1));
+
+  const computed = round1(
+    items.revisit.points +
+      items.photo.points +
       items.parking.points +
       items.speed.points +
       items.checkout.points +
       items.review.points +
       items.cancel.points
   );
+  const score = newPartner ? P.newPartnerScore : computed;
 
   const enough = checkedIn.length >= P.minIntakesForRank;
   const ratioPass = (item: RatioItem) => item.total === 0 || item.ok / item.total >= rule.ratio;
@@ -444,6 +501,8 @@ function scoreCompany(
   let status: CompanyScore['status'];
   if (!minimumApplied) status = enough ? 'ranked' : 'few';
   else if (!minimum.checkout || !minimum.cancel) status = 'below';
+  // 신규 업체는 입고가 적어도 순위에 넣어 노출받게 한다 (사진·주차 위치 비율 기준은 보지 않음)
+  else if (newPartner) status = 'ranked';
   else if (!enough) status = 'few';
   else if (!minimum.photo || !minimum.parking) status = 'below';
   else status = 'ranked';
@@ -455,6 +514,7 @@ function scoreCompany(
     companyName: company.name,
     month,
     strict,
+    newPartner,
     airpickIntakes: intakes.length,
     checkedIn: checkedIn.length,
     items,
@@ -488,6 +548,8 @@ export function computeMonthScores(input: {
   companies: ScoreCompany[];
   reservations: ScoreReservation[];
   reviews: ScoreReview[];
+  /** 그달 전 에어픽 예약 (재방문·신규 판단용). 없으면 그달 예약만 본다 */
+  history?: ScoreReservation[];
 }): MonthScoreResult {
   const { month, nowMs } = input;
   const byCompany = new Map<string, ScoreReservation[]>();
@@ -503,8 +565,24 @@ export function computeMonthScores(input: {
     else reviewsByCompany.set(v.companyId, [v]);
   }
 
+  const historyByCompany = new Map<string, ScoreReservation[]>();
+  const seen = new Set(input.reservations.map((r) => r.id));
+  for (const r of input.history || []) {
+    if (seen.has(r.id)) continue;
+    const list = historyByCompany.get(r.companyId);
+    if (list) list.push(r);
+    else historyByCompany.set(r.companyId, [r]);
+  }
+
   const scores = input.companies.map((c) =>
-    scoreCompany(c, month, nowMs, byCompany.get(c.id) || [], reviewsByCompany.get(c.id) || [])
+    scoreCompany(
+      c,
+      month,
+      nowMs,
+      byCompany.get(c.id) || [],
+      reviewsByCompany.get(c.id) || [],
+      historyByCompany.get(c.id) || []
+    )
   );
 
   // 앱 거래액 순위 가산 (같은 금액은 같은 순위)
