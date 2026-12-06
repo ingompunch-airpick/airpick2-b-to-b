@@ -1491,7 +1491,7 @@ export default function AdminDashboard({
                                 plusFriendId: e.target.value,
                               }))
                             }
-                            placeholder="@wawa0521"
+                            placeholder="예: @업체채널ID (업체마다 다름)"
                             disabled={!editAlimtalk.enabled}
                             className="w-full px-3 py-2 border border-neutral-700 bg-[#1C1C1E] text-zinc-100 rounded-xl font-mono text-[13px] disabled:opacity-40"
                           />
@@ -1510,7 +1510,7 @@ export default function AdminDashboard({
                                   reserveCode: e.target.value,
                                 }))
                               }
-                              placeholder="wawareserve"
+                              placeholder="예: 업체 템플릿 코드"
                               disabled={!editAlimtalk.enabled}
                               className="w-full px-3 py-2 border border-neutral-700 bg-[#1C1C1E] text-zinc-100 rounded-xl font-mono text-[13px] disabled:opacity-40"
                             />
