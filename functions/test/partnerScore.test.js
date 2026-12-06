@@ -468,10 +468,30 @@ test('신규 업체: 에어픽 첫 입고 달과 다음 달은 100점 · 입고�
   assert.equal(pick(r, 'n').status, 'below');
 });
 
-test('휴대전화로 같은 손님을 알아본다 (숫자만, 9자리 미만이면 모름)', () => {
+test('같은 손님 = 휴대전화 + 차량번호 끝 4자리 (번호·차 중 하나라도 없으면 모름)', () => {
   const { toScoreReservation } = require('../lib/partnerScore/run.js');
   const same = (id) => id;
-  assert.equal(toScoreReservation('k1', { phone: '010-1234-5678' }, same).customerKey, '01012345678');
-  assert.equal(toScoreReservation('k2', { phone: '1234' }, same).customerKey, '');
-  assert.equal(toScoreReservation('k3', {}, same).customerKey, '');
+  assert.equal(
+    toScoreReservation('k1', { phone: '010-1234-5678', carNumber: '12가 3456' }, same).customerKey,
+    '01012345678:3456'
+  );
+  assert.equal(toScoreReservation('k2', { phone: '010-1234-5678' }, same).customerKey, '');
+  assert.equal(toScoreReservation('k3', { phone: '1234', carNumber: '12가3456' }, same).customerKey, '');
+  assert.equal(toScoreReservation('k4', {}, same).customerKey, '');
+});
+
+test('직원 번호 하나로 여러 차를 넣은 예약은 재방문으로 안 센다', () => {
+  const mar = (over = {}) => ({
+    departureYmd: '2027-03-10',
+    arrivalYmd: '2027-03-13',
+    checkInMs: kstMs('2027-03-10', '10:30'),
+    checkOutMs: kstMs('2027-03-13', '18:00'),
+    ...over,
+  });
+  const at = kstMs('2027-04-01', '13:00');
+  // 같은 번호, 차는 다 다름 (run.js 가 만드는 키 모양 그대로)
+  const rows = Array.from({ length: 6 }, (_, i) => good('a', mar({ customerKey: `01055550000:${1000 + i}` })));
+  const history = Array.from({ length: 6 }, (_, i) => oldVisit('a', { customerKey: `01055550000:${2000 + i}` }));
+  const a = pick(run(rows, [], ['a'], at, '2027-03', history), 'a');
+  assert.equal(a.items.revisit.returning, 0);
 });

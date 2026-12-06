@@ -165,7 +165,8 @@ export function toScoreReservation(
     cancelledMs: timeMs(data.cancelledAt),
     carTail: carDigits.slice(-4),
     price: reservationAmount(data),
-    customerKey: phoneDigits.length >= 9 ? phoneDigits : '',
+    // 업체 직원 번호 하나로 여러 손님 차를 넣는 경우가 있어 번호만으로는 같은 손님이라 보지 않는다 → 번호 + 차량번호 끝 4자리
+    customerKey: phoneDigits.length >= 9 && carDigits.length >= 4 ? `${phoneDigits}:${carDigits.slice(-4)}` : '',
   };
 }
 
