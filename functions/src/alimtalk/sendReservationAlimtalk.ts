@@ -7,6 +7,7 @@ import {
   type CompanyAlimtalkSettings,
 } from './companyPolicy';
 import { resolveAlimtalkHandoffLabels } from './handoffLabels';
+import { fetchCompanyPlaceData, storageLabel } from '../reservations/companyPlaces';
 import {
   buildAlimtalkConfigFromEnv,
   isNcpTemplateReady,
@@ -57,6 +58,7 @@ async function resolveAirpickDetailOptions(
     reservation.departureTerminal,
     reservation.companyName,
     {
+      handoffType: reservation.handoffType,
       faceToFace: reservation.faceToFace === true,
       valetFee: Number(reservation.valetFee) || 0,
       parkingProductId: String(reservation.parkingProductId || ''),
@@ -85,8 +87,12 @@ async function resolveTemplateParams(
         ? buildReserveParams(reservation, options, receiptUrl)
         : buildRemindParams(reservation, options);
     }
-    case 'checkin':
-      return buildCheckinParams(reservation, companyPhone, receiptUrl);
+    case 'checkin': {
+      // #{보관방식} — 입고 때 고른 주차장 이름 (문구 틀은 그대로, 값만)
+      const company = await fetchCompanyPlaceData(reservation.companyId);
+      const storage = storageLabel(reservation as unknown as Record<string, unknown>, company.lots);
+      return buildCheckinParams(reservation, companyPhone, receiptUrl, new Date(), storage);
+    }
     case 'checkout':
       return buildCheckoutParams(reservation, companyPhone, receiptUrl);
     case 'cancel': {

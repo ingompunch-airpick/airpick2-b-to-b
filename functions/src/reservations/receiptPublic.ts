@@ -28,6 +28,8 @@ export interface ReceiptPublicDto {
   receiptCode?: string;
   paymentMethod?: string;
   airport?: string;
+  /** 인계 방식 확정값 — 있으면 가장 먼저 */
+  handoffType?: string;
   /** 손님이 고른 입고 방식 — 접수증 「만나는 곳」을 알림톡과 같게 */
   faceToFace?: boolean;
   valetFee?: number;
@@ -75,6 +77,7 @@ export function toReceiptPublic(
     receiptCode: str(raw, 'receiptCode') || undefined,
     paymentMethod: str(raw, 'paymentMethod') || undefined,
     airport: str(raw, 'airport') || undefined,
+    handoffType: str(raw, 'handoffType') || undefined,
     faceToFace: raw.faceToFace === true || undefined,
     valetFee: Number(raw.valetFee) > 0 ? Number(raw.valetFee) : undefined,
     parkingProductId: str(raw, 'parkingProductId') || undefined,

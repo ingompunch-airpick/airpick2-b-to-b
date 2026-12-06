@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Reservation, ReservationStatus, PaymentMethod, type Company } from '../types';
 import { isOnlinePaid, isReservationUnpaid, paidChipLabel } from '../utils/paymentStatus';
 import { isNotYetAdmitted, isPending, statusBadgeColorClass, statusToLabel } from '../utils/reservationStatus';
+import { handoffBadgeText } from '../utils/handoffPlaces';
 import {
   bookingSourceBadgeClass,
   bookingSourceCardClass,
@@ -115,6 +116,15 @@ export default function ReservationCard({
   const computedSpace = spaceRaw && !isGenericSpaceLabel ? spaceRaw : '';
   const companyLots = resolveCompanyLotsForReservation(companies, res.companyId);
   const facilityBadge = parkingFacilityBadgeLabel(res, companyLots);
+  // 입고 전에만 — 기사가 출국장/단기주차장 어디로 갈지
+  const handoffBadge = isNotYetAdmitted(res.status)
+    ? handoffBadgeText(
+        res,
+        companies.find(
+          (c) => c.id.trim().toLowerCase() === String(res.companyId || '').trim().toLowerCase()
+        )
+      )
+    : null;
   const isOutOrCompletedIn = (res.status || '').includes('out') || res.status === 'completed_in';
   /** 출고예정 탭에서 아직 미입고인 차 — 정보 유지 + 흐림 + 큰 「미입고」 */
   const isExitScheduleNotAdmitted =
@@ -189,6 +199,10 @@ export default function ReservationCard({
           )}
 
           <span className={cn(CARD_CHIP, facilityBadge.isIndoor ? CHIP_INDOOR : CHIP_OUTDOOR)}>{facilityBadge.text}</span>
+
+          {handoffBadge ? (
+            <span className={cn(CARD_CHIP, 'bg-white/8 text-zinc-100 border-white/20')}>{handoffBadge}</span>
+          ) : null}
 
           {/* 결제 칸 하나만: 에어픽 온라인 결제면 「에어픽 결제」(바꿀 수 없음), 아니면 미납·완납 */}
           {isOnlinePaid(res) ? (

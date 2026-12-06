@@ -29,6 +29,21 @@ export function formatParkingLotLabel(
   return '미배정';
 }
 
+const GENERIC_LOT_NAME = /^(실내|실외|야외)\s*\d*$/;
+const TYPED_LOT_NAME = /^(실내|실외|야외)/;
+
+/**
+ * 손님에게 보일 주차장 이름 (서버 functions/src/reservations/companyPlaces.ts 와 같은 규칙).
+ * 「실내1」→「실내」, 「수린나」→「실내(수린나)」, 「실내(A)」→ 그대로.
+ */
+export function lotDisplayName(lot: Pick<CompanyParkingLot, 'type' | 'name'>): string {
+  const typeWord = lot.type === 'outdoor' ? '야외' : '실내';
+  const name = String(lot.name || '').trim();
+  if (!name || GENERIC_LOT_NAME.test(name)) return typeWord;
+  if (TYPED_LOT_NAME.test(name)) return name;
+  return `${typeWord}(${name})`;
+}
+
 /** 구역명에서 요금/시설 타입 추정 (실내* → indoor) */
 export function inferLotFacilityType(
   lotLabel: string

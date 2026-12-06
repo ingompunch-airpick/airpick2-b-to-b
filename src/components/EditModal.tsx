@@ -1,7 +1,7 @@
 ﻿import React, { useState, useEffect, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, Phone, ChevronDown, MoreHorizontal } from 'lucide-react';
-import { Reservation, Company } from '../types';
+import { Reservation, Company, type HandoffType } from '../types';
 import {
   isPending,
   isPendingIn,
@@ -36,6 +36,7 @@ import { inferFacilityType } from '../utils/companyProfile';
 import { getParkingDayCount, recalculateReservationPrice } from '../utils/pricing';
 import { formatPhoneDisplay, formatPhoneInput, normalizePhoneDigits } from '../utils/phone';
 import MetaField from './MetaField';
+import { resolveReceiptHandoffType } from '../utils/handoffPlaces';
 import PaymentPicker from './PaymentPicker';
 import { alimtalkEntries, alimtalkTimeLabel } from '../utils/alimtalkStatus';
 import { resolveOperatorBrandLabel } from '../utils/operatorBrandLabel';
@@ -148,6 +149,8 @@ export default function EditModal({
   const [driverEditArrivalDate, setDriverEditArrivalDate] = useState('');
   const [driverEditArrivalTime, setDriverEditArrivalTime] = useState('');
   const [driverEditIsIndoor, setDriverEditIsIndoor] = useState(true);
+  /** 인계 방식 — null이면 건드리지 않음(저장 안 함) */
+  const [driverEditHandoff, setDriverEditHandoff] = useState<HandoffType | null>(null);
   const [driverEditDepartureTerminal, setDriverEditDepartureTerminal] = useState('');
   const [driverEditArrivalTerminal, setDriverEditArrivalTerminal] = useState('');
   const [paymentChoice, setPaymentChoice] = useState<PaymentPick>('unpaid');
@@ -196,6 +199,7 @@ export default function EditModal({
       setDriverEditArrivalDate(driverDetailRes.arrivalDate || '');
       setDriverEditArrivalTime(driverDetailRes.arrivalTime || '');
       setDriverEditIsIndoor(driverDetailRes.isIndoor !== false);
+      setDriverEditHandoff(null);
       setDriverEditDepartureTerminal(driverDetailRes.departureTerminal || '');
       setDriverEditArrivalTerminal(driverDetailRes.arrivalTerminal || '');
       setPaymentChoice(reservationToPaymentPick(driverDetailRes));
@@ -205,6 +209,10 @@ export default function EditModal({
   }, [driverDetailRes, companies]);
 
   const matchedCompany = companies.find((c) => c.id === driverDetailRes?.companyId);
+  /** 지금 손님에게 안내되는 인계 방식 (알림톡·가는 길과 같은 규칙) */
+  const currentHandoff = driverDetailRes
+    ? resolveReceiptHandoffType(driverDetailRes, matchedCompany)
+    : null;
   const facilityType = inferFacilityType(matchedCompany);
   const showIndoorOption = facilityType === 'indoor' || facilityType === 'mixed';
   const showOutdoorOption = facilityType === 'outdoor' || facilityType === 'mixed';
@@ -369,6 +377,10 @@ export default function EditModal({
           fallbackIsIndoor: driverEditIsIndoor,
         })
       );
+    }
+    // 인계 방식을 바꿨을 때만 확정값으로 저장 → 알림톡 리마인드·가는 길·접수증이 따라간다
+    if (driverEditHandoff && driverEditHandoff !== currentHandoff) {
+      updateData.handoffType = driverEditHandoff;
     }
     // reservationPassword는 보호 필드 — 클라이언트에서 수정하지 않음
     onSave(updateData);
@@ -684,6 +696,32 @@ export default function EditModal({
                 className="p-1 bg-neutral-950 rounded-xl border border-neutral-800"
               />
             </div>
+            {lotChosenAtIntake ? (
+              <div>
+                <label className="text-[13px] font-black text-zinc-500 block mb-1">인계 장소</label>
+                <div className="grid grid-cols-2 gap-2 p-1 bg-neutral-950 rounded-xl border border-neutral-800">
+                  {(['curb', 'drop'] as const).map((type) => {
+                    const active = (driverEditHandoff ?? currentHandoff) === type;
+                    return (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => setDriverEditHandoff(type)}
+                        className={cn(
+                          'py-2.5 rounded-lg text-[13px] font-black transition-all cursor-pointer',
+                          active ? 'bg-white text-black shadow-sm' : 'text-zinc-500 hover:text-zinc-300'
+                        )}
+                      >
+                        {type === 'curb' ? '출국장 3층' : '단기주차장'}
+                      </button>
+                    );
+                  })}
+                </div>
+                {!currentHandoff && !driverEditHandoff ? (
+                  <p className="mt-1 text-[12px] font-bold text-zinc-500">기록이 없어요. 고르면 손님 안내에 반영돼요.</p>
+                ) : null}
+              </div>
+            ) : null}
             <div className="grid grid-cols-2 gap-3">
               <div className="relative group">
                 <label className="text-[13px] font-black text-zinc-500 block mb-1">출국 항공사</label>

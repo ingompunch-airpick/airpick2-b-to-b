@@ -23,6 +23,7 @@ import { newReservationAlertTitle } from './utils/reservationNotifications';
 import {
   buildParkingAssignmentFields,
   defaultParkingLotId,
+  lotsForIndoorPreference,
   resolveCompanyLotsForReservation,
 } from './utils/parkingLot';
 import { cn } from './lib/utils';
@@ -351,6 +352,13 @@ export default function App() {
       const company = companies.find((c) => c.id === driverDetailRes.companyId);
       const indoor = driverDetailRes.isIndoor !== false;
       const lotId = defaultParkingLotId(lots, indoor, driverDetailRes.parkingLotId);
+      // 주차장이 여러 곳(실내 A·B 등)이면 손님 화면·알림톡에 정확히 나가도록 사진 입고 창에서 고르게 한다
+      if (!lotId && lotsForIndoorPreference(lots, indoor).length > 1) {
+        const resId = driverDetailRes.id;
+        setDriverDetailRes(null);
+        setScratchModalTargetId(resId);
+        return;
+      }
       const extra =
         lotId
           ? buildParkingAssignmentFields({

@@ -38,3 +38,9 @@ test('숨긴 상품은 기록 없는 예약 추정에서 뺀다', () => {
     'curb'
   );
 });
+
+test('업체가 정한 인계 방식(handoffType)이 가장 먼저 — 잇차·대면 기록보다 앞', () => {
+  assert.equal(resolveHandoffType('gayu', mixed, { handoffType: 'curb' }), 'curb');
+  assert.equal(resolveHandoffType('demo', mixed, { handoffType: 'drop', faceToFace: true }), 'drop');
+  assert.equal(resolveHandoffType('demo', mixed, { handoffType: 'weird', faceToFace: true }), 'curb');
+});

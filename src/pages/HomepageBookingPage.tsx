@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { companyDefaultHandoff } from '../utils/handoffPlaces';
 import { auth } from '../firebase';
 import type { Company, Reservation } from '../types';
 import { fetchCompanyById } from '../lib/receiptFirestore';
@@ -663,6 +664,11 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
         receiptToken,
         paymentMethod: 'unpaid',
         isIndoor,
+        // 인계 방식 — 업체 상품대로 저장 (알림톡·가는 길·업체 앱이 같은 장소를 쓰게)
+        ...(() => {
+          const handoffType = companyDefaultHandoff(company, isIndoor, departureTerminal);
+          return handoffType ? { handoffType } : {};
+        })(),
         startDate: `${dep.date} ${dep.time}`,
         endDate: `${arr.date} ${arr.time}`,
         scratchPhotos: { synced: false },

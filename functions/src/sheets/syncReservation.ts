@@ -9,6 +9,7 @@ import {
 } from './constants';
 import { resolveBookingSource } from './bookingSource';
 import { ledgerTargetForReservation } from './companyLedger';
+import { sheetPlaceExtras } from '../reservations/companyPlaces';
 import { bookingNoOwner, buildReservationSheetRow, validBookingNo } from './reservationRow';
 import { isWawaSheetCompany, resolveSheetTabName } from './tabName';
 
@@ -420,7 +421,8 @@ export async function syncReservationToSheets(
   const { spreadsheetId, tab: tabName } = primary;
   const visitCount = await fetchCustomerVisitCount(data.phone, data.companyId);
   const bookingNoKey = await bookingNoKeyFor(reservationId, data);
-  const rowValues = buildReservationSheetRow(reservationId, data, { visitCount, bookingNoKey });
+  const placeExtras = await sheetPlaceExtras(data);
+  const rowValues = buildReservationSheetRow(reservationId, data, { visitCount, bookingNoKey, ...placeExtras });
   const rowKeys = rowKeysOf(reservationId, rowValues);
   const sheetId = await ensureTabWithHeaders(sheets, spreadsheetId, tabName);
 

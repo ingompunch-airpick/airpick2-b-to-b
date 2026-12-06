@@ -43,6 +43,8 @@ function productOffers(
 
 /** 예약에 남은 손님 선택 — 에어픽 사이트 예약만 저장된다(홈페이지·현장 접수는 없음). */
 export type ReservationHandoffHint = {
+  /** 확정값 — 업체가 예약 상세에서 바꿨거나 접수 때 업체 상품대로 저장. 있으면 가장 먼저 */
+  handoffType?: string;
   /** 손님이 「대면(출국장에서 인계)」을 고름 */
   faceToFace?: boolean;
   /** 대면 비용(발렛비) — 있으면 대면 */
@@ -72,6 +74,7 @@ function companyFallbackHandoff(products: Array<Record<string, unknown>>): Hando
 
 /**
  * 입고 방식 — 손님이 고른 방식이 먼저, 기록이 없을 때만 업체 상품으로 추정.
+ * 0) 확정값(handoffType — 업체 수정·접수 때 저장)
  * 1) 잇차 계열(가유·시즌·하이) = 드랍
  * 2) 대면(faceToFace·발렛비) = 출국장
  * 3) 고른 주차 상품(parkingProductId) · 드랍 비용
@@ -82,6 +85,9 @@ export function resolveHandoffType(
   products: Array<Record<string, unknown>>,
   hint: ReservationHandoffHint = {}
 ): HandoffType | null {
+  const fixed = hint.handoffType;
+  if (fixed === 'curb' || fixed === 'drop' || fixed === 'meet_greet') return fixed;
+
   if (ITCHA_COMPANY_IDS.has(String(companyId || '').trim().toLowerCase())) return 'drop';
 
   if (hint.faceToFace === true || Number(hint.valetFee) > 0) return 'curb';
@@ -100,6 +106,13 @@ export function resolveHandoffType(
 
   return companyFallbackHandoff(products);
 }
+
+/** 시트 「인계」 열 */
+export const HANDOFF_SHEET_LABEL: Record<HandoffType, string> = {
+  curb: '출국장',
+  drop: '단기주차장',
+  meet_greet: '지정 픽업지',
+};
 
 export type AlimtalkHandoffLabels = {
   companyName: string;

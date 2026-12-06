@@ -41,6 +41,11 @@ export interface ReservationSnapshot {
   departureDate?: string;
   departureTime?: string;
   departureTerminal?: string;
+  /** 인계 방식 확정값 — curb | drop | meet_greet (업체 수정·접수 때 저장) */
+  handoffType?: string;
+  /** 입고 때 고른 업체 주차장 (companies.parkingLots[].id) */
+  parkingLotId?: string;
+  parkingSpace?: string;
   /** 손님이 고른 입고 방식 — 대면(출국장)이면 true (에어픽 사이트 예약) */
   faceToFace?: boolean;
   valetFee?: number;

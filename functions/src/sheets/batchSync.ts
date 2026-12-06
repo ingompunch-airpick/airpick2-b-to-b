@@ -8,6 +8,7 @@ import {
   type SpreadsheetOps,
   type SpreadsheetResult,
 } from './batchPlan';
+import { sheetPlaceExtras } from '../reservations/companyPlaces';
 import { buildReservationSheetRow } from './reservationRow';
 import {
   bookingNoKeyFor,
@@ -165,7 +166,8 @@ export async function drainSheetSyncQueue(
       const { primary, owned } = await resolveReservationSheetTargets(data);
       const visitCount = await fetchCustomerVisitCount(data.phone, data.companyId);
       const bookingNoKey = await bookingNoKeyFor(item.id, data);
-      const row = buildReservationSheetRow(item.id, data, { visitCount, bookingNoKey });
+      const placeExtras = await sheetPlaceExtras(data);
+      const row = buildReservationSheetRow(item.id, data, { visitCount, bookingNoKey, ...placeExtras });
       item.primary = primary;
 
       addUpsert(opsFor(primary.spreadsheetId), primary.tab, item.id, row);

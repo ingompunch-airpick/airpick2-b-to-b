@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { companyDefaultHandoff } from '../utils/handoffPlaces';
 import { displayBookingNo } from '../utils/bookingNo';
 import { useReservationRange, rangeAroundToday } from '../contexts/ReservationRangeContext';
 import { 
@@ -522,6 +523,11 @@ export default function SearchReceptionView({
       receiptToken,
       scratchPhotos: { synced: false },
       isIndoor,
+      // 인계 방식 — 업체 상품대로 저장 (알림톡·가는 길·업체 앱이 같은 장소를 쓰게)
+      ...(() => {
+        const handoffType = companyDefaultHandoff(partnerObj, isIndoor, departureTerminal);
+        return handoffType ? { handoffType } : {};
+      })(),
       startDate: intakeStartDate.replace('T', ' '),
       endDate: intakeEndDate.replace('T', ' '),
       departureAirline: departureAirline.trim() || undefined,

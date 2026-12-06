@@ -16,7 +16,7 @@ import {
 } from '../utils/airport';
 import { isAdmitted, isCompletedOut, isParked } from '../utils/reservationStatus';
 import { listCompanyParkingLots } from '../utils/companyProfile';
-import { findParkingLot } from '../utils/parkingLot';
+import { findParkingLot, lotDisplayName } from '../utils/parkingLot';
 import { isReservationUnpaid } from '../utils/paymentStatus';
 import { recalculateReservationPrice } from '../utils/pricing';
 import {
@@ -192,6 +192,9 @@ function GridCell({
     </div>
   );
 }
+
+/** 출고 완료 접수증 「픽업지」 — 반납 장소는 그날그날 바뀐다 */
+const RETURN_PLACE_NOTICE = '착륙 후 업체로 전화 주시면 반납 장소를 안내해 드려요';
 
 function PickupLocationRow({
   value,
@@ -385,29 +388,25 @@ export default function VehicleReceiptPage({ code }: VehicleReceiptPageProps) {
       '1545-5746';
     const companyPhone = maskPhoneForDisplay(companyPhoneRaw);
 
-    const itchaKind = isCompletedOut(reservation.status) ? 'arrival' : 'departure';
-    const itchaTerminal =
-      itchaKind === 'arrival'
-        ? reservation.arrivalTerminal || reservation.departureTerminal
-        : reservation.departureTerminal;
+    // 출고 완료 뒤에는 반납 장소를 고정으로 쓰지 않는다 — 그날그날 업체가 전화로 안내
+    const returned = isCompletedOut(reservation.status);
     const itchaGuide =
+      !returned &&
       usesItchaPickupGuide(reservation.companyId || company?.id) &&
-      resolveItchaPickupGuide(itchaTerminal, itchaKind);
+      resolveItchaPickupGuide(reservation.departureTerminal, 'departure');
 
     const handoffType = resolveReceiptHandoffType(reservation, company);
-    const handoffPlace = resolveHandoffPlace(
-      handoffType,
-      itchaKind === 'arrival'
-        ? reservation.arrivalTerminal || reservation.departureTerminal
-        : reservation.departureTerminal
-    );
-    const pickupLocation =
-      itchaGuide?.displayText ||
-      handoffPlace?.name ||
-      (typeof company?.pickupLocation === 'string' && company.pickupLocation.trim()) ||
-      PICKUP_CONTACT_FALLBACK;
-    const pickupVideoUrl = itchaGuide?.videoUrl;
-    const pickupVideoLabel = itchaGuide?.videoLabel;
+    const handoffPlace = returned
+      ? null
+      : resolveHandoffPlace(handoffType, reservation.departureTerminal);
+    const pickupLocation = returned
+      ? RETURN_PLACE_NOTICE
+      : itchaGuide?.displayText ||
+        handoffPlace?.name ||
+        (typeof company?.pickupLocation === 'string' && company.pickupLocation.trim()) ||
+        PICKUP_CONTACT_FALLBACK;
+    const pickupVideoUrl = itchaGuide ? itchaGuide.videoUrl : undefined;
+    const pickupVideoLabel = itchaGuide ? itchaGuide.videoLabel : undefined;
 
     const docNo =
       reservation.receiptCode ||
@@ -428,9 +427,7 @@ export default function VehicleReceiptPage({ code }: VehicleReceiptPageProps) {
     const assignedLot = findParkingLot(lots, reservation.parkingLotId);
     const parkingTypeLabel =
       assignedLot
-        ? assignedLot.type === 'outdoor'
-          ? '야외'
-          : '실내'
+        ? lotDisplayName(assignedLot)
         : reservation.isIndoor === false
           ? '야외'
           : '실내';

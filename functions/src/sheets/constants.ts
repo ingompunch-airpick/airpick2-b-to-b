@@ -33,6 +33,9 @@ export const SHEET_HEADERS = [
   '관리자메모',
   '접수증링크',
   '최종동기화',
+  // 2026-12-06 맨 끝에 추가 (앞 열 위치는 그대로)
+  '인계',
+  '주차장',
 ] as const;
 
 function columnIndexToLetter(index: number): string {

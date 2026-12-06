@@ -22,6 +22,10 @@ export type SheetRowExtras = {
    * 같은 번호를 가진 예약 중 가장 먼저 만든 예약만 true (bookingNoOwner) — 번호가 겹쳐도 남의 줄을 덮지 않게.
    */
   bookingNoKey?: boolean;
+  /** 「인계」 열 — 출국장 / 단기주차장 (sheetPlaceExtras) */
+  handoffLabel?: string;
+  /** 「주차장」 열 — 입고 때 고른 업체 주차장 이름 */
+  parkingLotLabel?: string;
 };
 
 const BOOKING_NO_RE = /^AP-\d{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/;
@@ -168,6 +172,8 @@ export function buildReservationSheetRow(
     관리자메모: str(data.adminMemo, '-'),
     접수증링크: receiptUrl || '-',
     최종동기화: formatKstDateTime(new Date().toISOString()),
+    인계: extras?.handoffLabel || '-',
+    주차장: extras?.parkingLotLabel || '-',
   };
 
   return SHEET_HEADERS.map((header) => row[header]);

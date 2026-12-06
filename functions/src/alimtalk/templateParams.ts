@@ -133,7 +133,9 @@ export function buildCheckinParams(
   reservation: ReservationSnapshot,
   companyPhone: string,
   _receiptUrl: string = buildReceiptUrl(reservation),
-  now: Date = new Date()
+  now: Date = new Date(),
+  /** 입고 때 고른 주차장 이름(「실내(수린나)」) — 없으면 실내/야외 */
+  storage?: string
 ): AlimtalkTemplateParams {
   const flight = (reservation.arrivalFlight || '').replace(/\s+/g, '').toUpperCase();
   return {
@@ -142,7 +144,7 @@ export function buildCheckinParams(
     차량번호: clampAlimtalkValue((reservation.carNumber || '-').replace(/\s+/g, '')),
     업체명: firstFilled(reservation.companyName),
     주차일시: nowKstLabel(now),
-    보관방식: reservation.isIndoor === false ? '야외' : '실내',
+    보관방식: (storage || '').trim() || (reservation.isIndoor === false ? '야외' : '실내'),
     귀국일시: monthDayTimeLabel(reservation.arrivalDate, reservation.arrivalTime),
     귀국터미널: terminalLabel(reservation.arrivalTerminal || reservation.departureTerminal),
     귀국편: flight || '미등록',

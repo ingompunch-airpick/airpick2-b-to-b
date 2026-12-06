@@ -565,6 +565,11 @@ export interface Reservation {
   // Process operator tracking
   /** 유입 채널: homepage | airpick-b2c | b2b (접수자 이름 넣지 말 것) */
   createdBy?: string;
+  /**
+   * 인계 방식 확정값 — 업체가 예약 상세에서 바꾸거나, 접수할 때 업체 상품대로 저장.
+   * 있으면 faceToFace·상품 추정보다 먼저 쓴다 (알림톡·가는 길·접수증 모두).
+   */
+  handoffType?: HandoffType;
   /** 손님이 고른 입고 방식 — 대면(출국장 인계)이면 true. 에어픽 사이트 예약만 저장됨 */
   faceToFace?: boolean;
   /** 대면 비용(발렛비) */

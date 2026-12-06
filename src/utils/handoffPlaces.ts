@@ -73,19 +73,74 @@ function normalizeTerminal(raw?: string | null): 'T1' | 'T2' | null {
   return null;
 }
 
+export function normalizeHandoffType(raw: unknown): HandoffType | null {
+  return raw === 'curb' || raw === 'drop' || raw === 'meet_greet' ? raw : null;
+}
+
+/**
+ * 접수할 때 저장할 인계 방식 — 업체 상품대로 (에어픽 사이트와 같은 규칙).
+ * 그 터미널·주차장에 출국장 상품(+출국장 요금 칸)이 있으면 출국장, 없으면 단기주차장.
+ */
+export function companyDefaultHandoff(
+  company: Partial<Company> | null | undefined,
+  isIndoor: boolean,
+  terminalRaw?: string | null
+): HandoffType | null {
+  if (!company) return null;
+  if (usesItchaPickupGuide(company.id)) return 'drop';
+  const terminal = normalizeTerminal(terminalRaw);
+  const lot = isIndoor ? 'indoor' : 'outdoor';
+  const products = readParkingProducts(company).filter(
+    (p) =>
+      !p.hidden &&
+      p.lot === lot &&
+      (!terminal || p.terminal === 'both' || p.terminal === terminal)
+  );
+  const curbFee = terminal === 'T2' ? company.valetFeeT2 : company.valetFeeT1;
+  if (products.some((p) => p.curb) && typeof curbFee === 'number') return 'curb';
+  if (products.some((p) => p.drop)) return 'drop';
+  if (products.some((p) => p.meetGreet)) return 'meet_greet';
+  return null;
+}
+
+/** 업체 앱·웹 뱃지 · 시트 「인계」 열 — 짧은 이름 */
+export const HANDOFF_SHORT_LABEL: Record<HandoffType, string> = {
+  curb: '출국장',
+  drop: '단기주차장',
+  meet_greet: '지정 픽업지',
+};
+
+/** 예약 카드 뱃지: 「출국장 · T2」. 방식을 알 수 없으면 null */
+export function handoffBadgeText(
+  reservation: Pick<
+    Reservation,
+    'companyId' | 'faceToFace' | 'valetFee' | 'parkingProductId' | 'dropFee' | 'handoffType' | 'departureTerminal'
+  >,
+  company?: Company | null
+): string | null {
+  const type = resolveReceiptHandoffType(reservation, company);
+  if (!type) return null;
+  const terminal = normalizeTerminal(reservation.departureTerminal);
+  return terminal ? `${HANDOFF_SHORT_LABEL[type]} · ${terminal}` : HANDOFF_SHORT_LABEL[type];
+}
+
 /**
  * 입고 방식 — 손님이 고른 방식이 먼저, 기록이 없을 때만 업체 상품으로 추정.
  * 서버 알림톡(functions/src/alimtalk/handoffLabels.ts)과 같은 규칙.
- * 1) 잇차 계열 = 드랍  2) 대면(faceToFace·발렛비) = 출국장
+ * 0) 확정값(handoffType)  1) 잇차 계열 = 드랍  2) 대면(faceToFace·발렛비) = 출국장
  * 3) 고른 주차 상품·드랍 비용  4) 기록 없음 = 업체 상품(여러 개면 드랍 우선)
  */
 export function resolveReceiptHandoffType(
   reservation: Pick<
     Reservation,
-    'companyId' | 'faceToFace' | 'valetFee' | 'parkingProductId' | 'dropFee'
+    'companyId' | 'faceToFace' | 'valetFee' | 'parkingProductId' | 'dropFee' | 'handoffType'
   >,
   company?: Company | null
 ): HandoffType | null {
+  // 0) 업체가 예약 상세에서 정한 값 · 접수 때 저장한 값
+  const fixed = normalizeHandoffType(reservation.handoffType);
+  if (fixed) return fixed;
+
   if (usesItchaPickupGuide(reservation.companyId || company?.id)) return 'drop';
 
   if (reservation.faceToFace === true || Number(reservation.valetFee) > 0) return 'curb';
