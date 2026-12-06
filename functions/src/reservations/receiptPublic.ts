@@ -28,6 +28,11 @@ export interface ReceiptPublicDto {
   receiptCode?: string;
   paymentMethod?: string;
   airport?: string;
+  /** 손님이 고른 입고 방식 — 접수증 「만나는 곳」을 알림톡과 같게 */
+  faceToFace?: boolean;
+  valetFee?: number;
+  parkingProductId?: string;
+  dropFee?: number;
 }
 
 function str(data: Record<string, unknown>, key: string, fallback = ''): string {
@@ -70,5 +75,9 @@ export function toReceiptPublic(
     receiptCode: str(raw, 'receiptCode') || undefined,
     paymentMethod: str(raw, 'paymentMethod') || undefined,
     airport: str(raw, 'airport') || undefined,
+    faceToFace: raw.faceToFace === true || undefined,
+    valetFee: Number(raw.valetFee) > 0 ? Number(raw.valetFee) : undefined,
+    parkingProductId: str(raw, 'parkingProductId') || undefined,
+    dropFee: Number(raw.dropFee) > 0 ? Number(raw.dropFee) : undefined,
   };
 }

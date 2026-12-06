@@ -41,6 +41,11 @@ export interface ReservationSnapshot {
   departureDate?: string;
   departureTime?: string;
   departureTerminal?: string;
+  /** 손님이 고른 입고 방식 — 대면(출국장)이면 true (에어픽 사이트 예약) */
+  faceToFace?: boolean;
+  valetFee?: number;
+  parkingProductId?: string;
+  dropFee?: number;
   arrivalDate?: string;
   arrivalTime?: string;
   arrivalTerminal?: string;

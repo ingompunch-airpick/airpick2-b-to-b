@@ -55,7 +55,13 @@ async function resolveAirpickDetailOptions(
   const handoff = await resolveAlimtalkHandoffLabels(
     reservation.companyId,
     reservation.departureTerminal,
-    reservation.companyName
+    reservation.companyName,
+    {
+      faceToFace: reservation.faceToFace === true,
+      valetFee: Number(reservation.valetFee) || 0,
+      parkingProductId: String(reservation.parkingProductId || ''),
+      dropFee: Number(reservation.dropFee) || 0,
+    }
   );
   return {
     companyName: handoff.companyName,

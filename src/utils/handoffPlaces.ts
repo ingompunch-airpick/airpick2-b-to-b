@@ -73,14 +73,37 @@ function normalizeTerminal(raw?: string | null): 'T1' | 'T2' | null {
   return null;
 }
 
-/** 예약·업체 상품으로 입고 방식 추정. 밋앤그릿 좌표는 아직 없음. */
+/**
+ * 입고 방식 — 손님이 고른 방식이 먼저, 기록이 없을 때만 업체 상품으로 추정.
+ * 서버 알림톡(functions/src/alimtalk/handoffLabels.ts)과 같은 규칙.
+ * 1) 잇차 계열 = 드랍  2) 대면(faceToFace·발렛비) = 출국장
+ * 3) 고른 주차 상품·드랍 비용  4) 기록 없음 = 업체 상품(여러 개면 드랍 우선)
+ */
 export function resolveReceiptHandoffType(
-  reservation: Pick<Reservation, 'companyId'>,
+  reservation: Pick<
+    Reservation,
+    'companyId' | 'faceToFace' | 'valetFee' | 'parkingProductId' | 'dropFee'
+  >,
   company?: Company | null
 ): HandoffType | null {
   if (usesItchaPickupGuide(reservation.companyId || company?.id)) return 'drop';
 
+  if (reservation.faceToFace === true || Number(reservation.valetFee) > 0) return 'curb';
+
   const products = readParkingProducts(company);
+
+  const productId = String(reservation.parkingProductId || '').trim();
+  if (productId) {
+    const chosen = products.find((p) => p.id === productId);
+    if (chosen) {
+      if (chosen.drop) return 'drop';
+      if (chosen.meetGreet) return 'meet_greet';
+      if (chosen.curb) return 'curb';
+    }
+  }
+
+  if (Number(reservation.dropFee) > 0) return 'drop';
+
   const visible = products.filter((p) => !p.hidden);
   if (visible.length === 0) return null;
 
@@ -91,7 +114,7 @@ export function resolveReceiptHandoffType(
   if (hasDrop && !hasCurb && !hasGreet) return 'drop';
   if (hasCurb && !hasDrop && !hasGreet) return 'curb';
   if (hasGreet && !hasDrop && !hasCurb) return 'meet_greet';
-  // 여러 개면 드랍 우선(가유·시즌·안녕 계열 외 혼합 대비)
+  // 기록 없는 예약에서 여러 개면 드랍 우선(가유·시즌·안녕 계열 외 혼합 대비)
   if (hasDrop) return 'drop';
   if (hasCurb) return 'curb';
   if (hasGreet) return 'meet_greet';
