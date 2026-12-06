@@ -277,7 +277,9 @@ export default function HqCustomersView({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-[15px] font-black text-white">
-                  {result.customer?.nameLast || '이름 미확인'}
+                  {result.customer?.nameLast ||
+                    result.reservations.find((r) => String(r.userName || '').trim())?.userName ||
+                    '이름 미확인'}
                 </h3>
                 <p className="text-[13px] text-zinc-500 font-mono mt-0.5">
                   {result.phoneDisplay}
