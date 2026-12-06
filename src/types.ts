@@ -565,6 +565,14 @@ export interface Reservation {
   // Process operator tracking
   /** 유입 채널: homepage | airpick-b2c | b2b (접수자 이름 넣지 말 것) */
   createdBy?: string;
+  /** 손님이 고른 입고 방식 — 대면(출국장 인계)이면 true. 에어픽 사이트 예약만 저장됨 */
+  faceToFace?: boolean;
+  /** 대면 비용(발렛비) */
+  valetFee?: number;
+  /** 비대면일 때 고른 주차 상품 id */
+  parkingProductId?: string;
+  /** 드랍(단기주차장) 비용 */
+  dropFee?: number;
   /** 현장 접수자 표시명 — 유입 채널(createdBy)과 분리 */
   createdByOperator?: string;
   updatedBy?: string;

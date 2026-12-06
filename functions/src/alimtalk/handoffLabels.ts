@@ -41,12 +41,19 @@ function productOffers(
   return Boolean(p.drop);
 }
 
-function resolveHandoffType(
-  companyId: string | undefined,
-  products: Array<Record<string, unknown>>
-): HandoffType | null {
-  if (ITCHA_COMPANY_IDS.has(String(companyId || '').trim().toLowerCase())) return 'drop';
+/** 예약에 남은 손님 선택 — 에어픽 사이트 예약만 저장된다(홈페이지·현장 접수는 없음). */
+export type ReservationHandoffHint = {
+  /** 손님이 「대면(출국장에서 인계)」을 고름 */
+  faceToFace?: boolean;
+  /** 대면 비용(발렛비) — 있으면 대면 */
+  valetFee?: number;
+  /** 비대면일 때 고른 주차 상품 */
+  parkingProductId?: string;
+  /** 드랍 비용 — 있으면 드랍(단기주차장) */
+  dropFee?: number;
+};
 
+function companyFallbackHandoff(products: Array<Record<string, unknown>>): HandoffType | null {
   const visible = products.filter((p) => p.hidden !== true);
   if (visible.length === 0) return null;
 
@@ -63,6 +70,37 @@ function resolveHandoffType(
   return null;
 }
 
+/**
+ * 입고 방식 — 손님이 고른 방식이 먼저, 기록이 없을 때만 업체 상품으로 추정.
+ * 1) 잇차 계열(가유·시즌·하이) = 드랍
+ * 2) 대면(faceToFace·발렛비) = 출국장
+ * 3) 고른 주차 상품(parkingProductId) · 드랍 비용
+ * 4) 기록 없음(홈페이지·현장 접수·예전 예약) = 업체 상품 기준(여러 개면 드랍 우선)
+ */
+export function resolveHandoffType(
+  companyId: string | undefined,
+  products: Array<Record<string, unknown>>,
+  hint: ReservationHandoffHint = {}
+): HandoffType | null {
+  if (ITCHA_COMPANY_IDS.has(String(companyId || '').trim().toLowerCase())) return 'drop';
+
+  if (hint.faceToFace === true || Number(hint.valetFee) > 0) return 'curb';
+
+  const productId = String(hint.parkingProductId || '').trim();
+  if (productId) {
+    const chosen = products.find((p) => String(p.id || '').trim() === productId);
+    if (chosen) {
+      if (chosen.drop === true) return 'drop';
+      if (chosen.meetGreet === true) return 'meet_greet';
+      if (chosen.curb === true || chosen.meet === true) return 'curb';
+    }
+  }
+
+  if (Number(hint.dropFee) > 0) return 'drop';
+
+  return companyFallbackHandoff(products);
+}
+
 export type AlimtalkHandoffLabels = {
   companyName: string;
   handoffMethod: string;
@@ -71,12 +109,14 @@ export type AlimtalkHandoffLabels = {
 
 /**
  * 알림톡 #{입고방식}·#{픽업안내} — 접수증/가는길과 같은 규칙으로 채운다.
- * 상품이 여러 개면 드랍 우선. 밋앤그릿은 장소 좌표가 없어 안내 문구만.
+ * 손님이 고른 방식(대면=출국장 3층 / 비대면=단기주차장)을 먼저 따른다.
+ * 기록이 없으면 업체 상품 기준(여러 개면 드랍 우선). 밋앤그릿은 장소 좌표가 없어 안내 문구만.
  */
 export async function resolveAlimtalkHandoffLabels(
   companyId: string | undefined,
   departureTerminal?: string,
-  fallbackCompanyName?: string
+  fallbackCompanyName?: string,
+  hint: ReservationHandoffHint = {}
 ): Promise<AlimtalkHandoffLabels> {
   let companyName = (fallbackCompanyName || '').trim();
   let products: Array<Record<string, unknown>> = [];
@@ -99,7 +139,7 @@ export async function resolveAlimtalkHandoffLabels(
     }
   }
 
-  const handoff = resolveHandoffType(companyId, products);
+  const handoff = resolveHandoffType(companyId, products, hint);
   const terminal = normalizeTerminal(departureTerminal);
   const handoffMethod = handoff ? METHOD_LABEL[handoff] : '예약 업체 안내 참고';
   let pickupGuide = '가는 길 보기에서 확인';
