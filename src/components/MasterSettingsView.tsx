@@ -13,6 +13,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import TimePickerModal from './TimePickerModal';
 import ParkingProductsEditor from './ParkingProductsEditor';
 import PartnerProfileFormFields from './PartnerProfileFormFields';
+import PaymentAccountCard from './PaymentAccountCard';
 import BlockoutCalendarModal from './BlockoutCalendarModal';
 import {
   parkingProductsForFirestore,
@@ -982,6 +983,12 @@ export default function MasterSettingsView({
                   />
                 </div>
               </div>
+
+              <PaymentAccountCard
+                companyId={companyInfo.id}
+                isHq={isSuperAdmin}
+                isEmployee={isEmployee}
+              />
 
               <PartnerProfileFormFields
                 profile={partnerProfile}

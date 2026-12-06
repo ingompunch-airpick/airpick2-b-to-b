@@ -622,6 +622,20 @@ service cloud.firestore {
 
     // ── companies ──────────────────────────────────────────────────────────
 
+    /** companies/{id}/paymentInfo/deposit 모양 — src/utils/depositInfo.ts 와 같이 */
+    function depositInfoShapeValid() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['method', 'bankName', 'accountNumber', 'accountHolder', 'verified', 'updatedBy', 'updatedAt'])
+        && d.method in ['account', 'onsite']
+        && d.bankName is string && d.bankName.size() <= 20
+        && d.accountNumber is string && d.accountNumber.size() <= 30
+        && d.accountNumber.matches('^[0-9-]*$')
+        && d.accountHolder is string && d.accountHolder.size() <= 30
+        && d.verified is bool
+        && d.updatedBy in ['hq', 'partner']
+        && d.updatedAt == request.time;
+    }
+
     match /companies/{companyId} {
       allow read: if true;
 
@@ -642,6 +656,24 @@ service cloud.firestore {
       // 로그인 비밀번호 — Admin SDK만
       match /secrets/{secretId} {
         allow read, write: if false;
+      }
+
+      // 입금 안내(계좌) — 공개 업체 문서와 분리. 업체(대표 계정)·본사만.
+      // 업체가 저장하면 늘 verified=false, 본사만 확인 표시. 알림톡은 Functions(Admin)가 읽는다.
+      match /paymentInfo/{docId} {
+        allow read: if isPlatformAdmin() || partnerCanAccessCompany(companyId);
+        allow create, update: if docId == 'deposit'
+          && depositInfoShapeValid()
+          && (
+            isPlatformAdmin()
+            || (
+              partnerCanAccessCompany(companyId)
+              && !('employeeId' in request.auth.token)
+              && request.resource.data.verified == false
+              && request.resource.data.updatedBy == 'partner'
+            )
+          );
+        allow delete: if isPlatformAdmin();
       }
     }
 
