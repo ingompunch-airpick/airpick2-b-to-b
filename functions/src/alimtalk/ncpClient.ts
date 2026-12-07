@@ -51,7 +51,7 @@ export async function sendNcpAlimtalkMessage(
 ): Promise<AlimtalkSendResult> {
   const rendered = renderedOverride ?? (() => {
     const eventType = resolveEventTypeFromTemplateCode(config, templateCode);
-    return eventType ? renderNcpTemplateContent(eventType, templateParameter) : null;
+    return renderNcpTemplateContent(templateCode, eventType, templateParameter);
   })();
   if (!rendered) {
     return {

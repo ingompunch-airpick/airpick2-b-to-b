@@ -38,6 +38,31 @@ export type AirpickDetailParamOptions = {
   pickupGuide: string;
 };
 
+/** companies/{id}/paymentInfo/deposit — 앱 src/utils/depositInfo.ts 와 같은 모양 */
+export type DepositInfoSnapshot = {
+  method?: string;
+  bankName?: string;
+  accountNumber?: string;
+  accountHolder?: string;
+  verified?: boolean;
+};
+
+/**
+ * reservation4 「#{결제방법}」 — 앱 depositGuideText 와 같은 규칙.
+ * 계좌가 틀리면 돈 사고라 본사가 확인한 계좌만 내보낸다.
+ */
+export function depositGuideText(info: DepositInfoSnapshot | null | undefined): string {
+  // 현장 결제는 돈이 계좌로 가지 않아 본사 확인 없이 바로 쓴다
+  if (info?.method === 'onsite') return '차 맡길 때 현장에서 결제';
+  const bank = String(info?.bankName || '').trim();
+  const account = String(info?.accountNumber || '').trim();
+  const holder = String(info?.accountHolder || '').trim();
+  if (!info || info.verified !== true || info.method !== 'account' || !bank || !account || !holder) {
+    return '업체가 예약 확인 후 입금 방법 안내';
+  }
+  return `${bank} ${account} (예금주 ${holder}) 입금`;
+}
+
 const TERMINAL_LABELS: Record<string, string> = {
   T1: '제1여객터미널',
   T2: '제2여객터미널',
@@ -96,13 +121,23 @@ function airpickDetailParams(
   };
 }
 
-/** 에어픽 B2C 예약완료 (reservation3) */
+/**
+ * 에어픽 B2C 예약완료 — reservation3, 또는 결제 전 reservation4 (deposit 을 넘기면 요금·결제 방법까지).
+ * reservation3 본문에는 #{금액}·#{결제방법} 이 없어 넣어도 영향 없다.
+ */
 export function buildReserveParams(
   reservation: ReservationSnapshot,
   options: AirpickDetailParamOptions,
-  _receiptUrl: string = buildReceiptUrl(reservation)
+  _receiptUrl: string = buildReceiptUrl(reservation),
+  deposit?: { info: DepositInfoSnapshot | null }
 ): AlimtalkTemplateParams {
-  return airpickDetailParams(reservation, options);
+  const params = airpickDetailParams(reservation, options);
+  if (!deposit) return params;
+  return {
+    ...params,
+    금액: priceLabel(reservation.totalPrice),
+    결제방법: depositGuideText(deposit.info),
+  };
 }
 
 /** 에어픽 B2C 전날 리마인드 (remind) */

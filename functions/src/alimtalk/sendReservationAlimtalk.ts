@@ -23,7 +23,7 @@ import {
   buildReviewUrl,
   resolveReceiptPathCode,
 } from './receiptUrl';
-import { renderTemplateBody } from './ncpTemplates';
+import { isReservation4Code, renderTemplateBody } from './ncpTemplates';
 import {
   buildCheckinParams,
   buildCheckoutParams,
@@ -33,6 +33,7 @@ import {
   type AirpickDetailParamOptions,
   buildCancelParams,
   cancelNotice,
+  type DepositInfoSnapshot,
 } from './templateParams';
 import type { AlimtalkTemplateParams, ReservationSnapshot } from './types';
 import { resolveBookingSource, type BookingSource } from '../sheets/bookingSource';
@@ -73,19 +74,39 @@ async function resolveAirpickDetailOptions(
   };
 }
 
+/** 업체 입금 안내 (본사 확인 표시 포함). 못 읽으면 null → 「업체가 예약 확인 후 입금 방법 안내」 */
+async function fetchCompanyDepositInfo(companyId?: string): Promise<DepositInfoSnapshot | null> {
+  const id = String(companyId || '').trim();
+  if (!id) return null;
+  try {
+    const snap = await admin.firestore().doc(`companies/${id}/paymentInfo/deposit`).get();
+    return snap.exists ? (snap.data() as DepositInfoSnapshot) : null;
+  } catch (err) {
+    console.warn('[alimtalk] deposit info read failed', {
+      companyId: id,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
+
 async function resolveTemplateParams(
   eventType: AlimtalkEventType,
   reservation: ReservationSnapshot,
-  companyPhone: string
+  companyPhone: string,
+  templateCode: string
 ): Promise<AlimtalkTemplateParams> {
   const receiptUrl = buildReceiptUrl(reservation);
   switch (eventType) {
     case 'reserve':
     case 'remind': {
       const options = await resolveAirpickDetailOptions(reservation, companyPhone);
-      return eventType === 'reserve'
-        ? buildReserveParams(reservation, options, receiptUrl)
-        : buildRemindParams(reservation, options);
+      if (eventType === 'remind') return buildRemindParams(reservation, options);
+      // reservation4(결제 전): 요금 + 업체 결제 방법(본사 확인 계좌 / 현장 결제)
+      const deposit = isReservation4Code(templateCode)
+        ? { info: await fetchCompanyDepositInfo(reservation.companyId) }
+        : undefined;
+      return buildReserveParams(reservation, options, receiptUrl, deposit);
     }
     case 'checkin': {
       // #{보관방식} — 입고 때 고른 주차장 이름 (문구 틀은 그대로, 값만)
@@ -102,9 +123,11 @@ async function resolveTemplateParams(
   }
 }
 
-function resolveAlimtalkButtons(
+/** 버튼 이름·주소는 콘솔 등록값과 같아야 한다 (다르면 카카오 3027 등으로 실패) */
+export function resolveAlimtalkButtons(
   eventType: AlimtalkEventType,
-  reservation: ReservationSnapshot
+  reservation: ReservationSnapshot,
+  templateCode: string = ''
 ): AlimtalkButton[] | null {
   if (eventType === 'cancel') {
     // 버튼 없음 — 「다른 업체 보기」는 광고성이라 카카오 검수 반려(2026-11-30). 다시 예약 안내는 브랜드메시지로.
@@ -133,10 +156,22 @@ function resolveAlimtalkButtons(
       {
         ordering: 1,
         type: 'WL',
-        name: '입고 사진·위치 보기',
+        // checkin1 등록 이름 「입고 사진 보기」
+        name: templateCode.trim() === 'checkin1' ? '입고 사진 보기' : '입고 사진·위치 보기',
         linkMo: myUrl,
         linkPc: myUrl,
       },
+    ];
+  }
+
+  if (eventType === 'reserve' && isReservation4Code(templateCode)) {
+    // reservation4: 내 예약 보기(/my?r=#{토큰}) · 가는 길(/directions/#{토큰}) — 접수증 버튼 없음
+    const myUrl = buildMyReservationUrl(reservation);
+    if (!myUrl) return null;
+    const directionsUrl = buildDirectionsUrl(reservation, { withToken: true });
+    return [
+      { ordering: 1, type: 'WL', name: '내 예약 보기', linkMo: myUrl, linkPc: myUrl },
+      { ordering: 2, type: 'WL', name: '가는 길', linkMo: directionsUrl, linkPc: directionsUrl },
     ];
   }
 
@@ -370,7 +405,7 @@ async function sendEventsForReservation(args: {
 
     const templateParameter = partnerTemplate
       ? buildPartnerDetailParams(reservationForSend)
-      : await resolveTemplateParams(eventType, reservationForSend, companyPhone);
+      : await resolveTemplateParams(eventType, reservationForSend, companyPhone, templateCode);
     const rendered: RenderedAlimtalkContent | undefined = partnerTemplate
       ? {
           ...(partnerTemplate.title ? { title: partnerTemplate.title } : {}),
@@ -391,7 +426,7 @@ async function sendEventsForReservation(args: {
             },
           ]
         : undefined
-      : resolveAlimtalkButtons(eventType, reservationForSend) || undefined;
+      : resolveAlimtalkButtons(eventType, reservationForSend, templateCode) || undefined;
 
     // 취소 알림톡은 버튼 없는 템플릿 — 버튼이 없어도 보낸다
     if (!partnerTemplate && eventType !== 'cancel' && (!buttons || buttons.length === 0)) {
