@@ -99,6 +99,19 @@ export function mergePartnersFromFirestore(
   firestoreCompanies: Company[],
   ...lowerPrioritySources: PartnerCompany[][]
 ): PartnerCompany[] {
+  return mergePartnersWithOptions(firestoreCompanies, lowerPrioritySources, { pruneMissing: false });
+}
+
+/**
+ * pruneMissing: 서버 업체 전체 목록을 받은 경우(본사) — 서버에 없는 업체는 목록에서 뺀다.
+ * 이 기기에만 남은 옛 기록(예: 서버에 없는 companies/nara)이 「주차벅스」처럼 보여
+ * 수정·저장이 없는 문서로 가던 문제 방지 (2026-12-08).
+ */
+export function mergePartnersWithOptions(
+  firestoreCompanies: Company[],
+  lowerPrioritySources: PartnerCompany[][],
+  opts: { pruneMissing: boolean }
+): PartnerCompany[] {
   const mergedMap = new Map<string, PartnerCompany>();
 
   const applySource = (list: PartnerCompany[]) => {
@@ -149,7 +162,11 @@ export function mergePartnersFromFirestore(
     });
   }
 
-  return Array.from(mergedMap.values()).filter((p) => !subOperatorIds.has(p.companyId));
+  const serverIds = new Set(firestoreCompanies.map((c) => c?.id).filter(Boolean));
+  const prune = opts.pruneMissing && serverIds.size > 0;
+  return Array.from(mergedMap.values()).filter(
+    (p) => !subOperatorIds.has(p.companyId) && (!prune || serverIds.has(p.companyId))
+  );
 }
 
 export function readPartnersFromStorage(

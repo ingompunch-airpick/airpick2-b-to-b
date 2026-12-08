@@ -194,6 +194,8 @@ export default function AdminDashboard({
     const list = (partners || []).filter((p) => {
       if (!p?.companyId) return false;
       const company = companies.find((c) => c.id === p.companyId);
+      // 서버에 없는 업체(이 기기에만 남은 옛 기록)는 목록에 안 보인다
+      if (companies.length > 0 && !company) return false;
       return !isSubOperatorCompany(company);
     });
     return sortByCompanyHqListOrder(list, companies || [], (p) => p.companyId);
@@ -436,6 +438,12 @@ export default function AdminDashboard({
       }
       if (savingEditRef.current) {
         setSaveEditError('이미 저장 중입니다. 잠시만 기다려 주세요.');
+        return;
+      }
+      if (companies.length > 0 && !companies.some((c) => c.id === editingPartner.companyId)) {
+        setSaveEditError(
+          `서버에 없는 업체예요(이 기기에만 남은 옛 기록: ${editingPartner.companyId}). 창을 닫고 목록에서 다시 열어 주세요.`
+        );
         return;
       }
       if (!editName.trim() || !editRep.trim() || !editPhone.trim()) {
