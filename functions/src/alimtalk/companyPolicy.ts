@@ -11,6 +11,11 @@ import {
   BUCKS_RESERVE_TEMPLATE_TITLE,
 } from './bucksReserveTemplate';
 import {
+  ASIA_RESERVE_BUTTON_NAME,
+  ASIA_RESERVE_TEMPLATE_BODY,
+  ASIA_RESERVE_TEMPLATE_CODE,
+} from './asiaReserveTemplate';
+import {
   WAWA_RESERVE_TEMPLATE_BODY,
   WAWA_RESERVE_TEMPLATE_CODE,
 } from './wawaReserveTemplate';
@@ -21,6 +26,7 @@ const KNOWN_TEMPLATE_BODIES: Record<string, string> = {
   // 예전 Firestore 값(밑줄) — 콘솔은 영문·숫자만 허용
   wawa_reserve: WAWA_RESERVE_TEMPLATE_BODY,
   [BUCKS_RESERVE_TEMPLATE_CODE]: BUCKS_RESERVE_TEMPLATE_BODY,
+  [ASIA_RESERVE_TEMPLATE_CODE]: ASIA_RESERVE_TEMPLATE_BODY,
 };
 
 const KNOWN_TEMPLATE_TITLES: Record<string, string> = {
@@ -122,7 +128,9 @@ function parseTemplates(
           ? { buttonName: '접수증보기' }
           : code === BUCKS_RESERVE_TEMPLATE_CODE
             ? { buttonName: BUCKS_RESERVE_BUTTON_NAME }
-            : {}),
+            : code === ASIA_RESERVE_TEMPLATE_CODE
+              ? { buttonName: ASIA_RESERVE_BUTTON_NAME }
+              : {}),
     };
   }
 
