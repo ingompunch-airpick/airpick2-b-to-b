@@ -597,6 +597,18 @@ export async function processReservationAlimtalk(
     afterData as Record<string, unknown> | undefined
   );
   const companySettings = await fetchCompanyAlimtalkSettings(after?.companyId);
+  if (companySettings.unavailable) {
+    // 업체를 못 찾으면 기본값으로 보내지 않는다. 실패로 남겨서 본사 화면에 보이고, 예약 알림은 다음 저장 때 한 번 다시 시도
+    const recipientNo = normalizeRecipientPhone(after?.phone) || '';
+    for (const eventType of candidateEvents) {
+      await markAlimtalkSent(reservationId, eventType, {
+        templateCode: '',
+        recipientNo,
+        error: 'company settings unavailable',
+      }).catch((err) => console.warn('[alimtalk] mark unavailable failed', { reservationId, err }));
+    }
+    return;
+  }
 
   // 에어픽 B2C = 플랫폼 공용(@airpickup). 업체 enabled/sources/events 와 무관, 전 업체 무조건 발송.
   // 홈·현장 = 업체 채널. 연결(enabled + channel + template)된 업체만.
@@ -695,6 +707,7 @@ export async function processRemindAlimtalkForReservation(
 
   // remind 도 B2C 공용 — 업체 설정 게이트 없음
   const companySettings = await fetchCompanyAlimtalkSettings(reservation.companyId);
+  if (companySettings.unavailable) return 'failed';
 
   if (!shouldSendRemind(reservation)) return 'skipped';
 

@@ -1,5 +1,8 @@
 import * as admin from 'firebase-admin';
 import { rejectNewReservation } from './rejectNewReservation';
+
+/** 와와 옛 별칭 — 문서는 companies/wawa 하나지만 예전 예약 업체 칸에 남아 있음 */
+const WAWA_LEGACY_IDS = new Set(['wawa_valet', '와와', '와와발렛']);
 import { matchScheduleBlock, scheduleBlockOverrideHonored } from './scheduleBlock';
 
 type PolicyCompany = {
@@ -172,13 +175,23 @@ export async function enforceBookingPolicyOnCreate(
   if (await enforceAirpickB2cBookingWindow(reservationId, data)) return true;
 
   const companyId = String(data.companyId || '').trim();
-  if (!companyId) return false;
+  // 업체가 없는 예약은 아무 업체도 못 본다 → 받지 않는다 (예전엔 통과, 2026-12-08)
+  if (!companyId) {
+    console.error('[bookingPolicy] reservation without companyId', reservationId);
+    await rejectNewReservation(reservationId, 'bookingPolicy', 'no companyId');
+    return true;
+  }
+
+  const companySnap = await admin.firestore().collection('companies').doc(companyId).get();
+  if (!companySnap.exists && !WAWA_LEGACY_IDS.has(companyId.toLowerCase())) {
+    console.error('[bookingPolicy] unknown company', { reservationId, companyId });
+    await rejectNewReservation(reservationId, 'bookingPolicy', `unknown company=${companyId}`);
+    return true;
+  }
+  if (!companySnap.exists) return false;
 
   const departureDate = resolveDepartureDate(data);
   if (!departureDate) return false;
-
-  const companySnap = await admin.firestore().collection('companies').doc(companyId).get();
-  if (!companySnap.exists) return false;
   const company = (companySnap.data() || {}) as PolicyCompany;
 
   if (company.isOpen === false) {

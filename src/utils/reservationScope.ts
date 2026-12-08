@@ -10,8 +10,8 @@ export function reservationBelongsToCompany(
   if (isAirpickHeadquarters(targetCompId)) return true;
 
   const rCompId = (reservation.companyId || '').trim().toLowerCase();
+  // 업체 칸이 빈 예약은 어느 업체에도 넣지 않는다 (예전엔 와와로 봄, 2026-12-08). 본사 화면에서만 보인다
   const belongsToWawa =
-    !rCompId ||
     rCompId === 'wawa' ||
     rCompId === 'wawa_valet' ||
     rCompId === '와와발렛' ||

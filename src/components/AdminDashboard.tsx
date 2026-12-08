@@ -464,7 +464,8 @@ export default function AdminDashboard({
         return;
       }
 
-      const nextId = sanitizePartnerCompanyId(editId);
+      // 업체 아이디는 고정 — 화면 칸을 잠갔고, 저장도 항상 원래 아이디로 한다 (2026-12-08)
+      const nextId = editingPartner.companyId;
       if (!nextId) {
         setSaveEditError('아이디는 영문 소문자, 숫자, 밑줄만 쓸 수 있습니다.');
         return;
@@ -1286,7 +1287,7 @@ export default function AdminDashboard({
                       <div>
                         <h4 className="text-[15px] font-black text-zinc-100">제휴 가맹점 정보 수정</h4>
                         <p className="text-[13px] text-zinc-500 mt-0.5">
-                          이름, 로그인 아이디, 비밀번호를 바꿀 수 있습니다.
+                          이름, 비밀번호 등을 바꿀 수 있습니다. (아이디는 고정)
                         </p>
                       </div>
                       <button
@@ -1304,14 +1305,15 @@ export default function AdminDashboard({
                         <input
                           type="text"
                           value={editId}
-                          onChange={(e) => setEditId(sanitizePartnerCompanyId(e.target.value).slice(0, 64))}
-                          className="w-full px-3 py-2 border border-neutral-700 bg-[#1C1C1E] text-zinc-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-amber-500/40 font-mono font-semibold"
+                          readOnly
+                          disabled
+                          className="w-full px-3 py-2 border border-neutral-800 bg-neutral-950 text-zinc-400 rounded-xl font-mono font-semibold cursor-not-allowed"
                           autoCapitalize="none"
                           autoCorrect="off"
                           spellCheck={false}
                         />
                         <p className="mt-1 text-[13px] text-zinc-500 font-semibold">
-                          영문 소문자, 숫자, 밑줄. 바꾸면 예약과 로그인 주소가 새 아이디를 따릅니다.
+                          업체 아이디는 바꿀 수 없어요. 도메인·시트·알림톡·예약 링크가 이 아이디에 묶여 있어요.
                         </p>
                       </div>
                       <div className="grid grid-cols-2 gap-3">
