@@ -1086,18 +1086,19 @@ export default function AdminDashboard({
                               );
                             })()}
                             {(() => {
-                              // 실내·야외 만차 스위치 (모든 접수)
+                              // 접수 표 — 업체 홈·에어픽을 실내·야외 따로 막은 칸
                               const co = companies.find((c) => c.id === p.companyId);
-                              if (!co || (co.indoorFull !== true && co.outdoorFull !== true)) return null;
-                              const label =
-                                co.indoorFull === true && co.outdoorFull === true
-                                  ? '실내·야외 만차'
-                                  : co.indoorFull === true
-                                    ? '실내 만차'
-                                    : '야외 만차';
+                              if (!co) return null;
+                              const cells = [
+                                co.homepageClosedIndoor === true ? '홈 실내' : '',
+                                co.homepageClosedOutdoor === true ? '홈 야외' : '',
+                                co.airpickClosedIndoor === true ? '에어픽 실내' : '',
+                                co.airpickClosedOutdoor === true ? '에어픽 야외' : '',
+                              ].filter(Boolean);
+                              if (cells.length === 0) return null;
                               return (
                                 <span className="text-[12px] bg-red-500/15 text-red-300 px-1.5 py-0.5 rounded font-black">
-                                  {label}
+                                  {cells.join('·')} 마감
                                 </span>
                               );
                             })()}

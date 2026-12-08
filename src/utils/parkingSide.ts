@@ -33,20 +33,22 @@ export function parkingSideClosedDates(
   return dateList(side === 'indoor' ? company?.blockedDatesIndoor : company?.blockedDatesOutdoor);
 }
 
-/** 만차 스위치 — 기간 없이 그 종류를 막아 둠 (새 예약만) */
-export function isParkingSideFull(
+/** 접수 표 — 업체 홈페이지 예약만 그 종류를 막아 둠 (기간 없음, 새 예약만). 전화·현장 접수는 그대로 */
+export function isHomepageSideClosed(
   company: Partial<Company> | null | undefined,
   side: ParkingSide
 ): boolean {
-  return side === 'indoor' ? company?.indoorFull === true : company?.outdoorFull === true;
+  return side === 'indoor' ? company?.homepageClosedIndoor === true : company?.homepageClosedOutdoor === true;
 }
 
+/** channel 'homepage' = 업체 홈페이지 예약 화면 (접수 표도 본다), 'staff' = 직원 앱 접수 (날짜 마감만) */
 export function isParkingSideClosed(
   company: Partial<Company> | null | undefined,
   side: ParkingSide,
-  date: string
+  date: string,
+  channel: 'homepage' | 'staff' = 'staff'
 ): boolean {
-  if (isParkingSideFull(company, side)) return true;
+  if (channel === 'homepage' && isHomepageSideClosed(company, side)) return true;
   const day = normalizeDateString(date);
   if (!day) return false;
   return parkingSideClosedDates(company, side).includes(day);
@@ -54,8 +56,11 @@ export function isParkingSideClosed(
 
 export function parkingSideClosedLabel(
   side: ParkingSide,
-  company?: Partial<Company> | null
+  company?: Partial<Company> | null,
+  channel: 'homepage' | 'staff' = 'staff'
 ): string {
-  if (isParkingSideFull(company, side)) return side === 'indoor' ? '실내는 지금 만차입니다.' : '야외는 지금 만차입니다.';
+  if (channel === 'homepage' && isHomepageSideClosed(company, side)) {
+    return side === 'indoor' ? '실내는 지금 예약을 받지 않습니다.' : '야외는 지금 예약을 받지 않습니다.';
+  }
   return side === 'indoor' ? '실내는 이 입고일에 마감입니다.' : '야외는 이 입고일에 마감입니다.';
 }

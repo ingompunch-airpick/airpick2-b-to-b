@@ -391,7 +391,7 @@ export default function SearchReceptionView({
       const otherClosed = isParkingSideClosed(partnerObj, other, depDateStr);
       const availability = companyParkingTypeAvailability(partnerObj);
       const otherOffered = other === 'indoor' ? availability.indoor : availability.outdoor;
-      alert(!otherOffered || otherClosed ? BOOKING_CLOSED_MESSAGE : parkingSideClosedLabel(side, partnerObj));
+      alert(!otherOffered || otherClosed ? BOOKING_CLOSED_MESSAGE : parkingSideClosedLabel(side));
       setIsSubmittingBooking(false);
       return;
     }

@@ -25,9 +25,11 @@ export interface BookingSettingsInput {
   airpickClosed?: boolean;
   airpickBlockedDatesIndoor?: string[];
   airpickBlockedDatesOutdoor?: string[];
-  /** 실내·야외 만차 스위치 — 모든 접수, 새 예약만 막음 (없으면 그대로 둠) */
-  indoorFull?: boolean;
-  outdoorFull?: boolean;
+  /** 접수 표 — 에어픽·업체 홈페이지 예약을 실내·야외 따로 마감 (없으면 그대로 둠) */
+  airpickClosedIndoor?: boolean;
+  airpickClosedOutdoor?: boolean;
+  homepageClosedIndoor?: boolean;
+  homepageClosedOutdoor?: boolean;
   blockedDatesIndoor?: string[];
   blockedDatesOutdoor?: string[];
   cancelCutoffHours: number;
@@ -258,15 +260,19 @@ export function useCompanies({
         airpickClosed,
         airpickBlockedDatesIndoor,
         airpickBlockedDatesOutdoor,
-        indoorFull,
-        outdoorFull,
+        airpickClosedIndoor,
+        airpickClosedOutdoor,
+        homepageClosedIndoor,
+        homepageClosedOutdoor,
       } = settings;
       const airpickPatch = {
         ...(typeof airpickClosed === 'boolean' ? { airpickClosed } : {}),
         ...(Array.isArray(airpickBlockedDatesIndoor) ? { airpickBlockedDatesIndoor } : {}),
         ...(Array.isArray(airpickBlockedDatesOutdoor) ? { airpickBlockedDatesOutdoor } : {}),
-        ...(typeof indoorFull === 'boolean' ? { indoorFull } : {}),
-        ...(typeof outdoorFull === 'boolean' ? { outdoorFull } : {}),
+        ...(typeof airpickClosedIndoor === 'boolean' ? { airpickClosedIndoor } : {}),
+        ...(typeof airpickClosedOutdoor === 'boolean' ? { airpickClosedOutdoor } : {}),
+        ...(typeof homepageClosedIndoor === 'boolean' ? { homepageClosedIndoor } : {}),
+        ...(typeof homepageClosedOutdoor === 'boolean' ? { homepageClosedOutdoor } : {}),
       };
 
       const indoorDates = blockedDatesIndoor ?? newBlockedDates;

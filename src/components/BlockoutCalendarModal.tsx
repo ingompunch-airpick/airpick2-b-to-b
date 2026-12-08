@@ -24,6 +24,29 @@ import type { ParkingSide } from '../utils/parkingSide';
 
 type Scene = 'usual' | 'date';
 type CloseWhere = 'all' | 'airpick';
+type IntakeCells = { homeIndoor: boolean; homeOutdoor: boolean; apIndoor: boolean; apOutdoor: boolean };
+
+/** 접수 표 — 예전 airpickClosed(에어픽 전체)는 에어픽 실내·야외 둘 다 마감으로 읽는다 */
+function cellsFromCompany(company: Company | null): IntakeCells {
+  const apAll = company?.airpickClosed === true;
+  return {
+    homeIndoor: company?.homepageClosedIndoor === true,
+    homeOutdoor: company?.homepageClosedOutdoor === true,
+    apIndoor: apAll || company?.airpickClosedIndoor === true,
+    apOutdoor: apAll || company?.airpickClosedOutdoor === true,
+  };
+}
+
+/** 대수 칸 표시 값 — 꺼져 있으면 0 (= 제한 없음) */
+function capShown(enabled: boolean, value: number): number {
+  return enabled ? Math.max(0, value || 0) : 0;
+}
+
+function countInput(raw: string): number {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(999, n);
+}
 type BlockLeg = ScheduleBlockRule['leg'];
 
 interface BlockoutCalendarModalProps {
@@ -64,8 +87,10 @@ interface BlockoutCalendarModalProps {
     airpickClosed: boolean;
     airpickBlockedDatesIndoor: string[];
     airpickBlockedDatesOutdoor: string[];
-    indoorFull: boolean;
-    outdoorFull: boolean;
+    airpickClosedIndoor: boolean;
+    airpickClosedOutdoor: boolean;
+    homepageClosedIndoor: boolean;
+    homepageClosedOutdoor: boolean;
   }) => Promise<void>;
   companyIsOpen: boolean;
   onToggleCompanyOpen: (isOpen: boolean) => Promise<void>;
@@ -196,15 +221,12 @@ export default function BlockoutCalendarModal({
     normalizeScheduleBlocks(scheduleBlocks)
   );
   /** 에어픽 사이트 예약만 막기 — 업체 홈페이지·전화 접수는 그대로 */
-  const [localAirpickClosed, setLocalAirpickClosed] = useState(company?.airpickClosed === true);
+  const [cells, setCells] = useState<IntakeCells>(() => cellsFromCompany(company));
   const [localApIndoor, setLocalApIndoor] = useState<string[]>(() => [...(company?.airpickBlockedDatesIndoor ?? [])]);
   const [localApOutdoor, setLocalApOutdoor] = useState<string[]>(() => [...(company?.airpickBlockedDatesOutdoor ?? [])]);
   const [apDate, setApDate] = useState(() => kstTodayYmd());
   const [apSide, setApSide] = useState<ParkingSide | 'both'>('both');
   const [apWhere, setApWhere] = useState<CloseWhere>('all');
-  /** 만차 스위치 — 기간 없이 그 종류를 막음 (모든 접수, 새 예약만) */
-  const [localIndoorFull, setLocalIndoorFull] = useState(company?.indoorFull === true);
-  const [localOutdoorFull, setLocalOutdoorFull] = useState(company?.outdoorFull === true);
   const [showDetail, setShowDetail] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const syncedOpen = useRef(false);
@@ -240,14 +262,12 @@ export default function BlockoutCalendarModal({
     setLocalDailyEnabled(dailyIntakeCapEnabled === true);
     setLocalMaxCarsPerDay(normalizeMaxCarsPerDay(maxCarsPerDay) || 20);
     setLocalBlocks(normalizeScheduleBlocks(scheduleBlocks));
-    setLocalAirpickClosed(company?.airpickClosed === true);
+    setCells(cellsFromCompany(company));
     setLocalApIndoor([...(company?.airpickBlockedDatesIndoor ?? [])]);
     setLocalApOutdoor([...(company?.airpickBlockedDatesOutdoor ?? [])]);
     setApDate(kstTodayYmd());
     setApSide('both');
     setApWhere('all');
-    setLocalIndoorFull(company?.indoorFull === true);
-    setLocalOutdoorFull(company?.outdoorFull === true);
     setShowDetail(false);
   }, [
     isOpen,
@@ -301,7 +321,9 @@ export default function BlockoutCalendarModal({
       const closed = localSameDay === 'closed';
       const indoorCap = normalizeMaxParkedCars(localMaxIndoor);
       const outdoorCap = normalizeMaxParkedCars(localMaxOutdoor);
-      const singleCap = Math.max(1, normalizeMaxParkedCars(localMaxParkedCars) || 1);
+      const singleCap = normalizeMaxParkedCars(localMaxParkedCars);
+      const parkingOn =
+        localParkingCapEnabled && (offersBoth ? indoorCap > 0 || outdoorCap > 0 : singleCap > 0);
       await onSave({
         blockedDates: localIndoor.filter((day) => localOutdoor.includes(day)),
         blockedDatesIndoor: localIndoor,
@@ -309,20 +331,25 @@ export default function BlockoutCalendarModal({
         cancelCutoffHours: Math.max(0, Math.min(72, cancelCutoffHours || 0)),
         sameDayBookingBlocked: closed,
         bookingLeadHours: closed ? 0 : normalizeBookingLeadHours(localSameDay),
-        hourlyCapEnabled: localHourlyCapEnabled,
-        maxCarsPerHour: Math.max(1, normalizeMaxCarsPerHour(localMaxCarsPerHour) || 1),
-        parkingCapEnabled: localParkingCapEnabled,
-        maxParkedCars: offersBoth ? Math.max(indoorCap, outdoorCap) : singleCap,
-        maxParkedCarsIndoor: offersBoth ? indoorCap : parkingSides.indoor ? singleCap : 0,
-        maxParkedCarsOutdoor: offersBoth ? outdoorCap : parkingSides.outdoor ? singleCap : 0,
-        dailyIntakeCapEnabled: localDailyEnabled,
-        maxCarsPerDay: Math.max(1, normalizeMaxCarsPerDay(localMaxCarsPerDay) || 1),
+        // 0 = 제한 없음 → 꺼짐. 숫자는 예전 값을 남겨 예전 앱에서도 같게 보이게 한다
+        hourlyCapEnabled: localHourlyCapEnabled && normalizeMaxCarsPerHour(localMaxCarsPerHour) > 0,
+        maxCarsPerHour: Math.max(1, normalizeMaxCarsPerHour(localMaxCarsPerHour) || normalizeMaxCarsPerHour(maxCarsPerHour) || 5),
+        parkingCapEnabled: parkingOn,
+        maxParkedCars: parkingOn ? (offersBoth ? Math.max(indoorCap, outdoorCap) : singleCap) : Math.max(1, normalizeMaxParkedCars(maxParkedCars) || 50),
+        maxParkedCarsIndoor: parkingOn ? (offersBoth ? indoorCap : parkingSides.indoor ? singleCap : 0) : normalizeMaxParkedCars(maxParkedCarsIndoor),
+        maxParkedCarsOutdoor: parkingOn ? (offersBoth ? outdoorCap : parkingSides.outdoor ? singleCap : 0) : normalizeMaxParkedCars(maxParkedCarsOutdoor),
+        dailyIntakeCapEnabled: localDailyEnabled && normalizeMaxCarsPerDay(localMaxCarsPerDay) > 0,
+        maxCarsPerDay: Math.max(1, normalizeMaxCarsPerDay(localMaxCarsPerDay) || normalizeMaxCarsPerDay(maxCarsPerDay) || 20),
         scheduleBlocks: localBlocks,
-        airpickClosed: localAirpickClosed,
+        // 예전 앱·예전 에어픽 화면이 보는 「에어픽 전체」 — 파는 종류가 전부 막혔을 때만 켬
+        airpickClosed:
+          (!parkingSides.indoor || cells.apIndoor) && (!parkingSides.outdoor || cells.apOutdoor),
         airpickBlockedDatesIndoor: [...new Set(localApIndoor)].sort(),
         airpickBlockedDatesOutdoor: [...new Set(localApOutdoor)].sort(),
-        indoorFull: localIndoorFull,
-        outdoorFull: localOutdoorFull,
+        airpickClosedIndoor: cells.apIndoor,
+        airpickClosedOutdoor: cells.apOutdoor,
+        homepageClosedIndoor: cells.homeIndoor,
+        homepageClosedOutdoor: cells.homeOutdoor,
       });
       alert('저장했어요. 손님 화면에 바로 반영돼요.');
       onClose();
@@ -465,8 +492,8 @@ export default function BlockoutCalendarModal({
           {scene === 'usual' ? (
             <>
               <SettingRow
-                label="신규 예약"
-                detail={companyIsOpen ? '받는 중' : '받지 않음'}
+                label="전체 멈춤"
+                detail={companyIsOpen ? '받는 중' : '멈춤 — 전화 접수까지 모든 새 예약을 막아요'}
                 aside="즉시 적용"
               >
                 <button
@@ -480,34 +507,12 @@ export default function BlockoutCalendarModal({
                 >
                   <span className="inline-flex items-center gap-1">
                     <Power size={12} />
-                    {companyIsOpen ? '받는 중' : '받지 않음'}
+                    {companyIsOpen ? '받는 중' : '멈춤'}
                   </span>
                 </button>
               </SettingRow>
 
-              <div className="p-3.5 bg-[#141416]/90 border border-neutral-800/85 rounded-2xl space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-[13px] font-black text-zinc-200">에어픽 사이트 예약</p>
-                    <p className="text-[13px] text-zinc-500 mt-0.5">
-                      막아도 업체 홈페이지·전화 접수는 그대로 받아요. 저장하면 적용돼요.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setLocalAirpickClosed((v) => !v)}
-                    className={`px-3 py-1.5 rounded-xl text-[12px] font-black border shrink-0 ${
-                      localAirpickClosed
-                        ? 'bg-red-600 text-white border-red-500/25'
-                        : 'bg-emerald-500 text-neutral-950 border-emerald-600/20'
-                    }`}
-                  >
-                    {localAirpickClosed ? '받지 않음' : '받는 중'}
-                  </button>
-                </div>
-
-                <p className="text-[13px] text-zinc-500">에어픽만 막는 날은 「날짜 마감」 탭에서 추가해요.</p>
-              </div>
+              <IntakeTable sides={parkingSides} cells={cells} onCells={setCells} />
 
               <div className="p-3.5 bg-[#141416]/90 border border-neutral-800/85 rounded-2xl space-y-2.5">
                 <div>
@@ -537,81 +542,61 @@ export default function BlockoutCalendarModal({
                 </div>
               </div>
 
-              <CountRow
-                label="하루 대수"
-                on={localDailyEnabled}
-                onToggle={() => setLocalDailyEnabled((v) => !v)}
-                value={localMaxCarsPerDay}
-                onValue={(n) => setLocalMaxCarsPerDay(normalizeMaxCarsPerDay(n) || 1)}
-                onText={localDailyEnabled ? `날짜마다 ${localMaxCarsPerDay}대까지` : '대수 제한 없음'}
-                unit="대 / 하루"
-              />
-              <CountRow
-                label="시간당 대수"
-                on={localHourlyCapEnabled}
-                onToggle={() => setLocalHourlyCapEnabled((v) => !v)}
-                value={localMaxCarsPerHour}
-                onValue={(n) => setLocalMaxCarsPerHour(normalizeMaxCarsPerHour(n) || 1)}
-                onText={localHourlyCapEnabled ? `한 시간 ${localMaxCarsPerHour}대까지` : '대수 제한 없음'}
-                unit="대 / 시간"
-              />
-              {offersBoth ? (
-                <div className="rounded-xl border border-neutral-800 bg-neutral-900/40 p-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <p className="text-[13px] font-black text-white">주차 대수</p>
-                    <button
-                      type="button"
-                      onClick={() => setLocalParkingCapEnabled((v) => !v)}
-                      className={`text-[12px] font-black px-2 py-1 rounded-lg ${
-                        localParkingCapEnabled ? 'bg-amber-500 text-neutral-950' : 'bg-neutral-800 text-zinc-400'
-                      }`}
-                    >
-                      {localParkingCapEnabled ? '켜짐' : '꺼짐'}
-                    </button>
-                  </div>
-                  {localParkingCapEnabled ? (
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="text-[13px] font-bold text-zinc-400">
-                        실내
-                        <input
-                          type="number"
-                          min={1}
-                          value={localMaxIndoor}
-                          onChange={(e) => setLocalMaxIndoor(normalizeMaxParkedCars(Number(e.target.value)) || 1)}
-                          className="mt-1 w-full bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-1.5 text-white font-black"
-                        />
-                      </label>
-                      <label className="text-[13px] font-bold text-zinc-400">
-                        야외
-                        <input
-                          type="number"
-                          min={1}
-                          value={localMaxOutdoor}
-                          onChange={(e) => setLocalMaxOutdoor(normalizeMaxParkedCars(Number(e.target.value)) || 1)}
-                          className="mt-1 w-full bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-1.5 text-white font-black"
-                        />
-                      </label>
-                    </div>
-                  ) : (
-                    <p className="text-[13px] text-zinc-500">대수 제한 없음</p>
-                  )}
-                  <p className="text-[13px] text-zinc-500">실내·야외를 따로 셉니다. 0이면 제한 없음.</p>
+              <div className="p-3.5 bg-[#141416]/90 border border-neutral-800/85 rounded-2xl space-y-2.5">
+                <div>
+                  <p className="text-[13px] font-black text-zinc-200">대수 제한</p>
+                  <p className="text-[13px] text-zinc-500 mt-0.5">0이면 제한 없음. 이미 받은 예약은 그대로예요.</p>
                 </div>
-              ) : (
-                <CountRow
-                  label="주차 대수"
-                  on={localParkingCapEnabled}
-                  onToggle={() => setLocalParkingCapEnabled((v) => !v)}
-                  value={localMaxParkedCars}
-                  onValue={(n) => setLocalMaxParkedCars(normalizeMaxParkedCars(n) || 1)}
-                  onText={
-                    localParkingCapEnabled
-                      ? `겹치는 날 ${localMaxParkedCars}대까지`
-                      : '대수 제한 없음'
-                  }
-                  unit="대"
+                <CapLine
+                  label="하루 입고"
+                  value={capShown(localDailyEnabled, localMaxCarsPerDay)}
+                  onValue={(n) => {
+                    setLocalDailyEnabled(n > 0);
+                    if (n > 0) setLocalMaxCarsPerDay(n);
+                  }}
                 />
-              )}
+                <CapLine
+                  label="시간당 입고"
+                  value={capShown(localHourlyCapEnabled, localMaxCarsPerHour)}
+                  onValue={(n) => {
+                    setLocalHourlyCapEnabled(n > 0);
+                    if (n > 0) setLocalMaxCarsPerHour(n);
+                  }}
+                />
+                {offersBoth ? (
+                  <>
+                    <CapLine
+                      label="보관 중 · 실내"
+                      value={capShown(localParkingCapEnabled, localMaxIndoor)}
+                      onValue={(n) => {
+                        const outdoorNow = capShown(localParkingCapEnabled, localMaxOutdoor);
+                        setLocalMaxIndoor(n);
+                        setLocalMaxOutdoor(outdoorNow);
+                        setLocalParkingCapEnabled(n > 0 || outdoorNow > 0);
+                      }}
+                    />
+                    <CapLine
+                      label="보관 중 · 야외"
+                      value={capShown(localParkingCapEnabled, localMaxOutdoor)}
+                      onValue={(n) => {
+                        const indoorNow = capShown(localParkingCapEnabled, localMaxIndoor);
+                        setLocalMaxOutdoor(n);
+                        setLocalMaxIndoor(indoorNow);
+                        setLocalParkingCapEnabled(n > 0 || indoorNow > 0);
+                      }}
+                    />
+                  </>
+                ) : (
+                  <CapLine
+                    label="보관 중"
+                    value={capShown(localParkingCapEnabled, localMaxParkedCars)}
+                    onValue={(n) => {
+                      setLocalMaxParkedCars(n);
+                      setLocalParkingCapEnabled(n > 0);
+                    }}
+                  />
+                )}
+              </div>
             </>
           ) : picked ? (
             <DayEditor
@@ -650,14 +635,6 @@ export default function BlockoutCalendarModal({
             />
           ) : (
             <>
-              <DateCloseSimple
-                sides={parkingSides}
-                indoorFull={localIndoorFull}
-                outdoorFull={localOutdoorFull}
-                onIndoorFull={setLocalIndoorFull}
-                onOutdoorFull={setLocalOutdoorFull}
-              />
-
               <div className="p-3.5 bg-[#141416]/90 border border-neutral-800/85 rounded-2xl space-y-2.5">
                 <div>
                   <p className="text-[13px] font-black text-zinc-200">막는 날 추가 (입고일)</p>
@@ -850,43 +827,70 @@ export default function BlockoutCalendarModal({
   );
 }
 
-function DateCloseSimple({
+function IntakeTable({
   sides,
-  indoorFull,
-  outdoorFull,
-  onIndoorFull,
-  onOutdoorFull,
+  cells,
+  onCells,
 }: {
   sides: { indoor: boolean; outdoor: boolean };
-  indoorFull: boolean;
-  outdoorFull: boolean;
-  onIndoorFull: (v: boolean) => void;
-  onOutdoorFull: (v: boolean) => void;
+  cells: IntakeCells;
+  onCells: (next: IntakeCells) => void;
 }) {
-  const row = (label: string, full: boolean, onChange: (v: boolean) => void) => (
-    <div className="flex items-center justify-between gap-3">
-      <p className="text-[14px] font-black text-white">{label}</p>
+  const cell = (key: keyof IntakeCells) => {
+    const closed = cells[key];
+    return (
       <button
         type="button"
-        onClick={() => onChange(!full)}
-        className={`px-3 py-1.5 rounded-xl text-[12px] font-black border shrink-0 ${
-          full ? 'bg-red-600 text-white border-red-500/25' : 'bg-emerald-500 text-neutral-950 border-emerald-600/20'
+        onClick={() => onCells({ ...cells, [key]: !closed })}
+        className={`w-full py-2 rounded-xl text-[12px] font-black border ${
+          closed ? 'bg-red-600 text-white border-red-500/25' : 'bg-emerald-500 text-neutral-950 border-emerald-600/20'
         }`}
       >
-        {full ? '만차' : '받는 중'}
+        {closed ? '마감' : '받는 중'}
       </button>
-    </div>
-  );
+    );
+  };
+  const cols = (sides.indoor ? 1 : 0) + (sides.outdoor ? 1 : 0);
+  const grid = cols === 2 ? 'grid-cols-[64px_1fr_1fr]' : 'grid-cols-[64px_1fr]';
   return (
     <div className="p-3.5 bg-[#141416]/90 border border-neutral-800/85 rounded-2xl space-y-2.5">
       <div>
-        <p className="text-[13px] font-black text-zinc-200">지금 상태</p>
+        <p className="text-[13px] font-black text-zinc-200">어디서 받을지</p>
         <p className="text-[13px] text-zinc-500 mt-0.5">
-          만차로 두면 풀 때까지 에어픽·업체 홈페이지·전화 접수 모두 새 예약을 막아요. 이미 받은 예약은 그대로예요. 저장하면 적용돼요.
+          풀 때까지 그 칸의 새 예약만 막아요. 전화·현장 접수는 이 표와 상관없이 받아요. 저장하면 적용돼요.
         </p>
       </div>
-      {sides.indoor ? row('실내', indoorFull, onIndoorFull) : null}
-      {sides.outdoor ? row('야외', outdoorFull, onOutdoorFull) : null}
+      <div className={`grid ${grid} gap-2 items-center`}>
+        <span />
+        {sides.indoor ? <p className="text-center text-[13px] font-black text-zinc-400">실내</p> : null}
+        {sides.outdoor ? <p className="text-center text-[13px] font-black text-zinc-400">야외</p> : null}
+        <p className="text-[13px] font-black text-white">업체 홈</p>
+        {sides.indoor ? cell('homeIndoor') : null}
+        {sides.outdoor ? cell('homeOutdoor') : null}
+        <p className="text-[13px] font-black text-white">에어픽</p>
+        {sides.indoor ? cell('apIndoor') : null}
+        {sides.outdoor ? cell('apOutdoor') : null}
+      </div>
+    </div>
+  );
+}
+
+function CapLine({ label, value, onValue }: { label: string; value: number; onValue: (n: number) => void }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <p className="text-[13px] font-bold text-zinc-300">{label}</p>
+      <div className="flex items-center gap-1.5">
+        <input
+          type="number"
+          inputMode="numeric"
+          min={0}
+          max={999}
+          value={value}
+          onChange={(e) => onValue(countInput(e.target.value))}
+          className="w-20 px-2 py-1.5 bg-neutral-950 border border-neutral-800 rounded-xl text-white text-[14px] font-bold text-center"
+        />
+        <span className="text-[13px] text-zinc-500 font-bold w-6">대</span>
+      </div>
     </div>
   );
 }
@@ -916,61 +920,6 @@ function SettingRow({
         <p className="text-[13px] text-zinc-500 mt-0.5">{detail}</p>
       </div>
       {children}
-    </div>
-  );
-}
-
-function CountRow({
-  label,
-  on,
-  onToggle,
-  value,
-  onValue,
-  onText,
-  unit,
-  max = 999,
-}: {
-  label: string;
-  on: boolean;
-  onToggle: () => void;
-  value: number;
-  onValue: (n: number) => void;
-  onText: string;
-  unit: string;
-  max?: number;
-}) {
-  return (
-    <div className="p-3.5 bg-[#141416]/90 border border-neutral-800/85 rounded-2xl space-y-2.5">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-[13px] font-black text-zinc-200">{label}</p>
-          <p className="text-[13px] text-zinc-500 mt-0.5">{onText}</p>
-        </div>
-        <button
-          type="button"
-          onClick={onToggle}
-          className={`px-3 py-1.5 rounded-xl text-[12px] font-black border shrink-0 ${
-            on
-              ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
-              : 'bg-neutral-900 text-zinc-400 border-neutral-800'
-          }`}
-        >
-          {on ? '켜짐' : '꺼짐'}
-        </button>
-      </div>
-      {on ? (
-        <div className="flex items-center gap-2">
-          <input
-            type="number"
-            min={1}
-            max={max}
-            value={value}
-            onChange={(e) => onValue(Number(e.target.value))}
-            className="w-24 px-3 py-2 bg-neutral-950 border border-neutral-800 rounded-xl text-white text-[15px] font-bold text-center"
-          />
-          <span className="text-[13px] text-zinc-400 font-bold">{unit}</span>
-        </div>
-      ) : null}
     </div>
   );
 }

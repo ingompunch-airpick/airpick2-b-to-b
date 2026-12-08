@@ -525,8 +525,8 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
   const parkingTypes = companyParkingTypeAvailability(company);
   const showIndoor = parkingTypes.indoor;
   const showOutdoor = parkingTypes.outdoor;
-  const indoorClosed = Boolean(company && dep.date && isParkingSideClosed(company, 'indoor', dep.date));
-  const outdoorClosed = Boolean(company && dep.date && isParkingSideClosed(company, 'outdoor', dep.date));
+  const indoorClosed = Boolean(company && dep.date && isParkingSideClosed(company, 'indoor', dep.date, 'homepage'));
+  const outdoorClosed = Boolean(company && dep.date && isParkingSideClosed(company, 'outdoor', dep.date, 'homepage'));
 
   useEffect(() => {
     if (isIndoor && indoorClosed && showOutdoor && !outdoorClosed) setIsIndoor(false);
@@ -590,7 +590,7 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
         const otherOpen =
           recheck === 'blocked' &&
           (isIndoor ? showOutdoor && !outdoorClosed : showIndoor && !indoorClosed);
-        setFormError(otherOpen ? parkingSideClosedLabel(isIndoor ? 'indoor' : 'outdoor', company) : BOOKING_CLOSED_MESSAGE);
+        setFormError(otherOpen ? parkingSideClosedLabel(isIndoor ? 'indoor' : 'outdoor', company, 'homepage') : BOOKING_CLOSED_MESSAGE);
         return;
       }
       const block = findScheduleBlock({
@@ -1027,7 +1027,7 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
                 </div>
                 {showIndoor && showOutdoor && indoorClosed !== outdoorClosed ? (
                   <p className="mt-2 text-[14px] font-medium text-stone-500">
-                    {parkingSideClosedLabel(indoorClosed ? 'indoor' : 'outdoor', company)}
+                    {parkingSideClosedLabel(indoorClosed ? 'indoor' : 'outdoor', company, 'homepage')}
                   </p>
                 ) : null}
               </FormRow>

@@ -114,9 +114,11 @@ service cloud.firestore {
         'airpickBlockedDatesIndoor',
         'airpickBlockedDatesOutdoor',
         'blockedDatesOutdoor',
-        // 실내·야외 만차 스위치 (모든 접수, 새 예약만)
-        'indoorFull',
-        'outdoorFull',
+        // 접수 표 — 에어픽·업체 홈페이지 예약을 실내·야외 따로 마감 (새 예약만)
+        'airpickClosedIndoor',
+        'airpickClosedOutdoor',
+        'homepageClosedIndoor',
+        'homepageClosedOutdoor',
         'cancelCutoffHours',
         'sameDayBookingBlocked',
         'bookingLeadHours',
@@ -193,8 +195,10 @@ service cloud.firestore {
           || (data.airpickBlockedDatesIndoor is list && data.airpickBlockedDatesIndoor.size() <= 400))
         && (!('airpickBlockedDatesOutdoor' in data)
           || (data.airpickBlockedDatesOutdoor is list && data.airpickBlockedDatesOutdoor.size() <= 400))
-        && (!('indoorFull' in data) || data.indoorFull is bool)
-        && (!('outdoorFull' in data) || data.outdoorFull is bool);
+        && (!('airpickClosedIndoor' in data) || data.airpickClosedIndoor is bool)
+        && (!('airpickClosedOutdoor' in data) || data.airpickClosedOutdoor is bool)
+        && (!('homepageClosedIndoor' in data) || data.homepageClosedIndoor is bool)
+        && (!('homepageClosedOutdoor' in data) || data.homepageClosedOutdoor is bool);
     }
 
     function isValidReservationId(reservationId) {

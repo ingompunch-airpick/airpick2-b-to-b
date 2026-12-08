@@ -23,8 +23,8 @@ export function checkHomepageBookingPolicy(
     | 'blockedDates'
     | 'blockedDatesIndoor'
     | 'blockedDatesOutdoor'
-    | 'indoorFull'
-    | 'outdoorFull'
+    | 'homepageClosedIndoor'
+    | 'homepageClosedOutdoor'
     | 'sameDayBookingBlocked'
     | 'bookingLeadHours'
   >,
@@ -48,7 +48,7 @@ export function checkHomepageBookingPolicy(
     return 'lead';
   }
 
-  if (isParkingSideClosed(company, reservationParkingSide(isIndoor), dep)) return 'blocked';
+  if (isParkingSideClosed(company, reservationParkingSide(isIndoor), dep, 'homepage')) return 'blocked';
   return null;
 }
 

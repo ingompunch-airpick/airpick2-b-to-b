@@ -1,9 +1,8 @@
-/** 실내·야외 만차 스위치 — 새 예약만 막고, 직원 앱 접수는 서버가 지우지 않는다. 업체 정보는 지어낸 값. */
+/** 접수 표(업체 홈·에어픽 × 실내·야외) — 새 예약만 막고, 직원 앱 접수는 항상 받는다. 업체 정보는 지어낸 값. */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-// firebase-admin 가짜: 업체 문서 읽기, 예약 문서 지우기만 흉내
 const deleted = [];
 let companyDoc = {};
 const fakeDb = {
@@ -25,34 +24,48 @@ require.cache[adminPath] = {
   exports: { firestore: Object.assign(() => fakeDb, { FieldValue: {} }) },
 };
 
-const { enforceBookingPolicyOnCreate, sideFull } = require(path.join('..', 'lib', 'bookingPolicy.js'));
+const { enforceBookingPolicyOnCreate, airpickSideClosed, homepageSideClosed } = require(path.join('..', 'lib', 'bookingPolicy.js'));
 
 const base = { companyId: 'c1', departureDate: '2027-01-10', departureTime: '10:00', arrivalDate: '2027-01-12' };
+async function run(id, extra) {
+  return enforceBookingPolicyOnCreate(id, { ...base, ...extra });
+}
 
-test('스위치 값 읽기', () => {
-  assert.equal(sideFull({ outdoorFull: true }, false), true);
-  assert.equal(sideFull({ outdoorFull: true }, true), false);
-  assert.equal(sideFull({}, false), false);
+test('칸 읽기', () => {
+  assert.equal(airpickSideClosed({ airpickClosedOutdoor: true }, false, '2027-01-10'), true);
+  assert.equal(airpickSideClosed({ airpickClosedOutdoor: true }, true, '2027-01-10'), false);
+  assert.equal(homepageSideClosed({ homepageClosedIndoor: true }, true), true);
+  assert.equal(homepageSideClosed({}, true), false);
 });
 
-test('야외 만차: 에어픽·업체 홈페이지 새 야외 예약은 막는다', async () => {
-  companyDoc = { outdoorFull: true };
+test('에어픽 야외만 마감: 에어픽 야외만 막고 나머지는 받는다', async () => {
+  companyDoc = { airpickClosedOutdoor: true };
   deleted.length = 0;
-  assert.equal(await enforceBookingPolicyOnCreate('r1', { ...base, isIndoor: false, createdBy: 'homepage' }), true);
-  assert.equal(await enforceBookingPolicyOnCreate('r2', { ...base, isIndoor: false, createdBy: 'airpick-b2c' }), true);
-  assert.deepEqual(deleted.filter((d) => d.startsWith('reservations/')), ['reservations/r1', 'reservations/r2']);
+  assert.equal(await run('a1', { isIndoor: false, createdBy: 'airpick-b2c' }), true);
+  assert.equal(await run('a2', { isIndoor: true, createdBy: 'airpick-b2c' }), false);
+  assert.equal(await run('a3', { isIndoor: false, createdBy: 'homepage' }), false);
+  assert.equal(await run('a4', { isIndoor: false, createdBy: 'b2b' }), false);
+  assert.deepEqual(deleted, ['reservations/a1']);
 });
 
-test('야외 만차여도 실내 예약은 받는다', async () => {
-  companyDoc = { outdoorFull: true };
+test('업체 홈 야외만 마감: 업체 홈 야외만 막는다', async () => {
+  companyDoc = { homepageClosedOutdoor: true };
   deleted.length = 0;
-  assert.equal(await enforceBookingPolicyOnCreate('r3', { ...base, isIndoor: true, createdBy: 'homepage' }), false);
-  assert.deepEqual(deleted, []);
+  assert.equal(await run('h1', { isIndoor: false, createdBy: 'homepage' }), true);
+  assert.equal(await run('h2', { isIndoor: true, createdBy: 'homepage' }), false);
+  assert.equal(await run('h3', { isIndoor: false, createdBy: 'airpick-b2c' }), false);
+  assert.deepEqual(deleted, ['reservations/h1']);
 });
 
-test('직원이 앱에서 넣은 예약은 만차여도 서버가 지우지 않는다 (예전 앱 보호)', async () => {
-  companyDoc = { outdoorFull: true };
+test('네 칸 다 마감이어도 직원이 앱에서 넣은 예약은 받는다', async () => {
+  companyDoc = {
+    airpickClosedIndoor: true,
+    airpickClosedOutdoor: true,
+    homepageClosedIndoor: true,
+    homepageClosedOutdoor: true,
+  };
   deleted.length = 0;
-  assert.equal(await enforceBookingPolicyOnCreate('r4', { ...base, isIndoor: false, createdBy: 'b2b' }), false);
+  assert.equal(await run('s1', { isIndoor: false, createdBy: 'b2b' }), false);
+  assert.equal(await run('s2', { isIndoor: true, createdBy: 'b2b' }), false);
   assert.deepEqual(deleted, []);
 });

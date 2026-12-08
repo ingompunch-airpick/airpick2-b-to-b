@@ -17,9 +17,12 @@ type PolicyCompany = {
   airpickClosed?: boolean;
   airpickBlockedDatesIndoor?: unknown;
   airpickBlockedDatesOutdoor?: unknown;
-  /** 실내·야외 만차 — 기간 없이 켜 두는 스위치. 새 예약만 막는다 */
-  indoorFull?: boolean;
-  outdoorFull?: boolean;
+  /** 에어픽 사이트 예약만 실내·야외 따로 마감 (기간 없음) */
+  airpickClosedIndoor?: boolean;
+  airpickClosedOutdoor?: boolean;
+  /** 업체 홈페이지 예약만 실내·야외 따로 마감 (기간 없음). 전화·현장 접수는 그대로 */
+  homepageClosedIndoor?: boolean;
+  homepageClosedOutdoor?: boolean;
 };
 
 function closedDates(value: unknown): string[] {
@@ -35,23 +38,15 @@ function sideClosed(company: PolicyCompany, indoor: boolean, day: string): boole
   return dates.includes(day);
 }
 
-/** 실내·야외 만차 스위치 */
-export function sideFull(company: PolicyCompany, indoor: boolean): boolean {
-  return indoor ? company.indoorFull === true : company.outdoorFull === true;
-}
-
-/**
- * 업체 앱에서 직원이 넣은 예약(전화 접수 등)인지.
- * 예전 앱은 만차 스위치를 몰라 입력 단계에서 못 막는다 → 서버가 조용히 지우면 사고라 통과시킨다.
- * 새 앱은 입력할 때 미리 막는다.
- */
-function staffEntered(data: FirebaseFirestore.DocumentData): boolean {
-  return String(data.createdBy || '').trim().toLowerCase() === 'b2b';
+/** 업체 홈페이지 예약만 막은 종류인지 (기간 없음) */
+export function homepageSideClosed(company: PolicyCompany, indoor: boolean): boolean {
+  return indoor ? company.homepageClosedIndoor === true : company.homepageClosedOutdoor === true;
 }
 
 /** 에어픽 사이트 예약만 막은 날(입고일)인지 — 실내·야외 따로 */
 export function airpickSideClosed(company: PolicyCompany, indoor: boolean, day: string): boolean {
   if (company.airpickClosed === true) return true;
+  if (indoor ? company.airpickClosedIndoor === true : company.airpickClosedOutdoor === true) return true;
   const dates = closedDates(indoor ? company.airpickBlockedDatesIndoor : company.airpickBlockedDatesOutdoor);
   return dates.includes(day);
 }
@@ -247,11 +242,14 @@ export async function enforceBookingPolicyOnCreate(
     return true;
   }
 
-  if (sideFull(company, data.isIndoor !== false) && !staffEntered(data)) {
+  if (
+    String(data.createdBy || '').trim() === 'homepage' &&
+    homepageSideClosed(company, data.isIndoor !== false)
+  ) {
     await rejectNewReservation(
       reservationId,
       'bookingPolicy',
-      `full company=${companyId} side=${data.isIndoor !== false ? 'indoor' : 'outdoor'}`
+      `homepage-closed company=${companyId} side=${data.isIndoor !== false ? 'indoor' : 'outdoor'}`
     );
     return true;
   }
