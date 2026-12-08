@@ -78,29 +78,3 @@ test('버튼: reservation4 = 내 예약 보기 · 가는 길 / reservation3 = �
   const c = resolveAlimtalkButtons('checkin', r, 'checkin1');
   assert.deepEqual(c.map((b) => b.name), ['입고 사진 보기']);
 });
-
-test('결제 완료 에어픽 예약만 reservation5 (.env RESERVE_PAID 가 있을 때)', () => {
-  const { paidReserveTemplateCode } = require('../lib/alimtalk/sendReservationAlimtalk.js');
-  const paid = { ...r, payment: { status: 'paid', amount: 55000 } };
-  delete process.env.NCP_ALIMTALK_TEMPLATE_RESERVE_PAID;
-  assert.equal(paidReserveTemplateCode('reserve', 'airpick-b2c', paid, 'ncp'), '');
-  process.env.NCP_ALIMTALK_TEMPLATE_RESERVE_PAID = 'reservation5';
-  assert.equal(paidReserveTemplateCode('reserve', 'airpick-b2c', paid, 'ncp'), 'reservation5');
-  assert.equal(paidReserveTemplateCode('reserve', 'airpick-b2c', r, 'ncp'), '');
-  assert.equal(paidReserveTemplateCode('reserve', 'airpick-b2c', { ...r, payment: { status: 'awaiting', amount: 55000 } }, 'ncp'), '');
-  assert.equal(paidReserveTemplateCode('reserve', 'partner-home', paid, 'ncp'), '');
-  assert.equal(paidReserveTemplateCode('remind', 'airpick-b2c', paid, 'ncp'), '');
-  delete process.env.NCP_ALIMTALK_TEMPLATE_RESERVE_PAID;
-});
-
-test('reservation5 본문 216자 (콘솔 캡처 12-08)', () => {
-  assert.equal(renderNcpTemplateContent('reservation5', null, {}).content.length, 216);
-});
-
-test('reservation5: 모든 변수 채움, 결제 금액은 실제 결제액', () => {
-  const paid = { ...r, totalPrice: 60000, payment: { status: 'paid', amount: 55000 } };
-  const out = assertAllFilled('reservation5', buildReserveParams(paid, options, '', undefined, true));
-  assert.equal(out.title, undefined);
-  assert.match(out.content, /■ 결제: 55,000원 결제 완료/);
-  assert.deepEqual(resolveAlimtalkButtons('reserve', r, 'reservation5').map((b) => b.name), ['내 예약 보기', '가는 길']);
-});

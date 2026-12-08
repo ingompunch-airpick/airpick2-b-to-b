@@ -23,7 +23,7 @@ import {
   buildReviewUrl,
   resolveReceiptPathCode,
 } from './receiptUrl';
-import { isReservation4Code, isReservation5Code, renderTemplateBody } from './ncpTemplates';
+import { isReservation4Code, renderTemplateBody } from './ncpTemplates';
 import {
   buildCheckinParams,
   buildCheckoutParams,
@@ -90,20 +90,6 @@ async function fetchCompanyDepositInfo(companyId?: string): Promise<DepositInfoS
   }
 }
 
-/** 결제가 끝난 에어픽 예약 → 결제 후 예약 완료 템플릿 (.env NCP_ALIMTALK_TEMPLATE_RESERVE_PAID). 아니면 '' */
-export function paidReserveTemplateCode(
-  eventType: AlimtalkEventType,
-  source: BookingSource,
-  reservation: ReservationSnapshot,
-  provider: string
-): string {
-  if (eventType !== 'reserve' || source !== 'airpick-b2c' || provider !== 'ncp') return '';
-  const code = (process.env.NCP_ALIMTALK_TEMPLATE_RESERVE_PAID || '').trim();
-  if (!code) return '';
-  const paid = reservation.payment?.status === 'paid' && Number(reservation.payment?.amount) > 0;
-  return paid ? code : '';
-}
-
 async function resolveTemplateParams(
   eventType: AlimtalkEventType,
   reservation: ReservationSnapshot,
@@ -120,7 +106,7 @@ async function resolveTemplateParams(
       const deposit = isReservation4Code(templateCode)
         ? { info: await fetchCompanyDepositInfo(reservation.companyId) }
         : undefined;
-      return buildReserveParams(reservation, options, receiptUrl, deposit, isReservation5Code(templateCode));
+      return buildReserveParams(reservation, options, receiptUrl, deposit);
     }
     case 'checkin': {
       // #{보관방식} — 입고 때 고른 주차장 이름 (문구 틀은 그대로, 값만)
@@ -178,7 +164,7 @@ export function resolveAlimtalkButtons(
     ];
   }
 
-  if (eventType === 'reserve' && (isReservation4Code(templateCode) || isReservation5Code(templateCode))) {
+  if (eventType === 'reserve' && isReservation4Code(templateCode)) {
     // reservation4: 내 예약 보기(/my?r=#{토큰}) · 가는 길(/directions/#{토큰}) — 접수증 버튼 없음
     const myUrl = buildMyReservationUrl(reservation);
     if (!myUrl) return null;
@@ -411,9 +397,7 @@ async function sendEventsForReservation(args: {
     }
 
     const templateCode =
-      partnerTemplate?.code ||
-      paidReserveTemplateCode(eventType, source, reservationForSend, config.provider) ||
-      resolveTemplateCode(eventType, config.provider);
+      partnerTemplate?.code || resolveTemplateCode(eventType, config.provider);
     if (!templateCode) {
       console.log('[alimtalk] skipped — empty template code', { reservationId, eventType });
       continue;
@@ -597,18 +581,6 @@ export async function processReservationAlimtalk(
     afterData as Record<string, unknown> | undefined
   );
   const companySettings = await fetchCompanyAlimtalkSettings(after?.companyId);
-  if (companySettings.unavailable) {
-    // 업체를 못 찾으면 기본값으로 보내지 않는다. 실패로 남겨서 본사 화면에 보이고, 예약 알림은 다음 저장 때 한 번 다시 시도
-    const recipientNo = normalizeRecipientPhone(after?.phone) || '';
-    for (const eventType of candidateEvents) {
-      await markAlimtalkSent(reservationId, eventType, {
-        templateCode: '',
-        recipientNo,
-        error: 'company settings unavailable',
-      }).catch((err) => console.warn('[alimtalk] mark unavailable failed', { reservationId, err }));
-    }
-    return;
-  }
 
   // 에어픽 B2C = 플랫폼 공용(@airpickup). 업체 enabled/sources/events 와 무관, 전 업체 무조건 발송.
   // 홈·현장 = 업체 채널. 연결(enabled + channel + template)된 업체만.
@@ -707,7 +679,6 @@ export async function processRemindAlimtalkForReservation(
 
   // remind 도 B2C 공용 — 업체 설정 게이트 없음
   const companySettings = await fetchCompanyAlimtalkSettings(reservation.companyId);
-  if (companySettings.unavailable) return 'failed';
 
   if (!shouldSendRemind(reservation)) return 'skipped';
 

@@ -1,8 +1,5 @@
 import * as admin from 'firebase-admin';
 import { rejectNewReservation } from './rejectNewReservation';
-
-/** 와와 옛 별칭 — 문서는 companies/wawa 하나지만 예전 예약 업체 칸에 남아 있음 */
-const WAWA_LEGACY_IDS = new Set(['wawa_valet', '와와', '와와발렛']);
 import { matchScheduleBlock, scheduleBlockOverrideHonored } from './scheduleBlock';
 
 type PolicyCompany = {
@@ -17,12 +14,6 @@ type PolicyCompany = {
   airpickClosed?: boolean;
   airpickBlockedDatesIndoor?: unknown;
   airpickBlockedDatesOutdoor?: unknown;
-  /** 에어픽 사이트 예약만 실내·야외 따로 마감 (기간 없음) */
-  airpickClosedIndoor?: boolean;
-  airpickClosedOutdoor?: boolean;
-  /** 업체 홈페이지 예약만 실내·야외 따로 마감 (기간 없음). 전화·현장 접수는 그대로 */
-  homepageClosedIndoor?: boolean;
-  homepageClosedOutdoor?: boolean;
 };
 
 function closedDates(value: unknown): string[] {
@@ -38,15 +29,9 @@ function sideClosed(company: PolicyCompany, indoor: boolean, day: string): boole
   return dates.includes(day);
 }
 
-/** 업체 홈페이지 예약만 막은 종류인지 (기간 없음) */
-export function homepageSideClosed(company: PolicyCompany, indoor: boolean): boolean {
-  return indoor ? company.homepageClosedIndoor === true : company.homepageClosedOutdoor === true;
-}
-
 /** 에어픽 사이트 예약만 막은 날(입고일)인지 — 실내·야외 따로 */
 export function airpickSideClosed(company: PolicyCompany, indoor: boolean, day: string): boolean {
   if (company.airpickClosed === true) return true;
-  if (indoor ? company.airpickClosedIndoor === true : company.airpickClosedOutdoor === true) return true;
   const dates = closedDates(indoor ? company.airpickBlockedDatesIndoor : company.airpickBlockedDatesOutdoor);
   return dates.includes(day);
 }
@@ -187,23 +172,13 @@ export async function enforceBookingPolicyOnCreate(
   if (await enforceAirpickB2cBookingWindow(reservationId, data)) return true;
 
   const companyId = String(data.companyId || '').trim();
-  // 업체가 없는 예약은 아무 업체도 못 본다 → 받지 않는다 (예전엔 통과, 2026-12-08)
-  if (!companyId) {
-    console.error('[bookingPolicy] reservation without companyId', reservationId);
-    await rejectNewReservation(reservationId, 'bookingPolicy', 'no companyId');
-    return true;
-  }
-
-  const companySnap = await admin.firestore().collection('companies').doc(companyId).get();
-  if (!companySnap.exists && !WAWA_LEGACY_IDS.has(companyId.toLowerCase())) {
-    console.error('[bookingPolicy] unknown company', { reservationId, companyId });
-    await rejectNewReservation(reservationId, 'bookingPolicy', `unknown company=${companyId}`);
-    return true;
-  }
-  if (!companySnap.exists) return false;
+  if (!companyId) return false;
 
   const departureDate = resolveDepartureDate(data);
   if (!departureDate) return false;
+
+  const companySnap = await admin.firestore().collection('companies').doc(companyId).get();
+  if (!companySnap.exists) return false;
   const company = (companySnap.data() || {}) as PolicyCompany;
 
   if (company.isOpen === false) {
@@ -238,18 +213,6 @@ export async function enforceBookingPolicyOnCreate(
       reservationId,
       'bookingPolicy',
       `blocked company=${companyId} dep=${departureDate}`
-    );
-    return true;
-  }
-
-  if (
-    String(data.createdBy || '').trim() === 'homepage' &&
-    homepageSideClosed(company, data.isIndoor !== false)
-  ) {
-    await rejectNewReservation(
-      reservationId,
-      'bookingPolicy',
-      `homepage-closed company=${companyId} side=${data.isIndoor !== false ? 'indoor' : 'outdoor'}`
     );
     return true;
   }

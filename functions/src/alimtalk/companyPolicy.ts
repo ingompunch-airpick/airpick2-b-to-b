@@ -11,11 +11,6 @@ import {
   BUCKS_RESERVE_TEMPLATE_TITLE,
 } from './bucksReserveTemplate';
 import {
-  ASIA_RESERVE_BUTTON_NAME,
-  ASIA_RESERVE_TEMPLATE_BODY,
-  ASIA_RESERVE_TEMPLATE_CODE,
-} from './asiaReserveTemplate';
-import {
   WAWA_RESERVE_TEMPLATE_BODY,
   WAWA_RESERVE_TEMPLATE_CODE,
 } from './wawaReserveTemplate';
@@ -26,7 +21,6 @@ const KNOWN_TEMPLATE_BODIES: Record<string, string> = {
   // 예전 Firestore 값(밑줄) — 콘솔은 영문·숫자만 허용
   wawa_reserve: WAWA_RESERVE_TEMPLATE_BODY,
   [BUCKS_RESERVE_TEMPLATE_CODE]: BUCKS_RESERVE_TEMPLATE_BODY,
-  [ASIA_RESERVE_TEMPLATE_CODE]: ASIA_RESERVE_TEMPLATE_BODY,
 };
 
 const KNOWN_TEMPLATE_TITLES: Record<string, string> = {
@@ -77,11 +71,6 @@ export interface CompanyAlimtalkSettings {
   channel?: CompanyAlimtalkChannel;
   /** 업체 전용 템플릿 — 미설정이면 에어픽 공용 템플릿 사용 */
   templates?: Partial<Record<AlimtalkEventType, CompanyAlimtalkTemplate>>;
-  /**
-   * 업체 설정을 끝내 못 읽었거나 업체 문서가 없음 — 이때는 보내지 않는다.
-   * (예전엔 에어픽 채널·1545-5746 기본값으로 나가서, 꺼 둔 업체 손님에게도 엉뚱한 번호로 갔다)
-   */
-  unavailable?: boolean;
 }
 
 function parseStringList<T extends string>(raw: unknown, allowed: T[], fallback: T[]): T[] {
@@ -133,9 +122,7 @@ function parseTemplates(
           ? { buttonName: '접수증보기' }
           : code === BUCKS_RESERVE_TEMPLATE_CODE
             ? { buttonName: BUCKS_RESERVE_BUTTON_NAME }
-            : code === ASIA_RESERVE_TEMPLATE_CODE
-              ? { buttonName: ASIA_RESERVE_BUTTON_NAME }
-              : {}),
+            : {}),
     };
   }
 
@@ -165,65 +152,38 @@ export function parseCompanyAlimtalkSettings(
   };
 }
 
-/** 와와 옛 별칭 → 실제 문서 id */
-const WAWA_LEGACY_IDS = new Set(['wawa_valet', '와와', '와와발렛']);
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
 export async function fetchCompanyAlimtalkSettings(
   companyId: string | undefined
 ): Promise<CompanyAlimtalkSettings> {
-  const rawId = String(companyId || '').trim();
-  if (!rawId) {
-    console.error('[alimtalk] no companyId — not sending');
-    return { ...parseCompanyAlimtalkSettings(undefined), unavailable: true };
-  }
-  const id = WAWA_LEGACY_IDS.has(rawId.toLowerCase()) ? 'wawa' : rawId;
-
-  let snap: FirebaseFirestore.DocumentSnapshot | null = null;
-  let lastErr: unknown = null;
-  for (const wait of [0, 400, 1200]) {
-    if (wait) await sleep(wait);
-    try {
-      snap = await admin.firestore().doc(`companies/${id}`).get();
-      break;
-    } catch (err) {
-      lastErr = err;
+  if (!companyId) return parseCompanyAlimtalkSettings(undefined);
+  try {
+    const snap = await admin.firestore().doc(`companies/${companyId}`).get();
+    const settings = parseCompanyAlimtalkSettings(snap.data());
+    const id = String(companyId).trim().toLowerCase();
+    // 와와·벅스 전용 채널 — Firestore channel 누락 시 콘솔 기본값
+    if (id === 'wawa' && !settings.channel?.plusFriendId) {
+      return {
+        ...settings,
+        channel: { ...(settings.channel || {}), plusFriendId: '@wawa0521' },
+      };
     }
-  }
-  if (!snap) {
-    console.error('[alimtalk] company settings read failed — not sending', {
-      companyId: id,
-      err: lastErr instanceof Error ? lastErr.message : String(lastErr),
+    if (id === 'bucks' && !settings.channel?.plusFriendId) {
+      return {
+        ...settings,
+        channel: {
+          ...(settings.channel || {}),
+          plusFriendId: BUCKS_CHANNEL_PLUS_FRIEND_ID,
+        },
+      };
+    }
+    return settings;
+  } catch (err) {
+    console.warn('[alimtalk] company settings read failed — using defaults', {
+      companyId,
+      err: err instanceof Error ? err.message : String(err),
     });
-    return { ...parseCompanyAlimtalkSettings(undefined), unavailable: true };
+    return parseCompanyAlimtalkSettings(undefined);
   }
-  if (!snap.exists) {
-    console.error('[alimtalk] company not found — not sending', { companyId: id });
-    return { ...parseCompanyAlimtalkSettings(undefined), unavailable: true };
-  }
-
-  const settings = parseCompanyAlimtalkSettings(snap.data());
-  const lower = id.toLowerCase();
-  // 와와·벅스 전용 채널 — Firestore channel 누락 시 콘솔 기본값
-  if (lower === 'wawa' && !settings.channel?.plusFriendId) {
-    return {
-      ...settings,
-      channel: { ...(settings.channel || {}), plusFriendId: '@wawa0521' },
-    };
-  }
-  if (lower === 'bucks' && !settings.channel?.plusFriendId) {
-    return {
-      ...settings,
-      channel: {
-        ...(settings.channel || {}),
-        plusFriendId: BUCKS_CHANNEL_PLUS_FRIEND_ID,
-      },
-    };
-  }
-  return settings;
 }
 
 /** 업체 전용 채널이 있으면 발신 프로필만 갈아끼운다 (없으면 전역 설정 그대로) */

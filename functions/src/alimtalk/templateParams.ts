@@ -129,15 +129,9 @@ export function buildReserveParams(
   reservation: ReservationSnapshot,
   options: AirpickDetailParamOptions,
   _receiptUrl: string = buildReceiptUrl(reservation),
-  deposit?: { info: DepositInfoSnapshot | null },
-  paid = false
+  deposit?: { info: DepositInfoSnapshot | null }
 ): AlimtalkTemplateParams {
   const params = airpickDetailParams(reservation, options);
-  if (paid) {
-    // reservation5 #{결제금액} — 실제 결제된 금액 (없으면 예약 총액)
-    const amount = Number(reservation.payment?.amount);
-    return { ...params, 결제금액: priceLabel(amount > 0 ? amount : reservation.totalPrice) };
-  }
   if (!deposit) return params;
   return {
     ...params,

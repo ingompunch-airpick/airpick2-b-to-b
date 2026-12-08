@@ -327,20 +327,17 @@ export default function SearchReceptionView({
       setIsSubmittingBooking(false);
       return;
     }
-    // 요금은 서버에서 받은 업체 정보로만 계산한다. 기기에 남은 옛 정보·임시 요금으로 저장하지 않는다 (2026-12-08)
-    const partnerObj = companies.find(c => c.id === activeCompId);
-    const hasPrice = (v: unknown) => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v));
-    if (
-      !partnerObj ||
-      !(hasPrice((partnerObj as any).indoorBasePrice) || hasPrice((partnerObj as any).outdoorBasePrice) || hasPrice((partnerObj as any).base_price))
-    ) {
-      alert(
-        partnerObj
-          ? '이 업체의 요금표가 없어 접수할 수 없어요. 업체 설정 > 요금을 먼저 저장해 주세요.'
-          : '업체 요금 정보를 아직 불러오지 못했어요. 인터넷 연결을 확인하고 잠시 후 다시 눌러 주세요.'
-      );
-      setIsSubmittingBooking(false);
-      return;
+    let partnerObj = companies.find(c => c.id === activeCompId);
+    if (!partnerObj) {
+      try {
+        const savedString = window.localStorage.getItem('companies');
+        if (savedString) {
+          const parsed = JSON.parse(savedString);
+          if (Array.isArray(parsed)) {
+            partnerObj = parsed.find(c => c.id === activeCompId);
+          }
+        }
+      } catch (_) {}
     }
 
     let partner: any = mergePartnerPricing({
@@ -1118,11 +1115,17 @@ export default function SearchReceptionView({
           {(selectedCompanyId || currentCompanyId) && (() => {
             const activeCompId = resolveRequiredCompanyId(selectedCompanyId, currentCompanyId);
             if (!activeCompId) return null;
-            const partnerObj = companies.find(c => c.id === activeCompId);
+            let partnerObj = companies.find(c => c.id === activeCompId);
             if (!partnerObj) {
-              return (
-                <p className="text-[13px] font-bold text-amber-400/90">업체 요금 정보를 불러오는 중이에요…</p>
-              );
+              try {
+                const savedString = window.localStorage.getItem('companies');
+                if (savedString) {
+                  const parsed = JSON.parse(savedString);
+                  if (Array.isArray(parsed)) {
+                    partnerObj = parsed.find(c => c.id === activeCompId);
+                  }
+                }
+              } catch (_) {}
             }
 
             let partner: any = mergePartnerPricing({

@@ -120,11 +120,6 @@ export const adminRenameCompany = onCall(
   },
   async (request) => {
     assertPlatformAdmin(request);
-    // 업체 아이디 바꾸기는 막는다 (2026-12-08). 도메인·시트·알림톡 채널·itcha 목록 등
-    // 코드에 박힌 업체 아이디가 따라가지 못해, 바꾸면 예약이 엉뚱한 곳으로 갈 수 있다.
-    if (process.env.ALLOW_COMPANY_RENAME !== 'yes') {
-      throw new HttpsError('failed-precondition', '업체 아이디는 바꿀 수 없습니다.');
-    }
     const data = (request.data ?? {}) as { fromId?: unknown; toId?: unknown };
     const fromId = typeof data.fromId === 'string' ? data.fromId.trim().toLowerCase() : '';
     const toId = typeof data.toId === 'string' ? data.toId.trim().toLowerCase() : '';

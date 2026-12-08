@@ -4,7 +4,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { AppView, Company, CompanyInfo, PartnerCompany } from '../types';
 import { formatPartnerDisplayName } from '../utils/companyDisplay';
 import {
-  mergePartnersWithOptions,
+  mergePartnersFromFirestore,
   readPartnersFromStorage,
   resolveBlockedDatesForCompany,
   sanitizePartnersForStorage,
@@ -25,11 +25,6 @@ export interface BookingSettingsInput {
   airpickClosed?: boolean;
   airpickBlockedDatesIndoor?: string[];
   airpickBlockedDatesOutdoor?: string[];
-  /** 접수 표 — 에어픽·업체 홈페이지 예약을 실내·야외 따로 마감 (없으면 그대로 둠) */
-  airpickClosedIndoor?: boolean;
-  airpickClosedOutdoor?: boolean;
-  homepageClosedIndoor?: boolean;
-  homepageClosedOutdoor?: boolean;
   blockedDatesIndoor?: string[];
   blockedDatesOutdoor?: string[];
   cancelCutoffHours: number;
@@ -260,19 +255,11 @@ export function useCompanies({
         airpickClosed,
         airpickBlockedDatesIndoor,
         airpickBlockedDatesOutdoor,
-        airpickClosedIndoor,
-        airpickClosedOutdoor,
-        homepageClosedIndoor,
-        homepageClosedOutdoor,
       } = settings;
       const airpickPatch = {
         ...(typeof airpickClosed === 'boolean' ? { airpickClosed } : {}),
         ...(Array.isArray(airpickBlockedDatesIndoor) ? { airpickBlockedDatesIndoor } : {}),
         ...(Array.isArray(airpickBlockedDatesOutdoor) ? { airpickBlockedDatesOutdoor } : {}),
-        ...(typeof airpickClosedIndoor === 'boolean' ? { airpickClosedIndoor } : {}),
-        ...(typeof airpickClosedOutdoor === 'boolean' ? { airpickClosedOutdoor } : {}),
-        ...(typeof homepageClosedIndoor === 'boolean' ? { homepageClosedIndoor } : {}),
-        ...(typeof homepageClosedOutdoor === 'boolean' ? { homepageClosedOutdoor } : {}),
       };
 
       const indoorDates = blockedDatesIndoor ?? newBlockedDates;
@@ -428,10 +415,7 @@ export function useCompanies({
 
         setPartners((prev) => {
           const storedPartners = readPartnersFromStorage((key) => localStorage.getItem(key));
-          // 본사(전체 목록)일 때만 서버에 없는 옛 기록을 지운다. 파트너는 자기 업체만 받으므로 건드리지 않음
-          const mergedList = mergePartnersWithOptions(data, [prev, storedPartners], {
-            pruneMissing: !scopedRootId,
-          });
+          const mergedList = mergePartnersFromFirestore(data, prev, storedPartners);
           writePartnersToStorage(mergedList);
           return sanitizePartnersForStorage(mergedList);
         });
