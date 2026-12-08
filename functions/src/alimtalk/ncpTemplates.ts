@@ -51,6 +51,26 @@ const RESERVATION4: NcpTemplateBody = {
 ※ 취소·변경은 「내 예약 보기」에서 확인하세요.`,
 };
 
+/**
+ * 에어픽_예약완료_결제후 — 검수 완료. 기본형(제목 없음).
+ * 버튼: 내 예약 보기(/my?r=#{토큰}) · 가는 길(/directions/#{토큰})
+ * 2026-12-08 대표 콘솔 캡처와 대조함 (본문·버튼).
+ */
+const RESERVATION5: NcpTemplateBody = {
+  body: `#{고객명}님, #{차량번호} 예약과 결제가 완료되었습니다.
+
+■ 업체: #{업체명}
+■ 입고: #{인도일시}
+■ 터미널: #{출발터미널}
+■ 입고 방식: #{입고방식}
+■ 만남 장소: #{픽업안내}
+■ 결제: #{결제금액} 결제 완료
+■ 연락처: #{업체연락처}
+
+※ 공항 도착 30분 전 업체로 전화 주시면 만남 시간을 맞춰 드려요.
+※ 취소·환불은 「내 예약 보기」에서 확인하세요.`,
+};
+
 const REMIND: NcpTemplateBody = {
   title: '[에어픽] 내일 입고 안내',
   body: `#{고객명}님, #{차량번호} 예약을 확인해 주세요.
@@ -116,6 +136,7 @@ const CANCEL1: NcpTemplateBody = {
 const NCP_TEMPLATES_BY_CODE: Record<string, NcpTemplateBody> = {
   reservation3: RESERVATION3,
   reservation4: RESERVATION4,
+  reservation5: RESERVATION5,
   remind: REMIND,
   checkin1: CHECKIN1,
   checkout1: CHECKOUT1,
@@ -134,6 +155,11 @@ const NCP_TEMPLATE_BY_EVENT: Record<AlimtalkEventType, NcpTemplateBody> = {
 /** 이 코드가 결제 전 예약 완료(reservation4) 꼴인지 — 변수·버튼이 reservation3 과 다르다 */
 export function isReservation4Code(templateCode: string): boolean {
   return templateCode.trim() === 'reservation4';
+}
+
+/** 결제 후 예약 완료(reservation5) — 버튼은 reservation4 와 같은 꼴, 변수 #{결제금액} */
+export function isReservation5Code(templateCode: string): boolean {
+  return templateCode.trim() === 'reservation5';
 }
 
 /** 템플릿 본문에 들어 있는 #{변수} 이름들 (점검·테스트용) */

@@ -14,6 +14,8 @@ export const ncpPlusFriendId = defineString('NCP_ALIMTALK_PLUS_FRIEND_ID', {
 export const ncpTemplateReserve = defineString('NCP_ALIMTALK_TEMPLATE_RESERVE', {
   default: 'reservation3',
 });
+/** 결제 완료된 에어픽 예약의 예약 완료 알림톡 (reservation5). 비우면 결제 여부와 상관없이 RESERVE 를 쓴다 */
+export const ncpTemplateReservePaid = defineString('NCP_ALIMTALK_TEMPLATE_RESERVE_PAID', { default: '' });
 export const ncpTemplateRemind = defineString('NCP_ALIMTALK_TEMPLATE_REMIND', {
   default: 'remind',
 });
@@ -34,6 +36,7 @@ export function applyAlimtalkRuntimeEnv(): void {
   process.env.NCP_ALIMTALK_SERVICE_ID = ncpServiceId.value();
   process.env.NCP_ALIMTALK_PLUS_FRIEND_ID = ncpPlusFriendId.value();
   process.env.NCP_ALIMTALK_TEMPLATE_RESERVE = ncpTemplateReserve.value();
+  process.env.NCP_ALIMTALK_TEMPLATE_RESERVE_PAID = ncpTemplateReservePaid.value();
   process.env.NCP_ALIMTALK_TEMPLATE_REMIND = ncpTemplateRemind.value();
   process.env.NCP_ALIMTALK_TEMPLATE_CHECKIN = ncpTemplateCheckin.value();
   process.env.NCP_ALIMTALK_TEMPLATE_CHECKOUT = ncpTemplateCheckout.value();

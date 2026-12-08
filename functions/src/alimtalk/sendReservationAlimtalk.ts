@@ -23,7 +23,7 @@ import {
   buildReviewUrl,
   resolveReceiptPathCode,
 } from './receiptUrl';
-import { isReservation4Code, renderTemplateBody } from './ncpTemplates';
+import { isReservation4Code, isReservation5Code, renderTemplateBody } from './ncpTemplates';
 import {
   buildCheckinParams,
   buildCheckoutParams,
@@ -90,6 +90,20 @@ async function fetchCompanyDepositInfo(companyId?: string): Promise<DepositInfoS
   }
 }
 
+/** 결제가 끝난 에어픽 예약 → 결제 후 예약 완료 템플릿 (.env NCP_ALIMTALK_TEMPLATE_RESERVE_PAID). 아니면 '' */
+export function paidReserveTemplateCode(
+  eventType: AlimtalkEventType,
+  source: BookingSource,
+  reservation: ReservationSnapshot,
+  provider: string
+): string {
+  if (eventType !== 'reserve' || source !== 'airpick-b2c' || provider !== 'ncp') return '';
+  const code = (process.env.NCP_ALIMTALK_TEMPLATE_RESERVE_PAID || '').trim();
+  if (!code) return '';
+  const paid = reservation.payment?.status === 'paid' && Number(reservation.payment?.amount) > 0;
+  return paid ? code : '';
+}
+
 async function resolveTemplateParams(
   eventType: AlimtalkEventType,
   reservation: ReservationSnapshot,
@@ -106,7 +120,7 @@ async function resolveTemplateParams(
       const deposit = isReservation4Code(templateCode)
         ? { info: await fetchCompanyDepositInfo(reservation.companyId) }
         : undefined;
-      return buildReserveParams(reservation, options, receiptUrl, deposit);
+      return buildReserveParams(reservation, options, receiptUrl, deposit, isReservation5Code(templateCode));
     }
     case 'checkin': {
       // #{보관방식} — 입고 때 고른 주차장 이름 (문구 틀은 그대로, 값만)
@@ -164,7 +178,7 @@ export function resolveAlimtalkButtons(
     ];
   }
 
-  if (eventType === 'reserve' && isReservation4Code(templateCode)) {
+  if (eventType === 'reserve' && (isReservation4Code(templateCode) || isReservation5Code(templateCode))) {
     // reservation4: 내 예약 보기(/my?r=#{토큰}) · 가는 길(/directions/#{토큰}) — 접수증 버튼 없음
     const myUrl = buildMyReservationUrl(reservation);
     if (!myUrl) return null;
@@ -397,7 +411,9 @@ async function sendEventsForReservation(args: {
     }
 
     const templateCode =
-      partnerTemplate?.code || resolveTemplateCode(eventType, config.provider);
+      partnerTemplate?.code ||
+      paidReserveTemplateCode(eventType, source, reservationForSend, config.provider) ||
+      resolveTemplateCode(eventType, config.provider);
     if (!templateCode) {
       console.log('[alimtalk] skipped — empty template code', { reservationId, eventType });
       continue;
