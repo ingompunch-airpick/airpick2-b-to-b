@@ -23,6 +23,8 @@ export function checkHomepageBookingPolicy(
     | 'blockedDates'
     | 'blockedDatesIndoor'
     | 'blockedDatesOutdoor'
+    | 'indoorFull'
+    | 'outdoorFull'
     | 'sameDayBookingBlocked'
     | 'bookingLeadHours'
   >,

@@ -53,6 +53,9 @@ export interface Company {
   blockedDatesOutdoor?: string[];
   /** 에어픽 사이트 예약만 막기 — 업체 홈페이지·전화 접수는 그대로 받음 */
   airpickClosed?: boolean;
+  /** 실내·야외 만차 스위치 — 기간 없이 켜 둠. 에어픽·업체 홈페이지·전화 접수 모두, 새 예약만 막음 */
+  indoorFull?: boolean;
+  outdoorFull?: boolean;
   /** 에어픽 사이트 예약만 막는 입고일 (실내·야외 따로) */
   airpickBlockedDatesIndoor?: string[];
   airpickBlockedDatesOutdoor?: string[];

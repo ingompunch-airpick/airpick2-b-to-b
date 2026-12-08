@@ -590,7 +590,7 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
         const otherOpen =
           recheck === 'blocked' &&
           (isIndoor ? showOutdoor && !outdoorClosed : showIndoor && !indoorClosed);
-        setFormError(otherOpen ? parkingSideClosedLabel(isIndoor ? 'indoor' : 'outdoor') : BOOKING_CLOSED_MESSAGE);
+        setFormError(otherOpen ? parkingSideClosedLabel(isIndoor ? 'indoor' : 'outdoor', company) : BOOKING_CLOSED_MESSAGE);
         return;
       }
       const block = findScheduleBlock({
@@ -1027,7 +1027,7 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
                 </div>
                 {showIndoor && showOutdoor && indoorClosed !== outdoorClosed ? (
                   <p className="mt-2 text-[14px] font-medium text-stone-500">
-                    {parkingSideClosedLabel(indoorClosed ? 'indoor' : 'outdoor')}
+                    {parkingSideClosedLabel(indoorClosed ? 'indoor' : 'outdoor', company)}
                   </p>
                 ) : null}
               </FormRow>

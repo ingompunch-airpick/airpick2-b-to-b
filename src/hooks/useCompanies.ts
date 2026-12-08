@@ -25,6 +25,9 @@ export interface BookingSettingsInput {
   airpickClosed?: boolean;
   airpickBlockedDatesIndoor?: string[];
   airpickBlockedDatesOutdoor?: string[];
+  /** 실내·야외 만차 스위치 — 모든 접수, 새 예약만 막음 (없으면 그대로 둠) */
+  indoorFull?: boolean;
+  outdoorFull?: boolean;
   blockedDatesIndoor?: string[];
   blockedDatesOutdoor?: string[];
   cancelCutoffHours: number;
@@ -255,11 +258,15 @@ export function useCompanies({
         airpickClosed,
         airpickBlockedDatesIndoor,
         airpickBlockedDatesOutdoor,
+        indoorFull,
+        outdoorFull,
       } = settings;
       const airpickPatch = {
         ...(typeof airpickClosed === 'boolean' ? { airpickClosed } : {}),
         ...(Array.isArray(airpickBlockedDatesIndoor) ? { airpickBlockedDatesIndoor } : {}),
         ...(Array.isArray(airpickBlockedDatesOutdoor) ? { airpickBlockedDatesOutdoor } : {}),
+        ...(typeof indoorFull === 'boolean' ? { indoorFull } : {}),
+        ...(typeof outdoorFull === 'boolean' ? { outdoorFull } : {}),
       };
 
       const indoorDates = blockedDatesIndoor ?? newBlockedDates;

@@ -33,16 +33,29 @@ export function parkingSideClosedDates(
   return dateList(side === 'indoor' ? company?.blockedDatesIndoor : company?.blockedDatesOutdoor);
 }
 
+/** 만차 스위치 — 기간 없이 그 종류를 막아 둠 (새 예약만) */
+export function isParkingSideFull(
+  company: Partial<Company> | null | undefined,
+  side: ParkingSide
+): boolean {
+  return side === 'indoor' ? company?.indoorFull === true : company?.outdoorFull === true;
+}
+
 export function isParkingSideClosed(
   company: Partial<Company> | null | undefined,
   side: ParkingSide,
   date: string
 ): boolean {
+  if (isParkingSideFull(company, side)) return true;
   const day = normalizeDateString(date);
   if (!day) return false;
   return parkingSideClosedDates(company, side).includes(day);
 }
 
-export function parkingSideClosedLabel(side: ParkingSide): string {
+export function parkingSideClosedLabel(
+  side: ParkingSide,
+  company?: Partial<Company> | null
+): string {
+  if (isParkingSideFull(company, side)) return side === 'indoor' ? '실내는 지금 만차입니다.' : '야외는 지금 만차입니다.';
   return side === 'indoor' ? '실내는 이 입고일에 마감입니다.' : '야외는 이 입고일에 마감입니다.';
 }

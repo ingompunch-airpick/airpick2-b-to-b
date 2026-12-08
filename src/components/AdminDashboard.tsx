@@ -1085,6 +1085,22 @@ export default function AdminDashboard({
                                 </span>
                               );
                             })()}
+                            {(() => {
+                              // 실내·야외 만차 스위치 (모든 접수)
+                              const co = companies.find((c) => c.id === p.companyId);
+                              if (!co || (co.indoorFull !== true && co.outdoorFull !== true)) return null;
+                              const label =
+                                co.indoorFull === true && co.outdoorFull === true
+                                  ? '실내·야외 만차'
+                                  : co.indoorFull === true
+                                    ? '실내 만차'
+                                    : '야외 만차';
+                              return (
+                                <span className="text-[12px] bg-red-500/15 text-red-300 px-1.5 py-0.5 rounded font-black">
+                                  {label}
+                                </span>
+                              );
+                            })()}
                           </div>
                           <div className="text-[13px] text-zinc-500 font-medium mt-0.5">
                             대표: {p.representative} • {p.phone}
