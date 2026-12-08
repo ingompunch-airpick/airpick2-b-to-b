@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Reservation, ReservationStatus, PaymentMethod, type Company } from '../types';
-import { isOnlinePaid, isReservationUnpaid, paidChipLabel } from '../utils/paymentStatus';
+import { isOnlinePaid, isReservationUnpaid } from '../utils/paymentStatus';
 import { isNotYetAdmitted, isPending, statusBadgeColorClass, statusToLabel } from '../utils/reservationStatus';
 import { handoffBadgeText } from '../utils/handoffPlaces';
 import {
@@ -237,7 +237,7 @@ export default function ReservationCard({
               )}
               title={showUnpaidBadge ? '받은 수단 고르기' : '미납으로 되돌리기'}
             >
-              {showUnpaidBadge ? '미납' : paidChipLabel(res.paymentMethod)}
+              {showUnpaidBadge ? '미납' : '완납'}
             </button>
           ) : (
             showUnpaidBadge && (

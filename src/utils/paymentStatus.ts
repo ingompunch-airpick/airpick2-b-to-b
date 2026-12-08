@@ -30,7 +30,7 @@ export function reservationToPaymentChoice(
 }
 
 /**
- * 현장 수납 선택 — 미납 · 카드 · 계좌 · 현금 (대표 결정 2026-12-02).
+ * 현장 수납 값 — 미납 · 카드 · 계좌 · 현금 (저장 값). 화면은 미납/완납 두 개, 완납이면 수단 고름 (대표 결정 2026-12-08).
  * 'paid' 는 예전 「완납」(수단 기록 없음). 화면에서는 고를 수 없고, 있던 값만 보여 준다.
  */
 export type PaymentPick = 'unpaid' | 'card' | 'account' | 'cash' | 'paid';
