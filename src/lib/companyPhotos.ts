@@ -188,25 +188,8 @@ async function uploadCompanyDocumentImage(
 
   if (isRemoteImageUrl(src)) return src;
 
-  if (!src.startsWith('data:')) {
-    throw new Error(`${label}은 JPG/PNG 이미지로 올려 주세요.`);
-  }
-
-  await ensureFirestoreAuth();
-  const safeCompany = companyId.replace(/[^\w-]/g, '_').toLowerCase();
-
-  try {
-    const blob = await dataUrlToCompressedBlob(src, 2000);
-    const path = `companies/${safeCompany}/${storagePathStem}_${Date.now()}.jpg`;
-    const storageRef = ref(storage, path);
-    await withTimeout(
-      uploadBytes(storageRef, blob, { contentType: 'image/jpeg' }),
-      `${label} 업로드`
-    );
-    return await withTimeout(getDownloadURL(storageRef), `${label} URL`);
-  } catch (err) {
-    throw new Error(formatUploadError(err));
-  }
+  // 원본을 공개 폴더에 올리지 않는다 — 서류는 「서류 한 번에 올리기」(원본 비공개 보관 + 가린 사본 공개)로만 받는다
+  throw new Error(`${label}은 「서류 한 번에 올리기」로 올려 주세요.`);
 }
 
 /** data URL 사진을 Storage에 올리고, 이미 http 주소면 그대로 둔다 */

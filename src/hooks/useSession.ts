@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type FormEvent, type MutableRefObject, type SetStateAction } from 'react';
 import { onAuthStateChanged, signInAnonymously, signOut, type User } from 'firebase/auth';
-import { doc, onSnapshot } from 'firebase/firestore';
-import { auth, db } from '../firebase';
+import {
+  clearIndexedDbPersistence,
+  doc,
+  getDocFromServer,
+  onSnapshot,
+  terminate,
+} from 'firebase/firestore';
+import { auth, db, PERMISSION_DENIED_EVENT } from '../firebase';
 import type { AppView, Company, CompanyInfo } from '../types';
 import { airportRegionLabel } from '../utils/airport';
 import { formatPartnerDisplayName } from '../utils/companyDisplay';
@@ -282,12 +288,15 @@ export function useSession({ companiesRef, setCurrentView }: UseSessionParams) {
       } catch {
         /* ignore */
       }
-      try {
-        await signInAnonymously(auth);
-      } catch (anonErr) {
-        console.warn('Anonymous auth after forced logout:', anonErr);
-      }
       alert(message);
+      // 기기에 남은 예약·고객 캐시(IndexedDB)까지 지우고 로그인 화면부터 다시 연다
+      try {
+        await terminate(db);
+        await clearIndexedDbPersistence(db);
+      } catch (cacheErr) {
+        console.warn('Firestore cache clear after forced logout:', cacheErr);
+      }
+      window.location.reload();
     },
     [clearSessionLocalStorage, resetSessionState]
   );
@@ -303,6 +312,48 @@ export function useSession({ companiesRef, setCurrentView }: UseSessionParams) {
       void forcePartnerLogout('로그인이 끝났습니다. 다시 로그인해 주세요.');
     });
     return () => unsub();
+  }, [forcePartnerLogout]);
+
+  /**
+   * 데이터 읽기가 권한 거부되면 로그인이 아직 유효한지 다시 확인한다.
+   * 끊긴 로그인(토큰 갱신 거절)이거나 직원 목록에서 빠졌으면 로그아웃, 유효하면 그대로 둔다.
+   */
+  useEffect(() => {
+    let checking = false;
+    let done = false;
+    const onDenied = () => {
+      if (checking || done || !readLoggedInFlag()) return;
+      if (localStorage.getItem('local_is_super_admin') === 'true') return;
+      const current = auth.currentUser;
+      if (!current || current.isAnonymous) return;
+      checking = true;
+      void (async () => {
+        let ended = false;
+        try {
+          const token = await current.getIdTokenResult(true);
+          const companyId = token.claims.partnerCompanyId;
+          const myId = token.claims.employeeId;
+          if (typeof companyId === 'string' && typeof myId === 'string' && myId) {
+            const ids = (await getDocFromServer(doc(db, 'companies', companyId))).data()?.employeeIds;
+            ended = Array.isArray(ids) && !ids.includes(myId);
+          }
+        } catch (err) {
+          const code = (err as { code?: string })?.code || '';
+          // 네트워크 문제는 넘어가고, 토큰이 거절된 경우만 끊긴 로그인으로 본다
+          ended = code.startsWith('auth/') && code !== 'auth/network-request-failed';
+        } finally {
+          checking = false;
+        }
+        if (!ended || done) return;
+        done = true;
+        await forcePartnerLogout('로그인이 끝났습니다. 다시 로그인해 주세요.');
+      })();
+    };
+    window.addEventListener(PERMISSION_DENIED_EVENT, onDenied);
+    return () => {
+      done = true;
+      window.removeEventListener(PERMISSION_DENIED_EVENT, onDenied);
+    };
   }, [forcePartnerLogout]);
 
   /** 직원: 업체 직원 목록(employeeIds)에서 빠지면 바로 로그아웃 */

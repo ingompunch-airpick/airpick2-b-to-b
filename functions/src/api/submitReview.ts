@@ -8,6 +8,13 @@ import { recomputeCompanyRating } from '../reviews/aggregate';
 import { uploadReviewPhotosFromDataUrls } from '../reviews/uploadPhotos';
 import { maskCarNumber } from '../utils/carNumber';
 import { earnOnReview } from '../points/ledger';
+import {
+  RateLimitedError,
+  releasePasswordAttempt,
+  reservationPinBucket,
+  reservePasswordAttempt,
+  sendRateLimited,
+} from './passwordAttemptLimit';
 
 const REVIEWABLE_STATUSES = new Set(['checked_out', 'completed_out']);
 const BODY_MAX = 200;
@@ -166,11 +173,25 @@ export const submitReview = onRequest(
           res.status(400).json({ error: 'invalid_password' });
           return;
         }
+        // 조회·취소와 같은 예약 건별 버킷 — 대조 전에 먼저 세고 맞으면 되돌린다 (5회 실패 시 30분 잠금)
+        const pinLock = { action: 'review' as const, extra: [reservationPinBucket(id)] };
+        try {
+          await reservePasswordAttempt(pinLock);
+        } catch (limitErr) {
+          if (limitErr instanceof RateLimitedError) {
+            sendRateLimited(res, limitErr);
+            return;
+          }
+          throw limitErr;
+        }
         const storedPassword = await resolveReservationPassword(id, data);
         if (!reservationPasswordMatches(storedPassword, password)) {
           res.status(403).json({ error: 'invalid_password' });
           return;
         }
+        await releasePasswordAttempt(pinLock).catch((err) =>
+          logger.warn('submitReview_rate_release_failed', { err })
+        );
       }
 
       const status = String(data.status ?? '');

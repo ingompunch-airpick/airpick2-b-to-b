@@ -9,7 +9,9 @@ import {
   PROTECTED_COMPANY_IDS,
 } from './constants';
 import { omitUndefinedDeep } from './omitUndefined';
+import { revokeMasterSessions } from './employeeAuth';
 import {
+  resolveLoginPasswordForVerify,
   stripPasswordFromCompanyDoc,
   writeCompanyLoginPassword,
 } from './companySecrets';
@@ -173,7 +175,10 @@ export const adminUpsertCompany = onCall(
       }
 
       if (password) {
+        const changed = (await resolveLoginPasswordForVerify(companyId)) !== password;
         await writeCompanyLoginPassword(companyId, password);
+        // 비밀번호가 바뀌면 예전 비밀번호로 로그인해 있던 마스터 기기를 끊는다
+        if (changed) await revokeMasterSessions(companyId);
       }
       // 정산 메모는 본사 전용 문서로 — 공개 업체 문서에는 남기지 않는다
       if (settlementMemo !== null) {

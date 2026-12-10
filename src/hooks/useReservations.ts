@@ -236,7 +236,8 @@ export function useReservations({
         handleFirestoreError(err, OperationType.LIST, 'reservations');
       }
       // 권한 문제는 목록을 비우고, 네트워크/일시 오류는 직전 스냅샷을 유지
-      if (opts?.clearList) {
+      const denied = (err as { code?: string } | undefined)?.code === 'permission-denied';
+      if (opts?.clearList || denied) {
         setReservations([]);
         reservationsPrevRef.current = [];
       }

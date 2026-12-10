@@ -98,6 +98,9 @@ export interface FirestoreErrorInfo {
   };
 }
 
+/** 업체·직원 로그인이 끊겼을 수 있는 권한 거부 — useSession 이 세션을 다시 확인한다 */
+export const PERMISSION_DENIED_EVENT = 'airpick:permission-denied';
+
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
@@ -109,6 +112,9 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     path
   };
   console.warn('Firestore Operation Offline/Delayed Context: ', JSON.stringify(errInfo));
+  if ((error as { code?: string } | null)?.code === 'permission-denied' && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(PERMISSION_DENIED_EVENT));
+  }
   // Note: We avoid throwing hard exceptions to prevent breaking the application's runtime.
   // The applet will gracefully fall back to local cached memory storage seamlessly.
 }

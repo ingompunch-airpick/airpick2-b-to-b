@@ -102,6 +102,8 @@ service cloud.firestore {
         'valetFeeT2',
         'dropFeeT1',
         'dropFeeT2',
+        'meetGreetFeeT1',
+        'meetGreetFeeT2',
         'parkingProducts',
         // employees 는 upsertCompanyEmployees (Admin SDK) 만
         'pickupLocation',

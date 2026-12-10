@@ -3,8 +3,8 @@ import { onRequest } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 
 import {
+  publicLookupReservation,
   reservationPasswordMatches,
-  sanitizeReservation,
 } from '../reservations/publicReservation';
 import { resolveReservationPassword } from '../reservations/reservationSecrets';
 import {
@@ -16,9 +16,12 @@ import {
 import { normalizeKoreanPhone } from '../utils/phone';
 import {
   assertPasswordAttemptAllowed,
-  clientIpFromRequest,
+  blockedReservationPins,
+  MAX_PIN_CANDIDATES,
   RateLimitedError,
-  recordPasswordFailure,
+  releasePasswordAttempt,
+  reservationPinBucket,
+  reservePasswordAttempt,
   sendRateLimited,
 } from './passwordAttemptLimit';
 
@@ -43,9 +46,23 @@ function phoneLookupNeedles(value: string): string[] {
 }
 
 /**
- * 예약 조회 — 서버에서 비밀번호를 검증하고 민감 필드를 제거한 뒤 반환.
+ * 잠금 기준이 되는 조회 대상 — 같은 대상을 다르게 적어도(하이픈·+82·전체 번호) 한 버킷으로 모은다.
+ * 차량번호는 끝 4자리 기준.
+ */
+export function lookupLockKey(mode: LookupMode, value: string): string {
+  if (mode === 'bookingNo') return `bookingNo:${normalizeBookingNo(value)}`;
+  if (mode === 'phone') {
+    const intl = normalizeKoreanPhone(value);
+    return `phone:${intl || value.replace(/\D/g, '') || value.trim()}`;
+  }
+  return `car:${carNumberTail(value) ?? normalizeCarNumber(value)}`;
+}
+
+/**
+ * 예약 조회 — 서버에서 비밀번호를 검증하고 민감 필드를 제거·이름과 전화번호를 가린 뒤 반환.
  * 차량번호: 전체 일치 또는 끝 숫자 4자리(carNumberTail) 일치.
  * 비밀번호가 틀리면 존재 여부를 숨기기 위해 빈 배열(200)을 돌려준다.
+ * 잠금은 IP가 아니라 조회 대상과 예약 건별로 건다 (5회 실패 시 30분, 취소와 같은 버킷).
  */
 export const lookupReservation = onRequest(
   { region: 'asia-northeast3', cors: true },
@@ -73,11 +90,10 @@ export const lookupReservation = onRequest(
       return;
     }
 
-    const ip = clientIpFromRequest(req);
-    const valueKey = mode === 'bookingNo' ? normalizeBookingNo(value) : value;
+    const valueKey = lookupLockKey(mode, value);
 
     try {
-      await assertPasswordAttemptAllowed({ action: 'lookup', ip, valueKey });
+      await assertPasswordAttemptAllowed({ action: 'lookup', valueKey });
     } catch (err) {
       if (err instanceof RateLimitedError) {
         sendRateLimited(res, err);
@@ -123,23 +139,48 @@ export const lookupReservation = onRequest(
         if (tail) await addSnap('carNumberTail', tail);
       }
 
-      const matched: [string, Record<string, unknown>][] = [];
-      for (const [id, data] of seen) {
-        const stored = await resolveReservationPassword(id, data);
-        if (reservationPasswordMatches(stored, password)) matched.push([id, data]);
+      // 잠긴 예약은 비밀번호를 대조하지 않는다 (다른 조회값으로 돌려 맞히기 방지)
+      const candidates = [...seen.keys()].slice(0, MAX_PIN_CANDIDATES);
+      if (seen.size > candidates.length) {
+        logger.warn('lookupReservation_candidates_capped', { total: seen.size });
+      }
+      const lockedPins = await blockedReservationPins(candidates);
+      const open = candidates.filter((id) => !lockedPins.has(id));
+      if (candidates.length > 0 && open.length === 0) {
+        sendRateLimited(res, new RateLimitedError(Math.max(...lockedPins.values())));
+        return;
       }
 
-      // 후보가 있는데 비밀번호가 하나도 안 맞으면 실패로 집계 (존재 여부는 빈 배열로 유지)
-      if (seen.size > 0 && matched.length === 0) {
+      // 대조하기 전에 시도 1회를 먼저 센다 — 동시에 여러 번 보내도 5회를 넘겨 대조하지 못한다
+      const attempt = {
+        action: 'lookup' as const,
+        valueKey,
+        extra: open.map(reservationPinBucket),
+      };
+      if (open.length > 0) {
         try {
-          await recordPasswordFailure({ action: 'lookup', ip, valueKey });
+          await reservePasswordAttempt(attempt);
         } catch (limitErr) {
           if (limitErr instanceof RateLimitedError) {
             sendRateLimited(res, limitErr);
             return;
           }
-          logger.warn('lookupReservation_rate_record_failed', { err: limitErr });
+          throw limitErr;
         }
+      }
+
+      const matched: [string, Record<string, unknown>][] = [];
+      for (const id of open) {
+        const data = seen.get(id)!;
+        const stored = await resolveReservationPassword(id, data);
+        if (reservationPasswordMatches(stored, password)) matched.push([id, data]);
+      }
+
+      // 하나라도 맞으면 먼저 센 1회를 되돌린다. 하나도 안 맞으면 실패로 남는다 (존재 여부는 빈 배열로 유지)
+      if (matched.length > 0) {
+        await releasePasswordAttempt(attempt).catch((err) =>
+          logger.warn('lookupReservation_rate_release_failed', { err })
+        );
       }
 
       const reservations = await Promise.all(
@@ -156,7 +197,7 @@ export const lookupReservation = onRequest(
           return {
             id,
             data: {
-              ...sanitizeReservation(data),
+              ...publicLookupReservation(data),
               hasReview: reviewSnap.exists,
             },
           };

@@ -3,6 +3,7 @@ import { ExternalLink, Loader2, X } from 'lucide-react';
 import { deleteField, doc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { ensureFirestoreAuth } from '../lib/firebaseAuth';
+import { useStaffDocumentUrl } from '../hooks/useStaffDocumentUrl';
 import type { Company, CompanyVerification } from '../types';
 import {
   buildVerificationCheck,
@@ -43,7 +44,7 @@ function stateChip(item: VerificationItemStatus): { text: string; cls: string } 
 }
 
 function DocLink({ url, label }: { url?: string; label: string }) {
-  const href = String(url || '').trim();
+  const href = useStaffDocumentUrl(url);
   if (!/^https?:\/\//.test(href)) return null;
   return (
     <a
