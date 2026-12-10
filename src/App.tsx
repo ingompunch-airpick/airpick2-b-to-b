@@ -318,6 +318,15 @@ export default function App() {
   // --- Driver Detail Modal State ---
   const [driverDetailRes, setDriverDetailRes] = useState<Reservation | null>(null);
 
+  // 상세 창이 닫힐 때(저장·상태 변경·취소·그냥 닫기) 1씩 올림 → 고객 조회 화면이 예약을 다시 읽음
+  const [reservationEditClosedTick, setReservationEditClosedTick] = useState(0);
+  const driverDetailOpenRef = useRef(false);
+  useEffect(() => {
+    const open = !!driverDetailRes;
+    if (driverDetailOpenRef.current && !open) setReservationEditClosedTick((n) => n + 1);
+    driverDetailOpenRef.current = open;
+  }, [driverDetailRes]);
+
   // 실시간 구독으로 상태가 바뀌면 작업대도 최신 스냅샷 유지
   useEffect(() => {
     if (!driverDetailRes?.id) return;
@@ -833,6 +842,7 @@ export default function App() {
                     allReservations={reservations}
                     onUpdateValetStatus={handleUpdateValetStatus}
                     onEditReservation={(res) => setDriverDetailRes(res)}
+                    reservationEditClosedTick={reservationEditClosedTick}
                     companyInfo={companyInfo}
                     onUpdateCompany={(updated) => {
                       setCompanyInfo(updated);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Search, UserRoundSearch } from 'lucide-react';
 import type { Company, Reservation } from '../types';
 import {
@@ -51,6 +51,8 @@ interface HqCustomersViewProps {
   onOpenReservation?: (res: Reservation) => void;
   /** 「카카오 회원」 메뉴로 들어오면 회원 목록 탭부터 */
   initialTab?: 'lookup' | 'members';
+  /** 바뀌면 마지막 검색을 조용히 다시 읽는다 (예약 상세에서 저장한 뒤 예전 값이 보이지 않게) */
+  refreshKey?: number;
 }
 
 /** 조회한 손님의 카카오 회원 카드 — 회원 정보 · 포인트 잔액·기록 · 지급/회수 */
@@ -125,6 +127,7 @@ export default function HqCustomersView({
   companies,
   onOpenReservation,
   initialTab = 'lookup',
+  refreshKey = 0,
 }: HqCustomersViewProps) {
   const [tab, setTab] = useState<'lookup' | 'members'>(initialTab);
   useEffect(() => setTab(initialTab), [initialTab]);
@@ -166,14 +169,33 @@ export default function HqCustomersView({
     };
   }, [result]);
 
+  /** 마지막으로 결과가 나온 검색어 — 입력칸을 고쳐도 다시 읽기는 이 검색어로 */
+  const lastQueryRef = useRef('');
+
+  // 예약 상세 창이 닫히면 마지막 검색을 다시 읽는다. 실패하면 지금 화면을 그대로 둔다.
+  useEffect(() => {
+    if (!refreshKey || !lastQueryRef.current) return;
+    let cancelled = false;
+    lookupHqCustomer(lastQueryRef.current)
+      .then((data) => {
+        if (!cancelled) setResult(data);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshKey]);
+
   const runSearch = async () => {
     setLoading(true);
     setError('');
     setSearched(true);
     try {
       const data = await lookupHqCustomer(query);
+      lastQueryRef.current = query;
       setResult(data);
     } catch (err) {
+      lastQueryRef.current = '';
       setResult(null);
       setError(err instanceof Error ? err.message : '조회에 실패했습니다.');
     } finally {

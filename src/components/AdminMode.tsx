@@ -21,6 +21,8 @@ interface AdminModeProps {
   allReservations?: Reservation[];
   onUpdateValetStatus: (resId: string, nextStatus: any) => void;
   onEditReservation?: (res: Reservation) => void;
+  /** 예약 상세 창이 닫힐 때마다 1씩 오름 — 고객 조회 화면이 예약을 다시 읽는 신호 */
+  reservationEditClosedTick?: number;
   companyInfo: CompanyInfo;
   onUpdateCompany: (info: CompanyInfo) => void;
   companies: Company[];
@@ -70,6 +72,7 @@ export default function AdminMode({
   allReservations = [],
   onUpdateValetStatus,
   onEditReservation,
+  reservationEditClosedTick = 0,
   companyInfo,
   onUpdateCompany,
   companies,
@@ -219,7 +222,12 @@ export default function AdminMode({
     case 'hq_members':
       // 「고객」 메뉴로 합침 — 예전 링크는 회원 탭으로
       return (
-        <HqCustomersView companies={companies} onOpenReservation={onEditReservation} initialTab="members" />
+        <HqCustomersView
+          companies={companies}
+          onOpenReservation={onEditReservation}
+          refreshKey={reservationEditClosedTick}
+          initialTab="members"
+        />
       );
 
     case 'hq_customers':
@@ -227,6 +235,7 @@ export default function AdminMode({
         <HqCustomersView
           companies={companies}
           onOpenReservation={onEditReservation}
+          refreshKey={reservationEditClosedTick}
         />
       );
 
