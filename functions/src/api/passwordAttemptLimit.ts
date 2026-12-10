@@ -6,12 +6,18 @@ export const RATE_LIMITED = 'rate_limited' as const;
 
 const COLLECTION = 'passwordAttemptLimits';
 
-/** lookup·cancel·review: 손님 / partner_login: 업체 앱 로그인 */
+/**
+ * lookup·cancel·review: 손님
+ * partner_login: 업체 앱 로그인 계정(아이디) / partner_login_company: 같은 업체 로그인 실패 합계 (안전장치)
+ * partner_master_check: 직원 관리 때 마스터 비밀번호 확인
+ */
 export type PasswordAttemptAction =
   | 'lookup'
   | 'cancel'
   | 'review'
   | 'partner_login'
+  | 'partner_login_company'
+  | 'partner_master_check'
   | 'affiliate_login';
 
 type Policy = {
@@ -21,6 +27,8 @@ type Policy = {
   useIp: boolean;
   /** 마지막 실패 뒤 이 시간이 지나면 실패 횟수를 다시 0부터 센다 */
   windowMs?: number;
+  /** windowMs 를 마지막 실패가 아니라 첫 실패부터 잰다 (띄엄띄엄 쌓인 실패로 잠기지 않게) */
+  fixedWindow?: boolean;
 };
 
 /** 대상(조회값·예약·업체) 기준 잠금 — 5회 실패 시 30분 */
@@ -31,11 +39,17 @@ const TARGET_LOCK: Policy = {
   windowMs: 30 * 60 * 1000,
 };
 
+const MIN = 60 * 1000;
+
 const POLICY: Record<PasswordAttemptAction, Policy> = {
   lookup: TARGET_LOCK,
   cancel: TARGET_LOCK,
   review: TARGET_LOCK,
-  partner_login: TARGET_LOCK,
+  /** 업체 로그인은 계정마다 30분 안에 5회 실패 시 그 계정만 10분 잠금 (고객 요청 2026-12-10) */
+  partner_login: { maxFails: 5, blockMs: 10 * MIN, useIp: false, windowMs: 30 * MIN, fixedWindow: true },
+  /** 안전장치 — 같은 업체로 30분 안에 30회 실패하면 업체 전체 로그인 10분 잠금 */
+  partner_login_company: { maxFails: 30, blockMs: 10 * MIN, useIp: false, windowMs: 30 * MIN, fixedWindow: true },
+  partner_master_check: TARGET_LOCK,
   /** 제휴 실적 로그인은 10회·10분 잠금 (대표 결정 2026-12-02) */
   affiliate_login: { maxFails: 10, blockMs: 10 * 60 * 1000, useIp: true },
 };
@@ -47,9 +61,14 @@ export function reservationPinBucket(reservationId: string): AttemptBucket {
   return { scope: 'reservation_pin', key: reservationId };
 }
 
-/** 업체 1곳의 로그인 실패 버킷 — 마스터·직원 로그인, 직원 관리 비밀번호 확인이 같이 쓴다 */
+/** 업체 1곳의 로그인 실패 합계 버킷 — 그 업체 마스터·직원 로그인 실패를 모두 더한다 */
 export function partnerCompanyBucket(companyId: string): AttemptBucket {
   return { scope: 'partner_company', key: companyId };
+}
+
+/** 직원 관리 때 마스터 비밀번호 확인 버킷 — 업체 기준 5회 30분 */
+export function partnerMasterCheckBucket(companyId: string): AttemptBucket {
+  return { scope: 'partner_master_check', key: companyId };
 }
 
 export class RateLimitedError extends Error {
@@ -96,11 +115,13 @@ type LimitDoc = {
   fails?: number;
   blockedUntilMs?: number;
   updatedAt?: string;
+  /** fixedWindow 정책의 첫 실패 시각 */
+  windowStartedAt?: string;
   /** Firestore TTL 정책을 켜면 이 시각 뒤에 문서가 지워진다 (선택) */
   expireAt?: FirebaseFirestore.Timestamp;
 };
 
-type LimitState = { fails: number; blockedUntilMs: number };
+type LimitState = { fails: number; blockedUntilMs: number; windowStartMs?: number };
 
 /** 끝난 잠금과 오래된 실패를 걷어 낸 지금 상태 */
 function currentState(data: LimitDoc, policy: Policy, now: number): LimitState {
@@ -111,8 +132,11 @@ function currentState(data: LimitDoc, policy: Policy, now: number): LimitState {
     blockedUntilMs = 0;
   }
   const lastMs = Date.parse(String(data.updatedAt || '')) || 0;
-  if (!blockedUntilMs && policy.windowMs && lastMs && now - lastMs > policy.windowMs) fails = 0;
-  return { fails, blockedUntilMs };
+  const startMs = Date.parse(String(data.windowStartedAt || '')) || lastMs;
+  const fromMs = policy.fixedWindow ? startMs : lastMs;
+  if (!blockedUntilMs && policy.windowMs && fromMs && now - fromMs > policy.windowMs) fails = 0;
+  if (!policy.fixedWindow) return { fails, blockedUntilMs };
+  return { fails, blockedUntilMs, windowStartMs: fails > 0 ? startMs || now : 0 };
 }
 
 /** 시도 1회를 센 뒤의 상태. 이미 잠겨 있으면 null (세지 않는다) */
@@ -125,7 +149,8 @@ export function countedAttempt(
   const state = currentState(data, policy, now);
   if (state.blockedUntilMs > now) return null;
   const fails = Math.min(state.fails + 1, policy.maxFails);
-  return { fails, blockedUntilMs: fails >= policy.maxFails ? now + policy.blockMs : 0 };
+  const next = { fails, blockedUntilMs: fails >= policy.maxFails ? now + policy.blockMs : 0 };
+  return policy.fixedWindow ? { ...next, windowStartMs: state.windowStartMs || now } : next;
 }
 
 /** 먼저 센 1회를 되돌린 뒤의 상태. 그 1회 때문에 걸린 잠금이면 함께 푼다 */
@@ -137,7 +162,8 @@ export function releasedAttempt(
   const policy = POLICY[action];
   const state = currentState(data, policy, now);
   const fails = Math.max(0, state.fails - 1);
-  return { fails, blockedUntilMs: fails < policy.maxFails ? 0 : state.blockedUntilMs };
+  const next = { fails, blockedUntilMs: fails < policy.maxFails ? 0 : state.blockedUntilMs };
+  return policy.fixedWindow ? { ...next, windowStartMs: fails > 0 ? state.windowStartMs : 0 } : next;
 }
 
 const KEEP_MS = 24 * 60 * 60 * 1000;
@@ -146,6 +172,7 @@ function limitDoc(state: LimitState, now: number): LimitDoc {
   return {
     fails: state.fails,
     ...(state.blockedUntilMs ? { blockedUntilMs: state.blockedUntilMs } : {}),
+    ...(state.windowStartMs ? { windowStartedAt: new Date(state.windowStartMs).toISOString() } : {}),
     updatedAt: new Date(now).toISOString(),
     expireAt: admin.firestore.Timestamp.fromMillis(Math.max(state.blockedUntilMs, now) + KEEP_MS),
   };

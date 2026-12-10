@@ -8,6 +8,7 @@ import {
 } from './companySecrets';
 import {
   partnerCompanyBucket,
+  partnerMasterCheckBucket,
   RateLimitedError,
   releasePasswordAttempt,
   reservePasswordAttempt,
@@ -113,7 +114,9 @@ export const verifyPartnerLogin = onCall(
       throw new HttpsError('invalid-argument', '아이디와 비밀번호를 입력하세요.');
     }
 
-    // 비밀번호 대입 막기 — 아이디와 업체별 5회 실패 시 30분 잠금 (IP 헤더는 바꿀 수 있어 쓰지 않는다).
+    // 비밀번호 대입 막기 (IP 헤더는 바꿀 수 있어 쓰지 않는다)
+    // - 계정(아이디): 30분 안에 5회 실패 시 그 계정만 10분 잠금
+    // - 업체: 그 업체 계정들의 실패 합계가 30분 안에 30회면 업체 전체 10분 잠금 (안전장치)
     // 대조하기 전에 먼저 세고, 로그인에 성공하거나 비밀번호와 무관한 오류면 되돌린다.
     const reserved: LoginLock[] = [];
     const releaseReserved = () => releaseLoginAttempts(reserved.splice(0));
@@ -129,7 +132,7 @@ export const verifyPartnerLogin = onCall(
     const reservedCompanies = new Set<string>();
     const reserveCompany = async (id: string): Promise<void> => {
       if (reservedCompanies.has(id)) return;
-      await reserve({ action: 'partner_login', extra: [partnerCompanyBucket(id)] });
+      await reserve({ action: 'partner_login_company', extra: [partnerCompanyBucket(id)] });
       reservedCompanies.add(id);
     };
 
@@ -265,10 +268,13 @@ export async function assertCanManageEmployees(
   const role = typeof token?.partnerRole === 'string' ? token.partnerRole : '';
   if (tokenCompany === companyId && (role === 'master' || role === 'admin')) return;
 
-  // custom token 미발급 환경: 마스터 비밀번호로 대체 인증 — 로그인과 같은 업체 버킷으로 잠근다
+  // custom token 미발급 환경: 마스터 비밀번호로 대체 인증 — 업체 기준 5회 실패 시 30분 잠금
   const pw = typeof masterPassword === 'string' ? masterPassword.trim() : '';
   if (pw) {
-    const lock = { action: 'partner_login' as const, extra: [partnerCompanyBucket(companyId)] };
+    const lock = {
+      action: 'partner_master_check' as const,
+      extra: [partnerMasterCheckBucket(companyId)],
+    };
     await reserveLoginAttempt(lock);
     const expected = await resolveLoginPasswordForVerify(companyId);
     if (expected && expected === pw) {

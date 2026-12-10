@@ -19,6 +19,7 @@
     "lint": "tsc --noEmit",
     "test": "tsx --test src/**/*.test.ts",
     "test:rules": "firebase emulators:exec --project demo-airpick-rules --only firestore,storage \"tsx --test rules-test/*.test.ts\"",
+    "test:emulator": "cd functions && npm run build && cd .. && firebase emulators:exec --project demo-airpick-rules --only firestore \"node --test functions/emulator-test/*.test.js\"",
     "firebase:login": "firebase login",
     "firebase:projects": "firebase projects:list",
     "firebase:rules:deploy": "firebase deploy --only firestore:rules",
