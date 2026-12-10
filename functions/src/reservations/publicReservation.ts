@@ -23,6 +23,39 @@ export function sanitizeReservation(
   return clone;
 }
 
+/** 이름은 첫 글자만 남긴다 (홍길동 → 홍**) */
+export function maskPersonName(raw: unknown): string {
+  const name = String(raw ?? '').trim();
+  if (!name) return '';
+  return `${name.slice(0, 1)}${'*'.repeat(Math.max(1, name.length - 1))}`;
+}
+
+/** 전화번호는 앞 3자리와 끝 4자리만 남긴다 (010-1234-5678 → 010-****-5678) */
+export function maskPhoneNumber(raw: unknown): string {
+  let digits = String(raw ?? '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('82') && digits.length >= 11) digits = `0${digits.slice(2)}`;
+  if (digits.length < 8) return '*'.repeat(digits.length);
+  return `${digits.slice(0, 3)}-****-${digits.slice(-4)}`;
+}
+
+const NAME_FIELDS = ['userName'] as const;
+const PHONE_FIELDS = ['phone', 'userPhone'] as const;
+
+/** 조회 응답용 — 민감 필드를 지우고 이름·전화번호를 가린 사본 */
+export function publicLookupReservation(
+  data: Record<string, unknown>
+): Record<string, unknown> {
+  const clone = sanitizeReservation(data);
+  for (const field of NAME_FIELDS) {
+    if (field in clone) clone[field] = maskPersonName(clone[field]);
+  }
+  for (const field of PHONE_FIELDS) {
+    if (field in clone) clone[field] = maskPhoneNumber(clone[field]);
+  }
+  return clone;
+}
+
 /** 저장된 예약 비밀번호와 입력값을 타이밍 안전 비교 */
 export function reservationPasswordMatches(
   stored: unknown,

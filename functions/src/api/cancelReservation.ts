@@ -8,9 +8,9 @@ import { customerRefundRatio, refundReservationPayment } from '../payments/reser
 import { resolveReservationPassword } from '../reservations/reservationSecrets';
 import {
   assertPasswordAttemptAllowed,
-  clientIpFromRequest,
   RateLimitedError,
   recordPasswordFailure,
+  reservationPinBucket,
   sendRateLimited,
 } from './passwordAttemptLimit';
 
@@ -72,9 +72,10 @@ export const cancelReservation = onRequest(
       return;
     }
 
-    const ip = clientIpFromRequest(req);
+    // 조회와 같은 예약 건별 버킷 — 조회에서 틀린 횟수와 합쳐 5회 실패 시 30분 잠금
+    const pinLock = { action: 'cancel' as const, extra: [reservationPinBucket(id)] };
     try {
-      await assertPasswordAttemptAllowed({ action: 'cancel', ip, valueKey: id });
+      await assertPasswordAttemptAllowed(pinLock);
     } catch (err) {
       if (err instanceof RateLimitedError) {
         sendRateLimited(res, err);
@@ -95,7 +96,7 @@ export const cancelReservation = onRequest(
       const storedPassword = await resolveReservationPassword(id, data);
       if (!reservationPasswordMatches(storedPassword, password)) {
         try {
-          await recordPasswordFailure({ action: 'cancel', ip, valueKey: id });
+          await recordPasswordFailure(pinLock);
         } catch (limitErr) {
           if (limitErr instanceof RateLimitedError) {
             sendRateLimited(res, limitErr);
