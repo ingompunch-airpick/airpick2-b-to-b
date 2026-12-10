@@ -46,7 +46,11 @@ export function storagePathFromUrl(url: string, bucketName: string, companyId: s
   if (decodeURIComponent(m[1]) !== bucketName) return null;
   const path = decodeURIComponent(m[2]);
   if (path.includes('..')) return null;
-  const allowed = [`companies/${companyId}/`, `companyDocuments/${companyId}/`];
+  const allowed = [
+    `companies/${companyId}/`,
+    `companyDocuments/${companyId}/`,
+    `companyPublicDocs/${companyId}/`,
+  ];
   return allowed.some((p) => path.startsWith(p)) ? path : null;
 }
 

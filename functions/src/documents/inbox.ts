@@ -1,10 +1,16 @@
 import * as admin from 'firebase-admin';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
-import { randomUUID } from 'node:crypto';
 import { assertPlatformAdmin } from '../admin/assertPlatformAdmin';
 import { kstToday } from '../ops/insuranceExpiry';
-import { checkPaths, INBOX_ID, PUBLIC_STEM, readDocument, responseFields } from './analyzeDocuments';
+import {
+  checkPaths,
+  INBOX_ID,
+  publicDocPath,
+  publicDocUrl,
+  readDocument,
+  responseFields,
+} from './analyzeDocuments';
 import { normalizeDate, reviewDocuments, type DocType } from './classify';
 import { matchCompanies, type CompanyForMatch } from './match';
 
@@ -114,15 +120,15 @@ function text(v: unknown, max = 120): string | undefined {
 
 async function publishCopy(maskedPath: string, companyId: string, docType: DocType, index: number) {
   const bucket = admin.storage().bucket();
-  const ext = maskedPath.endsWith('.pdf') ? 'pdf' : 'jpg';
-  const dest = `companies/${companyId}/${PUBLIC_STEM[docType]}_${Date.now()}_${index}.${ext}`;
-  const token = randomUUID();
+  const dest = publicDocPath(companyId, docType, maskedPath.endsWith('.pdf') ? 'pdf' : 'jpg', index);
+  if (!dest) throw new Error('공개하지 않는 서류예요.');
   await bucket.file(maskedPath).copy(bucket.file(dest));
+  // 미리보기 때 붙은 다운로드 토큰은 떼어 낸다 — 공개 사본은 규칙으로만 열린다
   await bucket.file(dest).setMetadata({
     cacheControl: 'public, max-age=31536000',
-    metadata: { firebaseStorageDownloadTokens: token },
+    metadata: { firebaseStorageDownloadTokens: null },
   });
-  return `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(dest)}?alt=media&token=${token}`;
+  return publicDocUrl(bucket.name, dest);
 }
 
 export const applyInboxDocuments = onCall(

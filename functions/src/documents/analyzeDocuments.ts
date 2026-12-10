@@ -24,6 +24,7 @@ import {
  * 업체 정보는 바꾸지 않는다. 화면에서 본사·업체가 확인하고 「적용」해야 입력칸에 들어간다.
  *
  * 원본은 companyDocuments/{companyId}/… (본사·해당 업체만 읽기, storage.rules)
+ * 가린 사본은 companyPublicDocs/{companyId}/… (사업자등록증·보험증권만 공개)
  * 필요: Vertex AI API · Cloud Vision API 사용 설정
  */
 
@@ -188,12 +189,31 @@ async function extractWithGemini(file: Buffer, mimeType: string, ocrText: string
 
 // ── 저장 ────────────────────────────────────────────────────────────────
 
-export const PUBLIC_STEM: Record<DocType, string> = {
-  business_registration: 'documents/business_registration',
-  insurance_certificate: 'insurance/certificate',
-  insurance_other: 'insurance/other',
-  other: 'documents/other',
+/**
+ * 손님에게 공개하는 가린 사본의 폴더 — 사업자등록증·보험증권만.
+ * storage.rules 의 companyPublicDocs/{업체}/{폴더}/… (주소를 아는 사람만 열람, 목록 불가)와 같아야 한다.
+ */
+const PUBLIC_DOC_FOLDER: Partial<Record<DocType, string>> = {
+  business_registration: 'business_registration',
+  insurance_certificate: 'insurance',
 };
+
+/** 공개 사본 경로. 공개하지 않는 서류 종류면 null. 파일 이름은 짐작할 수 없게 무작위 값을 붙인다. */
+export function publicDocPath(
+  companyId: string,
+  docType: DocType,
+  ext: 'pdf' | 'jpg',
+  index: number
+): string | null {
+  const folder = PUBLIC_DOC_FOLDER[docType];
+  if (!folder) return null;
+  return `companyPublicDocs/${companyId}/${folder}/${Date.now()}_${index}_${randomUUID()}.${ext}`;
+}
+
+/** 공개 사본 주소 — 토큰 없이 storage.rules 로만 열린다 (규칙을 닫거나 파일을 지우면 바로 막힘) */
+export function publicDocUrl(bucketName: string, path: string): string {
+  return `https://firebasestorage.googleapis.com/v0/b/${bucketName}/o/${encodeURIComponent(path)}?alt=media`;
+}
 
 export async function savePublicCopy(
   companyId: string,
@@ -201,20 +221,15 @@ export async function savePublicCopy(
   body: Buffer,
   contentType: string,
   index: number
-): Promise<string> {
+): Promise<string | undefined> {
   const bucket = admin.storage().bucket();
-  const ext = contentType === 'application/pdf' ? 'pdf' : 'jpg';
-  const path = `companies/${companyId}/${PUBLIC_STEM[docType]}_${Date.now()}_${index}.${ext}`;
-  const token = randomUUID();
+  const path = publicDocPath(companyId, docType, contentType === 'application/pdf' ? 'pdf' : 'jpg', index);
+  if (!path) return undefined;
   await bucket.file(path).save(body, {
     resumable: false,
-    metadata: {
-      contentType,
-      cacheControl: 'public, max-age=31536000',
-      metadata: { firebaseStorageDownloadTokens: token },
-    },
+    metadata: { contentType, cacheControl: 'public, max-age=31536000' },
   });
-  return `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+  return publicDocUrl(bucket.name, path);
 }
 
 // ── 한 장 처리 ───────────────────────────────────────────────────────────

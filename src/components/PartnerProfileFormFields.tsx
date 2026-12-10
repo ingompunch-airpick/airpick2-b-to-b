@@ -8,6 +8,8 @@ import {
   MAX_PARKING_PHOTOS,
   normalizeCompanyParkingPhotos,
 } from '../lib/companyPhotos';
+import { importCompanyDocuments, type ImportedDocType } from '../lib/documentImportApi';
+import { useStaffDocumentUrl } from '../hooks/useStaffDocumentUrl';
 import { readImageFilesAsDataUrls } from '../utils/imageFile';
 import { getEnabledAirports, type AirportId } from '../utils/airport';
 
@@ -84,6 +86,8 @@ function VerificationDocumentSlot({
       ? 'w-full min-h-[5.5rem] rounded-lg border border-dashed border-neutral-600 bg-neutral-900/60 text-zinc-500 hover:border-amber-500/50 hover:text-amber-400 flex flex-col items-center justify-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed'
       : 'w-full min-h-[5.5rem] rounded-lg border border-dashed border-slate-300 bg-slate-50 text-slate-500 hover:border-indigo-400 hover:text-indigo-600 flex flex-col items-center justify-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed';
 
+  const viewUrl = useStaffDocumentUrl(url);
+
   return (
     <div className={boxCls}>
       <p className={labelCls}>{label}</p>
@@ -91,7 +95,7 @@ function VerificationDocumentSlot({
         <div className="relative overflow-hidden rounded-lg ring-1 ring-slate-200 dark:ring-neutral-700">
           {isPdfUrl(url) ? (
             <a
-              href={url}
+              href={viewUrl}
               target="_blank"
               rel="noreferrer"
               className="flex min-h-[5.5rem] items-center justify-center text-[13px] font-bold underline underline-offset-2 text-sky-300"
@@ -99,7 +103,7 @@ function VerificationDocumentSlot({
               PDF 열기
             </a>
           ) : (
-            <img src={url} alt={label} className="max-h-28 w-full object-contain bg-slate-50 dark:bg-neutral-900" />
+            <img src={viewUrl} alt={label} className="max-h-28 w-full object-contain bg-slate-50 dark:bg-neutral-900" />
           )}
           <button
             type="button"
@@ -146,6 +150,7 @@ export default function PartnerProfileFormFields({
   const profileRef = useRef(profile);
   profileRef.current = profile;
   const [uploading, setUploading] = useState(false);
+  const [readingDoc, setReadingDoc] = useState<VerificationDocKey | null>(null);
 
   const set = <K extends keyof PartnerProfileInput>(key: K, value: PartnerProfileInput[K]) => {
     onChange({ ...profile, [key]: value });
@@ -219,13 +224,33 @@ export default function PartnerProfileFormFields({
     else insuranceDocInputRef.current?.click();
   };
 
+  /**
+   * 원본은 본사·업체만 보는 보관함에 올리고, 서버가 주민등록번호를 가린 사본의 공개 주소만 프로필에 넣는다.
+   * (예전에는 원본을 공개 폴더에 올리고 그 주소를 그대로 저장했다)
+   */
   const handleVerificationDocumentFile = async (file: File | undefined, key: VerificationDocKey) => {
     if (!file) return;
+    const want: ImportedDocType =
+      key === 'businessRegistrationUrl' ? 'business_registration' : 'insurance_certificate';
+    const label = key === 'businessRegistrationUrl' ? '사업자등록증' : '보험증권';
+    setReadingDoc(key);
     try {
-      const [dataUrl] = await readImageFilesAsDataUrls([file]);
-      if (dataUrl) set(key, dataUrl);
-    } catch {
-      /* ignore */
+      const [r] = await importCompanyDocuments(companyId || '', [file]);
+      if (!r?.ok) {
+        alert(r?.error || '서류를 읽지 못했어요. 다시 올려 주세요.');
+      } else if (r.docType !== want || !r.publicUrl) {
+        alert(`${label}으로 읽히지 않았어요. 위의 「서류 한 번에 올리기」로 올려서 확인해 주세요.`);
+      } else if (!r.publishable) {
+        alert(
+          '가려지지 않은 주민등록번호가 남았을 수 있어요. 위의 「서류 한 번에 올리기」로 올려서 확인하거나, 번호를 가린 사본을 올려 주세요.'
+        );
+      } else {
+        onChange({ ...profileRef.current, [key]: r.publicUrl });
+      }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '서류를 올리지 못했어요.');
+    } finally {
+      setReadingDoc(null);
     }
   };
 
@@ -364,7 +389,10 @@ export default function PartnerProfileFormFields({
       <div className={sectionCls}>
         <div>
           <p className={labelCls}>증명서류</p>
-          <p className={`${hintCls} mt-0`}>입점 심사·내부 보관용입니다. JPG/PNG 이미지를 올려 주세요.</p>
+          <p className={`${hintCls} mt-0`}>
+            원본은 본사와 업체만 볼 수 있게 보관하고, 주민등록번호를 가린 사본이 손님 화면에 공개됩니다. JPG/PNG
+            이미지를 올려 주세요.
+          </p>
         </div>
         <input
           ref={businessDocInputRef}
@@ -391,6 +419,8 @@ export default function PartnerProfileFormFields({
             label="사업자 등록증"
             url={profile.businessRegistrationUrl}
             variant={variant}
+            disabled={readingDoc === 'businessRegistrationUrl'}
+            disabledHint={readingDoc === 'businessRegistrationUrl' ? '서류를 읽는 중이에요…' : undefined}
             onPick={() => pickVerificationDocument('businessRegistrationUrl')}
             onClear={() => set('businessRegistrationUrl', '')}
           />
@@ -398,11 +428,16 @@ export default function PartnerProfileFormFields({
             label="보험"
             url={profile.insuranceCertificateUrl}
             variant={variant}
-            disabled={!insuranceRequired && !profile.insuranceEnrolled}
+            disabled={
+              readingDoc === 'insuranceCertificateUrl' ||
+              (!insuranceRequired && !profile.insuranceEnrolled)
+            }
             disabledHint={
-              !insuranceRequired && !profile.insuranceEnrolled
-                ? '보험 가입을 켜면 업로드할 수 있습니다.'
-                : undefined
+              readingDoc === 'insuranceCertificateUrl'
+                ? '서류를 읽는 중이에요…'
+                : !insuranceRequired && !profile.insuranceEnrolled
+                  ? '보험 가입을 켜면 업로드할 수 있습니다.'
+                  : undefined
             }
             onPick={() => pickVerificationDocument('insuranceCertificateUrl')}
             onClear={() => set('insuranceCertificateUrl', '')}
