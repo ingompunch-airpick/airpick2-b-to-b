@@ -30,6 +30,7 @@ test('5회째 시도에서 30분 잠기고, 잠긴 동안은 세지 않고 거�
   assert.equal(five.doc.blockedUntilMs, five.now + 30 * MIN);
   assert.equal(countedAttempt('lookup', five.doc, five.now + 29 * MIN), null);
   assert.equal(failTimes('cancel', 6, T0).rejectedAt, 5);
+  assert.equal(failTimes('review', 6, T0).rejectedAt, 5);
   assert.equal(failTimes('partner_login', 6, T0).rejectedAt, 5);
 });
 

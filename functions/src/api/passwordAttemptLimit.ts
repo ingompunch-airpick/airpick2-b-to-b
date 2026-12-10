@@ -6,8 +6,13 @@ export const RATE_LIMITED = 'rate_limited' as const;
 
 const COLLECTION = 'passwordAttemptLimits';
 
-/** lookup·cancel: 손님 / partner_login: 업체 앱 로그인 */
-export type PasswordAttemptAction = 'lookup' | 'cancel' | 'partner_login' | 'affiliate_login';
+/** lookup·cancel·review: 손님 / partner_login: 업체 앱 로그인 */
+export type PasswordAttemptAction =
+  | 'lookup'
+  | 'cancel'
+  | 'review'
+  | 'partner_login'
+  | 'affiliate_login';
 
 type Policy = {
   maxFails: number;
@@ -29,6 +34,7 @@ const TARGET_LOCK: Policy = {
 const POLICY: Record<PasswordAttemptAction, Policy> = {
   lookup: TARGET_LOCK,
   cancel: TARGET_LOCK,
+  review: TARGET_LOCK,
   partner_login: TARGET_LOCK,
   /** 제휴 실적 로그인은 10회·10분 잠금 (대표 결정 2026-12-02) */
   affiliate_login: { maxFails: 10, blockMs: 10 * 60 * 1000, useIp: true },
@@ -36,7 +42,7 @@ const POLICY: Record<PasswordAttemptAction, Policy> = {
 
 export type AttemptBucket = { scope: string; key: string };
 
-/** 예약 1건의 비밀번호 실패 버킷 — 조회·취소가 같이 쓴다 */
+/** 예약 1건의 비밀번호 실패 버킷 — 조회·취소·후기 작성이 같이 쓴다 */
 export function reservationPinBucket(reservationId: string): AttemptBucket {
   return { scope: 'reservation_pin', key: reservationId };
 }
