@@ -29,8 +29,7 @@ const TARGET_LOCK: Policy = {
 const POLICY: Record<PasswordAttemptAction, Policy> = {
   lookup: TARGET_LOCK,
   cancel: TARGET_LOCK,
-  /** 업체 앱 로그인 — IP·아이디별 10회 실패 시 5분 */
-  partner_login: { maxFails: 10, blockMs: 5 * 60 * 1000, useIp: true },
+  partner_login: TARGET_LOCK,
   /** 제휴 실적 로그인은 10회·10분 잠금 (대표 결정 2026-12-02) */
   affiliate_login: { maxFails: 10, blockMs: 10 * 60 * 1000, useIp: true },
 };

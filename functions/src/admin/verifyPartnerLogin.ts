@@ -1,4 +1,5 @@
 import * as admin from 'firebase-admin';
+import { logger } from 'firebase-functions';
 import { onCall, HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
 import { COMPANY_ID_RE, PLATFORM_ADMIN_EMAILS } from './constants';
 import {
@@ -7,11 +8,29 @@ import {
 } from './companySecrets';
 import {
   assertPasswordAttemptAllowed,
-  clientIpFromRequest,
+  partnerCompanyBucket,
   RateLimitedError,
   recordPasswordFailure,
 } from '../api/passwordAttemptLimit';
 import { employeeAuthUid } from './employeeAuth';
+
+/** 잠금에 걸렸으면 화면에 보여 줄 오류로 바꾼다 */
+async function assertLoginAllowed(
+  args: Parameters<typeof assertPasswordAttemptAllowed>[0]
+): Promise<void> {
+  try {
+    await assertPasswordAttemptAllowed(args);
+  } catch (err) {
+    if (err instanceof RateLimitedError) {
+      const minutes = Math.max(1, Math.ceil(err.retryAfterSec / 60));
+      throw new HttpsError(
+        'resource-exhausted',
+        `로그인 시도가 너무 많습니다. ${minutes}분 뒤 다시 시도해 주세요.`
+      );
+    }
+    throw err;
+  }
+}
 
 function isPlatformAdminToken(request: CallableRequest): boolean {
   const email =
@@ -80,26 +99,21 @@ export const verifyPartnerLogin = onCall(
       throw new HttpsError('invalid-argument', '아이디와 비밀번호를 입력하세요.');
     }
 
-    // 비밀번호 대입 막기 — IP·아이디별 10회 실패 시 5분 잠금 (손님 조회와 같은 규칙)
-    const ip = clientIpFromRequest(
-      (request.rawRequest ?? {}) as Parameters<typeof clientIpFromRequest>[0]
-    );
-    try {
-      await assertPasswordAttemptAllowed({ action: 'partner_login', ip, valueKey: loginId });
-    } catch (err) {
-      if (err instanceof RateLimitedError) {
-        const minutes = Math.max(1, Math.ceil(err.retryAfterSec / 60));
-        throw new HttpsError(
-          'resource-exhausted',
-          `로그인 시도가 너무 많습니다. ${minutes}분 뒤 다시 시도해 주세요.`
-        );
-      }
-      throw err;
-    }
+    // 비밀번호 대입 막기 — 아이디와 업체별 5회 실패 시 30분 잠금 (IP 헤더는 바꿀 수 있어 쓰지 않는다)
+    await assertLoginAllowed({ action: 'partner_login', valueKey: loginId });
+    /** 비밀번호가 틀린 업체 — 실패를 이 업체 버킷에도 적는다 */
+    let failedCompanyId = '';
     const failLogin = async (error: HttpsError): Promise<never> => {
-      await recordPasswordFailure({ action: 'partner_login', ip, valueKey: loginId }).catch(
-        (e) => console.warn('[verifyPartnerLogin] failure record skipped', e)
-      );
+      logger.warn('partner_login_failed', {
+        loginId,
+        companyId: failedCompanyId || null,
+        reason: error.code,
+      });
+      await recordPasswordFailure({
+        action: 'partner_login',
+        valueKey: loginId,
+        extra: failedCompanyId ? [partnerCompanyBucket(failedCompanyId)] : [],
+      }).catch((e) => console.warn('[verifyPartnerLogin] failure record skipped', e));
       throw error;
     };
 
@@ -139,6 +153,10 @@ export const verifyPartnerLogin = onCall(
           '해당 제휴업체 계정은 최고관리자에 의해 [정지] 처리되었습니다.'
         );
       }
+      await assertLoginAllowed({
+        action: 'partner_login',
+        extra: [partnerCompanyBucket(companyId)],
+      });
       const expected = await resolveLoginPasswordForVerify(companyId);
       // 심사용 demo 도 저장된 비밀번호로만 들어온다 (예전 고정 1234·demo1234 허용은 제거)
       if (expected && expected === password) {
@@ -159,6 +177,7 @@ export const verifyPartnerLogin = onCall(
         companyId,
         passwordLen: password.length,
       });
+      failedCompanyId = companyId;
     }
 
     // 2) 직원
@@ -171,7 +190,9 @@ export const verifyPartnerLogin = onCall(
 
       const emp = await resolveEmployeeForVerify(cid, loginId);
       if (!emp) continue;
+      await assertLoginAllowed({ action: 'partner_login', extra: [partnerCompanyBucket(cid)] });
       if (emp.password !== password) {
+        failedCompanyId = cid;
         return failLogin(new HttpsError('permission-denied', '보안 비밀번호가 일치하지 않습니다.'));
       }
 
@@ -215,11 +236,17 @@ export async function assertCanManageEmployees(
   const role = typeof token?.partnerRole === 'string' ? token.partnerRole : '';
   if (tokenCompany === companyId && (role === 'master' || role === 'admin')) return;
 
-  // custom token 미발급 환경: 마스터 비밀번호로 대체 인증
+  // custom token 미발급 환경: 마스터 비밀번호로 대체 인증 — 로그인과 같은 업체 버킷으로 잠근다
   const pw = typeof masterPassword === 'string' ? masterPassword.trim() : '';
   if (pw) {
+    const lock = { action: 'partner_login' as const, extra: [partnerCompanyBucket(companyId)] };
+    await assertLoginAllowed(lock);
     const expected = await resolveLoginPasswordForVerify(companyId);
     if (expected && expected === pw) return;
+    logger.warn('partner_master_password_failed', { companyId });
+    await recordPasswordFailure(lock).catch((e) =>
+      console.warn('[assertCanManageEmployees] failure record skipped', e)
+    );
   }
 
   throw new HttpsError(
