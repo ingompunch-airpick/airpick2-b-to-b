@@ -28,6 +28,7 @@ const PUBLIC_COPIES = [
 const CONTRACT_IN_PUBLIC = 'companyPublicDocs/alpha/parking_contract/1_0_copy.jpg';
 const SUB_COMPANY_ORIGINAL = 'companyDocuments/alpha_sub/incoming/1_0.jpg';
 const PARKING_PHOTO = 'companies/alpha/parking/1_0.jpg';
+const GAMMA_PHOTO = 'reservations/gamma/g1/images/car.jpg';
 
 let env: RulesTestEnvironment;
 
@@ -36,6 +37,12 @@ const staff = (companyId: string) =>
   env.authenticatedContext(`partner_${companyId}`, {
     partnerCompanyId: companyId,
     partnerRole: 'master',
+  });
+const employee = (companyId: string, employeeId: string) =>
+  env.authenticatedContext(`emp_${companyId}_${employeeId}`, {
+    partnerCompanyId: companyId,
+    partnerRole: 'driver',
+    employeeId,
   });
 /** 손님 화면의 익명 로그인 */
 const guest = () => env.authenticatedContext('anonymous_guest');
@@ -65,6 +72,10 @@ before(async () => {
       .doc('companies/alpha_sub')
       .set({ id: 'alpha_sub', name: '알파 2호점', parentCompanyId: 'alpha' });
     await db.doc('passwordAttemptLimits/reservation_pin_abc').set({ fails: 1 });
+    // 직원 e_a 만 남아 있고 e_b 는 지워진 업체
+    await db.doc('companies/gamma').set({ id: 'gamma', name: '감마주차', employeeIds: ['e_a'] });
+    await db.doc('reservations/g1').set({ companyId: 'gamma', status: 'pending' });
+    await ctx.storage().ref(GAMMA_PHOTO).put(IMAGE, { contentType: 'image/jpeg' });
     for (const path of [
       ...ORIGINALS,
       ...PUBLIC_COPIES,
@@ -188,4 +199,22 @@ test('잠금 기록은 클라이언트에서 읽거나 쓸 수 없다', async ()
     await assertFails(ctx.firestore().doc(path).set({ fails: 0 }));
     await assertFails(ctx.firestore().doc(path).delete());
   }
+});
+
+test('지운 직원은 남은 토큰으로도 예약·차량 사진·서류를 못 연다', async () => {
+  const removed = employee('gamma', 'e_b');
+  const listed = employee('gamma', 'e_a');
+  const reservations = (ctx: RulesTestContext) =>
+    ctx.firestore().collection('reservations').where('companyId', '==', 'gamma').get();
+
+  await assertFails(reservations(removed));
+  await assertFails(removed.firestore().doc('reservations/g1').get());
+  await assertFails(open(removed, GAMMA_PHOTO));
+  await assertFails(upload(removed, 'reservations/gamma/g1/images/new.jpg'));
+
+  await assertSucceeds(reservations(listed));
+  await assertSucceeds(open(listed, GAMMA_PHOTO));
+  await assertSucceeds(open(staff('gamma'), GAMMA_PHOTO));
+  // employeeIds 가 아직 없는 예전 업체 문서는 직원 토큰을 그대로 받는다
+  await assertSucceeds(open(employee('alpha', 'e_old'), ORIGINALS[0]));
 });
