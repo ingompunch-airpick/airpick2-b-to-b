@@ -13,7 +13,7 @@ import {
   releasePasswordAttempt,
   reservePasswordAttempt,
 } from '../api/passwordAttemptLimit';
-import { employeeAuthUid } from './employeeAuth';
+import { assertPartnerSessionActive, employeeAuthUid, masterAuthUid } from './employeeAuth';
 
 type LoginLock = Parameters<typeof reservePasswordAttempt>[0];
 
@@ -192,7 +192,7 @@ export const verifyPartnerLogin = onCall(
       if (expected && expected === password) {
         await releaseReserved();
         const customToken = await tryIssueCustomToken({
-          uid: `partner_${companyId}`,
+          uid: masterAuthUid(companyId),
           companyId,
           partnerRole: 'master',
         });
@@ -266,7 +266,10 @@ export async function assertCanManageEmployees(
   const tokenCompany =
     typeof token?.partnerCompanyId === 'string' ? token.partnerCompanyId : '';
   const role = typeof token?.partnerRole === 'string' ? token.partnerRole : '';
-  if (tokenCompany === companyId && (role === 'master' || role === 'admin')) return;
+  if (tokenCompany === companyId && (role === 'master' || role === 'admin')) {
+    await assertPartnerSessionActive(request.auth?.uid || '', token ?? {});
+    return;
+  }
 
   // custom token 미발급 환경: 마스터 비밀번호로 대체 인증 — 업체 기준 5회 실패 시 30분 잠금
   const pw = typeof masterPassword === 'string' ? masterPassword.trim() : '';

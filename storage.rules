@@ -37,8 +37,23 @@ service firebase.storage {
       return cid in ['wawa', 'wawa_valet'];
     }
 
+    /**
+     * 직원 로그인(employeeId claim)은 대표 업체 문서의 employeeIds 에 아직 있어야 한다 (Firestore 규칙과 같음).
+     * 지운 직원은 남은 토큰(최대 1시간)으로도 사진·서류를 못 연다. 마스터 로그인은 해당 없음.
+     */
+    function employeeStillListed() {
+      return !('employeeId' in request.auth.token)
+        || employeeListedIn(firestore.get(/databases/(default)/documents/companies/$(partnerCompanyId())).data);
+    }
+
+    function employeeListedIn(company) {
+      return !('employeeIds' in company)
+        || request.auth.token.employeeId in company.employeeIds;
+    }
+
     function partnerCanWriteCompanyFiles(companyId) {
       return partnerCompanyId().size() > 0
+        && employeeStillListed()
         && (
           partnerCompanyId() == companyId
           || (isWawaCompanyId(partnerCompanyId()) && isWawaCompanyId(companyId))

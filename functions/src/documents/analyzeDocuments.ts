@@ -1,4 +1,5 @@
 import * as admin from 'firebase-admin';
+import { assertPartnerSessionActive } from '../admin/employeeAuth';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 import { GoogleAuth } from 'google-auth-library';
@@ -63,6 +64,7 @@ async function assertCompanyAccess(request: CallableRequest, companyId: string):
   if (email && (PLATFORM_ADMIN_EMAILS as readonly string[]).includes(email)) return;
   const partner = typeof token.partnerCompanyId === 'string' ? token.partnerCompanyId : '';
   if (!partner) throw new HttpsError('permission-denied', '업체 계정으로 로그인해 주세요.');
+  await assertPartnerSessionActive(request.auth.uid, token);
   if (partner === companyId) return;
   const wawa = ['wawa', 'wawa_valet'];
   if (wawa.includes(partner) && wawa.includes(companyId)) return;
