@@ -7,19 +7,22 @@ import {
   resolveLoginPasswordForVerify,
 } from './companySecrets';
 import {
-  assertPasswordAttemptAllowed,
   partnerCompanyBucket,
   RateLimitedError,
-  recordPasswordFailure,
+  releasePasswordAttempt,
+  reservePasswordAttempt,
 } from '../api/passwordAttemptLimit';
 import { employeeAuthUid } from './employeeAuth';
 
-/** 잠금에 걸렸으면 화면에 보여 줄 오류로 바꾼다 */
-async function assertLoginAllowed(
-  args: Parameters<typeof assertPasswordAttemptAllowed>[0]
-): Promise<void> {
+type LoginLock = Parameters<typeof reservePasswordAttempt>[0];
+
+/**
+ * 비밀번호를 대조하기 전에 시도 1회를 먼저 센다 (맞으면 releaseLoginAttempts 로 되돌린다).
+ * 잠금에 걸렸으면 화면에 보여 줄 오류로 바꾼다.
+ */
+async function reserveLoginAttempt(args: LoginLock): Promise<void> {
   try {
-    await assertPasswordAttemptAllowed(args);
+    await reservePasswordAttempt(args);
   } catch (err) {
     if (err instanceof RateLimitedError) {
       const minutes = Math.max(1, Math.ceil(err.retryAfterSec / 60));
@@ -30,6 +33,17 @@ async function assertLoginAllowed(
     }
     throw err;
   }
+}
+
+/** 먼저 센 시도를 되돌린다. 되돌리기에 실패해도 로그인 결과는 바꾸지 않는다 */
+async function releaseLoginAttempts(locks: LoginLock[]): Promise<void> {
+  await Promise.all(
+    locks.map((lock) =>
+      releasePasswordAttempt(lock).catch((e) =>
+        logger.warn('partner_login_release_failed', { err: String(e) })
+      )
+    )
+  );
 }
 
 function isPlatformAdminToken(request: CallableRequest): boolean {
@@ -99,9 +113,28 @@ export const verifyPartnerLogin = onCall(
       throw new HttpsError('invalid-argument', '아이디와 비밀번호를 입력하세요.');
     }
 
-    // 비밀번호 대입 막기 — 아이디와 업체별 5회 실패 시 30분 잠금 (IP 헤더는 바꿀 수 있어 쓰지 않는다)
-    await assertLoginAllowed({ action: 'partner_login', valueKey: loginId });
-    /** 비밀번호가 틀린 업체 — 실패를 이 업체 버킷에도 적는다 */
+    // 비밀번호 대입 막기 — 아이디와 업체별 5회 실패 시 30분 잠금 (IP 헤더는 바꿀 수 있어 쓰지 않는다).
+    // 대조하기 전에 먼저 세고, 로그인에 성공하거나 비밀번호와 무관한 오류면 되돌린다.
+    const reserved: LoginLock[] = [];
+    const releaseReserved = () => releaseLoginAttempts(reserved.splice(0));
+    const reserve = async (lock: LoginLock): Promise<void> => {
+      try {
+        await reserveLoginAttempt(lock);
+      } catch (err) {
+        await releaseReserved();
+        throw err;
+      }
+      reserved.push(lock);
+    };
+    const reservedCompanies = new Set<string>();
+    const reserveCompany = async (id: string): Promise<void> => {
+      if (reservedCompanies.has(id)) return;
+      await reserve({ action: 'partner_login', extra: [partnerCompanyBucket(id)] });
+      reservedCompanies.add(id);
+    };
+
+    await reserve({ action: 'partner_login', valueKey: loginId });
+    /** 비밀번호가 틀린 업체 — 실패 로그에 남긴다 */
     let failedCompanyId = '';
     const failLogin = async (error: HttpsError): Promise<never> => {
       logger.warn('partner_login_failed', {
@@ -109,11 +142,6 @@ export const verifyPartnerLogin = onCall(
         companyId: failedCompanyId || null,
         reason: error.code,
       });
-      await recordPasswordFailure({
-        action: 'partner_login',
-        valueKey: loginId,
-        extra: failedCompanyId ? [partnerCompanyBucket(failedCompanyId)] : [],
-      }).catch((e) => console.warn('[verifyPartnerLogin] failure record skipped', e));
       throw error;
     };
 
@@ -142,24 +170,24 @@ export const verifyPartnerLogin = onCall(
     if (snap?.exists) {
       const company = snap.data() || {};
       if (company.isOperatorPrimary === false && company.parentCompanyId) {
+        await releaseReserved();
         throw new HttpsError(
           'failed-precondition',
           '하위 업체 ID는 로그인할 수 없습니다. 대표 업체 ID로 로그인하세요.'
         );
       }
       if (company.status === 'suspended') {
+        await releaseReserved();
         throw new HttpsError(
           'permission-denied',
           '해당 제휴업체 계정은 최고관리자에 의해 [정지] 처리되었습니다.'
         );
       }
-      await assertLoginAllowed({
-        action: 'partner_login',
-        extra: [partnerCompanyBucket(companyId)],
-      });
+      await reserveCompany(companyId);
       const expected = await resolveLoginPasswordForVerify(companyId);
       // 심사용 demo 도 저장된 비밀번호로만 들어온다 (예전 고정 1234·demo1234 허용은 제거)
       if (expected && expected === password) {
+        await releaseReserved();
         const customToken = await tryIssueCustomToken({
           uid: `partner_${companyId}`,
           companyId,
@@ -190,12 +218,13 @@ export const verifyPartnerLogin = onCall(
 
       const emp = await resolveEmployeeForVerify(cid, loginId);
       if (!emp) continue;
-      await assertLoginAllowed({ action: 'partner_login', extra: [partnerCompanyBucket(cid)] });
+      await reserveCompany(cid);
       if (emp.password !== password) {
         failedCompanyId = cid;
         return failLogin(new HttpsError('permission-denied', '보안 비밀번호가 일치하지 않습니다.'));
       }
 
+      await releaseReserved();
       const customToken = await tryIssueCustomToken({
         uid: employeeAuthUid(cid, emp.id),
         companyId: cid,
@@ -240,13 +269,13 @@ export async function assertCanManageEmployees(
   const pw = typeof masterPassword === 'string' ? masterPassword.trim() : '';
   if (pw) {
     const lock = { action: 'partner_login' as const, extra: [partnerCompanyBucket(companyId)] };
-    await assertLoginAllowed(lock);
+    await reserveLoginAttempt(lock);
     const expected = await resolveLoginPasswordForVerify(companyId);
-    if (expected && expected === pw) return;
+    if (expected && expected === pw) {
+      await releaseLoginAttempts([lock]);
+      return;
+    }
     logger.warn('partner_master_password_failed', { companyId });
-    await recordPasswordFailure(lock).catch((e) =>
-      console.warn('[assertCanManageEmployees] failure record skipped', e)
-    );
   }
 
   throw new HttpsError(

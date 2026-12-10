@@ -17,9 +17,11 @@ import { normalizeKoreanPhone } from '../utils/phone';
 import {
   assertPasswordAttemptAllowed,
   blockedReservationPins,
+  MAX_PIN_CANDIDATES,
   RateLimitedError,
-  recordPasswordFailure,
+  releasePasswordAttempt,
   reservationPinBucket,
+  reservePasswordAttempt,
   sendRateLimited,
 } from './passwordAttemptLimit';
 
@@ -138,35 +140,47 @@ export const lookupReservation = onRequest(
       }
 
       // 잠긴 예약은 비밀번호를 대조하지 않는다 (다른 조회값으로 돌려 맞히기 방지)
-      const lockedPins = await blockedReservationPins([...seen.keys()]);
-      const matched: [string, Record<string, unknown>][] = [];
-      const missed: string[] = [];
-      for (const [id, data] of seen) {
-        if (lockedPins.has(id)) continue;
-        const stored = await resolveReservationPassword(id, data);
-        if (reservationPasswordMatches(stored, password)) matched.push([id, data]);
-        else missed.push(id);
+      const candidates = [...seen.keys()].slice(0, MAX_PIN_CANDIDATES);
+      if (seen.size > candidates.length) {
+        logger.warn('lookupReservation_candidates_capped', { total: seen.size });
+      }
+      const lockedPins = await blockedReservationPins(candidates);
+      const open = candidates.filter((id) => !lockedPins.has(id));
+      if (candidates.length > 0 && open.length === 0) {
+        sendRateLimited(res, new RateLimitedError(Math.max(...lockedPins.values())));
+        return;
       }
 
-      // 후보가 있는데 비밀번호가 하나도 안 맞으면 실패로 집계 (존재 여부는 빈 배열로 유지)
-      if (seen.size > 0 && matched.length === 0) {
-        if (missed.length === 0) {
-          sendRateLimited(res, new RateLimitedError(Math.max(...lockedPins.values())));
-          return;
-        }
+      // 대조하기 전에 시도 1회를 먼저 센다 — 동시에 여러 번 보내도 5회를 넘겨 대조하지 못한다
+      const attempt = {
+        action: 'lookup' as const,
+        valueKey,
+        extra: open.map(reservationPinBucket),
+      };
+      if (open.length > 0) {
         try {
-          await recordPasswordFailure({
-            action: 'lookup',
-            valueKey,
-            extra: missed.map(reservationPinBucket),
-          });
+          await reservePasswordAttempt(attempt);
         } catch (limitErr) {
           if (limitErr instanceof RateLimitedError) {
             sendRateLimited(res, limitErr);
             return;
           }
-          logger.warn('lookupReservation_rate_record_failed', { err: limitErr });
+          throw limitErr;
         }
+      }
+
+      const matched: [string, Record<string, unknown>][] = [];
+      for (const id of open) {
+        const data = seen.get(id)!;
+        const stored = await resolveReservationPassword(id, data);
+        if (reservationPasswordMatches(stored, password)) matched.push([id, data]);
+      }
+
+      // 하나라도 맞으면 먼저 센 1회를 되돌린다. 하나도 안 맞으면 실패로 남는다 (존재 여부는 빈 배열로 유지)
+      if (matched.length > 0) {
+        await releasePasswordAttempt(attempt).catch((err) =>
+          logger.warn('lookupReservation_rate_release_failed', { err })
+        );
       }
 
       const reservations = await Promise.all(
