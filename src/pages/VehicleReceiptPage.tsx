@@ -405,8 +405,6 @@ export default function VehicleReceiptPage({ code }: VehicleReceiptPageProps) {
         handoffPlace?.name ||
         (typeof company?.pickupLocation === 'string' && company.pickupLocation.trim()) ||
         PICKUP_CONTACT_FALLBACK;
-    const pickupVideoUrl = itchaGuide ? itchaGuide.videoUrl : undefined;
-    const pickupVideoLabel = itchaGuide ? itchaGuide.videoLabel : undefined;
 
     const docNo =
       reservation.receiptCode ||
@@ -472,8 +470,6 @@ export default function VehicleReceiptPage({ code }: VehicleReceiptPageProps) {
       /** 고객센터: 업체명 + 번호 */
       companyCenterLabel: `${companyName} ${companyPhone}`,
       pickupLocation,
-      pickupVideoUrl,
-      pickupVideoLabel,
       handoffPlace,
       companyName,
       status: reservation.status,
@@ -593,8 +589,6 @@ export default function VehicleReceiptPage({ code }: VehicleReceiptPageProps) {
             <GridCell label="고객 연락처" value={view.customerPhone} />
             <PickupLocationRow
               value={view.pickupLocation}
-              videoUrl={view.pickupVideoUrl}
-              videoLabel={view.pickupVideoLabel}
               place={view.handoffPlace}
             />
             <div className="col-span-2 min-w-0">
