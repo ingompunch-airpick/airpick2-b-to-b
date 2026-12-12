@@ -307,6 +307,17 @@ export default function HqCommissionSettlementView({
             </div>
           </div>
 
+          {rows.some((row) => row.rate == null && row.onlineCount > 0) && (
+            <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[13px] font-bold text-rose-300">
+              수수료율을 안 넣은 업체가 있어요:{' '}
+              {rows
+                .filter((row) => row.rate == null && row.onlineCount > 0)
+                .map((row) => row.name)
+                .join(', ')}
+              . 이 업체의 온라인 결제 수수료는 0원으로 잡혀 있어요. 업체 관리에서 B2C 수수료율을 넣어 주세요.
+            </p>
+          )}
+
           {rows.length === 0 ? (
             <p className="text-[14px] text-zinc-500 font-bold py-8 text-center">
               이달 출고 완료된 에어픽(B2C) 예약이 없습니다.
@@ -445,7 +456,8 @@ export default function HqCommissionSettlementView({
 
 function rowSummary(row: MonthlyStatementRow): string {
   const parts: string[] = [];
-  if (row.onlineCount > 0) parts.push(`온라인 ${row.onlineCount}건 · ${rateLabelPercent(row.rate)}%`);
+  if (row.onlineCount > 0)
+    parts.push(`온라인 ${row.onlineCount}건 · ${row.rate == null ? '요율 미입력' : `${rateLabelPercent(row.rate)}%`}`);
   if (row.onsiteCount > 0) parts.push(`현장 ${row.onsiteCount}건`);
   if (row.otherChargeWon > 0) parts.push('이용료 등');
   if (row.adjustWon !== 0) parts.push('조정');

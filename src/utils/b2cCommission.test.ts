@@ -6,6 +6,7 @@ import {
   buildB2cCommissionRows,
   buildMonthlyStatementRows,
   buildStatementText,
+  commissionKindLabel,
   companyCommissionRate,
   computeCommission,
   filterB2cCommissionEligible,
@@ -13,6 +14,9 @@ import {
   settleStatement,
   statementSchedule,
 } from './b2cCommission';
+
+/** 테스트용 업체 요율 19.5% */
+const RATE = 0.195;
 
 /** KST 시각 → createdAt(ISO UTC). 예: kst('2026-12-31T23:59') */
 const kst = (local: string) => new Date(`${local}:00+09:00`).toISOString();
@@ -37,7 +41,7 @@ const paid = { payment: { status: 'paid' } } as Partial<Reservation>;
 
 test('현장 결제 = 건당 5,000원 (접수일과 무관)', () => {
   for (const at of ['2026-12-31T23:59', '2027-01-01T00:00', '2027-06-01T10:00']) {
-    const c = computeCommission(booking({ createdAt: kst(at) }));
+    const c = computeCommission(booking({ createdAt: kst(at) }), RATE);
     assert.equal(c.kind, 'flat');
     assert.equal(c.feeWon, 5000);
     assert.equal(c.partnerPayoutWon, 35000);
@@ -46,7 +50,7 @@ test('현장 결제 = 건당 5,000원 (접수일과 무관)', () => {
 
 test('온라인 결제 = 정가 × 19.5% (접수일과 무관)', () => {
   for (const at of ['2026-12-20T10:00', '2027-01-01T00:00']) {
-    const c = computeCommission(booking({ ...paid, createdAt: kst(at) }));
+    const c = computeCommission(booking({ ...paid, createdAt: kst(at) }), RATE);
     assert.equal(c.kind, 'rate');
     assert.equal(c.feeWon, 7800); // 40,000 × 19.5%
     assert.equal(c.partnerPayoutWon, 32200);
@@ -54,12 +58,12 @@ test('온라인 결제 = 정가 × 19.5% (접수일과 무관)', () => {
 });
 
 test('19.5%는 원 단위 버림', () => {
-  const c = computeCommission(booking({ ...paid, listPrice: 45555, totalPrice: 45555 }));
+  const c = computeCommission(booking({ ...paid, listPrice: 45555, totalPrice: 45555 }), RATE);
   assert.equal(c.feeWon, 8883); // 45,555 × 0.195 = 8,883.2
 });
 
 test('쿠폰 5,000원 · 현장 결제 건당 → 에어픽 받을 돈 0, 줄 돈 0', () => {
-  const c = computeCommission(booking({ signupCouponWon: 5000, totalPrice: 35000 }));
+  const c = computeCommission(booking({ signupCouponWon: 5000, totalPrice: 35000 }), RATE);
   assert.equal(c.feeWon, 5000);
   assert.equal(c.couponWon, 5000);
   assert.equal(c.netWon, 0);
@@ -70,7 +74,8 @@ test('쿠폰 5,000원 · 현장 결제 건당 → 에어픽 받을 돈 0, 줄 �
 
 test('쿠폰 5,000원 + 포인트 2,000원 · 현장 결제 → 에어픽이 업체에 2,000원', () => {
   const c = computeCommission(
-    booking({ signupCouponWon: 5000, pointSpentWon: 2000, totalPrice: 33000 })
+    booking({ signupCouponWon: 5000, pointSpentWon: 2000, totalPrice: 33000 }),
+    RATE
   );
   assert.equal(c.netWon, -2000);
   assert.equal(c.receivableWon, 0);
@@ -78,13 +83,13 @@ test('쿠폰 5,000원 + 포인트 2,000원 · 현장 결제 → 에어픽이 업
 });
 
 test('쿠폰 5,000원 · 온라인 결제 요율 → 7,800 − 5,000 = 2,800원', () => {
-  const c = computeCommission(booking({ ...paid, signupCouponWon: 5000, totalPrice: 35000 }));
+  const c = computeCommission(booking({ ...paid, signupCouponWon: 5000, totalPrice: 35000 }), RATE);
   assert.equal(c.feeWon, 7800);
   assert.equal(c.netWon, 2800);
 });
 
 test('업체 홈페이지 예약 = 수수료 0원', () => {
-  const c = computeCommission(booking({ createdBy: 'homepage', signupCouponWon: 5000 }));
+  const c = computeCommission(booking({ createdBy: 'homepage', signupCouponWon: 5000 }), RATE);
   assert.equal(c.feeWon, 0);
   assert.equal(c.netWon, 0);
   assert.equal(c.payableWon, 0);
@@ -96,16 +101,21 @@ test('업체 홈페이지 예약 = 수수료 0원', () => {
 });
 
 test('업체 직접 등록(b2b) 예약 = 수수료 0원', () => {
-  const c = computeCommission(booking({ createdBy: 'b2b' }));
+  const c = computeCommission(booking({ createdBy: 'b2b' }), RATE);
   assert.equal(c.feeWon, 0);
   assert.equal(c.netWon, 0);
 });
 
-test('업체 요율: 온라인 결제분에만, 저장된 15%는 기본 19.5%로', () => {
+test('업체 요율: 넣은 값 그대로 · 기본값 없음 · 안 넣으면 미입력', () => {
   const ten = { id: 'demo', commissionRate: 0.1 } as Company;
   const fifteen = { id: 'demo', commissionRate: 0.15 } as Company;
-  assert.equal(companyCommissionRate(fifteen), 0.195);
-  assert.equal(companyCommissionRate({ id: 'demo' } as Company), 0.195);
+  assert.equal(companyCommissionRate(fifteen), 0.15);
+  assert.equal(companyCommissionRate({ id: 'demo', commissionRate: 21 } as unknown as Company), 0.21);
+  assert.equal(companyCommissionRate({ id: 'demo' } as Company), null);
+  const missing = computeCommission(booking(paid), null);
+  assert.equal(missing.rate, null);
+  assert.equal(missing.feeWon, 0);
+  assert.equal(commissionKindLabel('rate', null), '요율 미입력');
   assert.equal(companyCommissionRate(ten), 0.1);
   assert.equal(computeCommission(booking(paid), companyCommissionRate(ten)).feeWon, 4000);
   // 현장 결제는 업체 요율과 관계없이 건당 5,000원
@@ -151,7 +161,8 @@ test('업체 행 · 월별(현장 결제): 건당 5,000원에 부가세 더해 �
 test('업체 행 · 반월(온라인 결제): 19.5%는 부가세 포함', () => {
   const rows = buildB2cCommissionRows(
     [booking({ id: 'c', arrivalDate: '2027-01-10', ...paid })],
-    { kind: 'half', monthPrefix: '2027-01', half: 1 }
+    { kind: 'half', monthPrefix: '2027-01', half: 1 },
+    [{ id: 'demo', name: '데모', commissionRate: RATE } as Company]
   );
   const r = rows[0];
   assert.equal(r.feeWon, 7800);
@@ -191,7 +202,7 @@ test('월 정산서 — 온라인은 지급, 현장은 5일 납부, 쿠폰·포�
       outDec({ id: 'c', pointSpentWon: 2000, totalPrice: 38000 }),
     ],
     '2026-12',
-    [{ id: 'demo', name: '데모' } as Company],
+    [{ id: 'demo', name: '데모', commissionRate: RATE } as Company],
     { demo: { otherChargeWon: 33000 } }
   );
   assert.equal(rows.length, 1);

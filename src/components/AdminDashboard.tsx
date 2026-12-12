@@ -165,8 +165,8 @@ export default function AdminDashboard({
   const [editBiz, setEditBiz] = useState({ number: '', address: '', email: '', mailOrderNumber: '' });
   const [bizReading, setBizReading] = useState(false);
   const [bizReadMsg, setBizReadMsg] = useState('');
-  /** B2C 수수료율 % 표시용 (19.5 = 19.5%). 저장 시 0~1로 변환 */
-  const [editCommissionPercent, setEditCommissionPercent] = useState('19.5');
+  /** B2C 수수료율 % 표시용 (19.5 = 19.5%). 저장 시 0~1로 변환. 기본값 없음 — 업체마다 넣는다 */
+  const [editCommissionPercent, setEditCommissionPercent] = useState('');
   const [editAlimtalk, setEditAlimtalk] = useState<CompanyAlimtalkEditForm>(
     EMPTY_ALIMTALK_EDIT_FORM
   );
@@ -412,9 +412,9 @@ export default function AdminDashboard({
       mailOrderNumber: company?.businessRegistration?.mailOrderNumber || '',
     });
     {
-      // 저장값 없거나 예전 기본값 15%면 19.5 (2026-11-30 대표 결정, b2cCommission.companyCommissionRate 와 같게)
+      // 기본값 없음 — 넣은 값 그대로, 안 넣었으면 빈칸 (2026-12-12 대표 결정)
       const rate = companyCommissionRate(company);
-      setEditCommissionPercent(rateLabelPercent(rate));
+      setEditCommissionPercent(rate == null ? '' : rateLabelPercent(rate));
     }
     setEditProfile(readPartnerProfileFromCompany(company));
     setEditAlimtalk(readAlimtalkEditForm(company?.alimtalk));
@@ -516,7 +516,14 @@ export default function AdminDashboard({
         }
       }
 
-      const commissionPct = Number(String(editCommissionPercent).trim().replace(/%/g, ''));
+      const commissionText = String(editCommissionPercent).trim().replace(/%/g, '');
+      if (!commissionText) {
+        setSaveEditError('B2C 수수료율을 넣어주세요. 업체마다 다르게 넣어요 (예: 19.5).');
+        savingEditRef.current = false;
+        setSavingEdit(false);
+        return;
+      }
+      const commissionPct = Number(commissionText);
       if (!Number.isFinite(commissionPct) || commissionPct < 0 || commissionPct > 100) {
         setSaveEditError('B2C 수수료율은 0~100 사이 숫자로 입력하세요.');
         savingEditRef.current = false;
@@ -1426,7 +1433,7 @@ export default function AdminDashboard({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className="text-[13px] text-zinc-400 block mb-1 font-bold">
-                            B2C 수수료율 (%) · 부가세 별도
+                            B2C 수수료율 (%) · 부가세 포함 · 필수
                           </label>
                           <input
                             type="text"
@@ -1437,7 +1444,7 @@ export default function AdminDashboard({
                             placeholder="19.5"
                           />
                           <p className="mt-1 text-[13px] text-zinc-500 font-semibold leading-relaxed">
-                            에어픽 앱 예약 중 온라인 결제 건에 적용 (부가세 포함, 입점 차수: 1차 19.5 · 2차 21 · 3차 23). 현장 결제는 건당 5,000원(부가세 별도). 홈·현장 예약은 0%.
+                            에어픽 앱 예약 중 온라인 결제 건에 적용. 넣은 숫자 그대로 계산해요 (부가세·결제 수수료는 에어픽 부담). 현장 결제는 건당 5,000원(부가세 별도). 홈·현장 예약은 0%.
                           </p>
                         </div>
                         <div>

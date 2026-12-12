@@ -13,17 +13,11 @@ export const B2C_COMMISSION_START_YMD = '2026-11-01';
 /**
  * 수수료는 결제 방식으로 나눈다 (2026-12-01 대표 결정)
  * - 현장 결제 예약: 건당 5,000원 (부가세 별도)
- * - 온라인 결제 예약(에어픽 결제): 기준 정가 × 업체 요율 (부가세 포함, 1차 19.5%)
+ * - 온라인 결제 예약(에어픽 결제): 기준 정가 × 업체 요율 (부가세 포함)
+ * 업체 요율은 기본값 없이 업체마다 본사가 넣는다 (2026-12-12 대표 결정). 안 넣은 업체는 「요율 미입력」.
  */
 /** 현장 결제 건당 수수료 — 부가세 별도 */
 export const B2C_FLAT_FEE_WON = 5000;
-/** 기본 요율 — 19.5% (부가세 포함). 온라인 결제 예약에 적용 */
-export const B2C_COMMISSION_RATE = 0.195;
-/**
- * 예전 입력 칸 기본값(15%). 업체 정보를 저장하면 자동으로 들어갔던 값이라
- * 15%가 저장돼 있어도 기본 요율로 본다. (2026-11-30 대표 결정)
- */
-const LEGACY_DEFAULT_RATE = 0.15;
 
 export type CommissionKind = 'flat' | 'rate';
 
@@ -75,28 +69,26 @@ export function commissionAdjusted(r: Reservation): boolean {
   );
 }
 
-/** 0~1로 정규화. 19.5 입력 시 0.195. 범위 밖·NaN이면 기본 19.5% */
-export function resolveCommissionRate(raw?: number | null): number {
+/** 0~1로 정규화. 19.5 입력 시 0.195. 비었거나 범위 밖·NaN이면 null(요율 미입력) */
+export function resolveCommissionRate(raw?: number | null): number | null {
+  if (raw === undefined || raw === null || (raw as unknown) === '') return null;
   const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) return B2C_COMMISSION_RATE;
-  if (n === 0) return 0;
-  if (n > 0 && n <= 1) return n;
-  if (n > 1 && n <= 100) return n / 100;
-  return B2C_COMMISSION_RATE;
+  if (!Number.isFinite(n) || n < 0) return null;
+  if (n <= 1) return n;
+  if (n <= 100) return n / 100;
+  return null;
 }
 
-/** 업체 요율 — 저장값 없거나 예전 기본값 15%면 기본 19.5% */
-export function companyCommissionRate(company?: Company | null): number {
-  const raw = company?.commissionRate;
-  if (raw === undefined || raw === null || (raw as unknown) === '') return B2C_COMMISSION_RATE;
-  const rate = resolveCommissionRate(raw);
-  if (Math.abs(rate - LEGACY_DEFAULT_RATE) < 1e-9) return B2C_COMMISSION_RATE;
-  return rate;
+/** 업체 요율 — 본사가 넣은 값 그대로. 안 넣었으면 null(요율 미입력) */
+export function companyCommissionRate(company?: Company | null): number | null {
+  return resolveCommissionRate(company?.commissionRate);
 }
 
-export function rateLabelPercent(rate: number): string {
-  const pct = Math.round(resolveCommissionRate(rate) * 1000) / 10;
-  return String(pct);
+/** 19.5 처럼 % 숫자. 요율이 없으면 '미입력' */
+export function rateLabelPercent(rate: number | null): string {
+  const resolved = resolveCommissionRate(rate);
+  if (resolved == null) return '미입력';
+  return String(Math.round(resolved * 1000) / 10);
 }
 
 /** 예약 접수일 (KST). createdAt 이 없거나 깨졌으면 입고일 */
@@ -109,16 +101,15 @@ export function commissionKind(r: Reservation): CommissionKind {
   return isOnlinePaid(r) ? 'rate' : 'flat';
 }
 
-export function commissionKindLabel(kind: CommissionKind, rate: number): string {
-  return kind === 'flat'
-    ? `건당 ${B2C_FLAT_FEE_WON.toLocaleString()}원`
-    : `${rateLabelPercent(rate)}%`;
+export function commissionKindLabel(kind: CommissionKind, rate: number | null): string {
+  if (kind === 'flat') return `건당 ${B2C_FLAT_FEE_WON.toLocaleString()}원`;
+  return rate == null ? '요율 미입력' : `${rateLabelPercent(rate)}%`;
 }
 
 export type CommissionBreakdown = {
   kind: CommissionKind;
-  /** 적용 요율 (건당이면 참고용) */
-  rate: number;
+  /** 적용 요율 (건당이면 참고용). null = 업체 요율 미입력 → 온라인 결제 수수료 0원으로 둠 */
+  rate: number | null;
   /** 기준 정가(할증 포함) */
   baseWon: number;
   /** 수수료 — 건당 5,000원 또는 기준 정가 × 요율 */
@@ -137,11 +128,11 @@ export type CommissionBreakdown = {
 
 /**
  * 에어픽 B2C 예약 1건 수수료. 홈페이지·업체 직접 등록 예약은 0.
- * @param companyRate 업체 요율 — 온라인 결제 예약에만 적용
+ * @param companyRate 업체 요율 — 온라인 결제 예약에만 적용. null = 미입력(수수료 0원, 화면에 「요율 미입력」)
  */
 export function computeCommission(
   r: Reservation,
-  companyRate: number = B2C_COMMISSION_RATE
+  companyRate: number | null
 ): CommissionBreakdown {
   const kind = commissionKind(r);
   const rate = resolveCommissionRate(companyRate);
@@ -161,7 +152,7 @@ export function computeCommission(
     };
   }
   // 소수점 오차 없이: 요율을 만분율 정수로 바꿔 계산 (19.5% → 1950)
-  const rateBp = Math.round(rate * 10000);
+  const rateBp = Math.round((rate ?? 0) * 10000);
   const feeWon = kind === 'flat' ? B2C_FLAT_FEE_WON : Math.floor((baseWon * rateBp) / 10000);
   const couponWon = reservationSignupCouponWon(r);
   const pointWon = reservationPointWon(r);
@@ -191,8 +182,8 @@ export function companyIdAndName(r: Reservation): { id: string; name: string } {
   return { id, name };
 }
 
-function rateByCompanyId(companies: Company[] | undefined, companyId: string): number {
-  if (!companies?.length) return B2C_COMMISSION_RATE;
+function rateByCompanyId(companies: Company[] | undefined, companyId: string): number | null {
+  if (!companies?.length) return null;
   const want = companyId.trim().toLowerCase();
   const found = companies.find((c) => String(c.id || '').trim().toLowerCase() === want);
   return companyCommissionRate(found);
@@ -284,8 +275,8 @@ export type B2cCommissionTotals = {
 export type B2cCommissionCompanyRow = B2cCommissionTotals & {
   id: string;
   name: string;
-  /** 업체 요율 (온라인 결제 예약에 적용) */
-  rate: number;
+  /** 업체 요율 (온라인 결제 예약에 적용). null = 미입력 */
+  rate: number | null;
 };
 
 function emptyTotals(): B2cCommissionTotals {
@@ -566,7 +557,8 @@ export type StatementExtras = {
 export type MonthlyStatementRow = {
   id: string;
   name: string;
-  rate: number;
+  /** null = 업체 요율 미입력 */
+  rate: number | null;
   onlineCount: number;
   /** 온라인 결제 이용요금 합 (기준 정가, 할증 포함) */
   onlineListWon: number;
@@ -603,7 +595,7 @@ function filterMonthStatementBookings(reservations: Reservation[], monthPrefix: 
   return reservations.filter((r) => isCommissionBooking(r) && exitInPeriod(r, period));
 }
 
-function emptyStatementRow(id: string, name: string, rate: number): MonthlyStatementRow {
+function emptyStatementRow(id: string, name: string, rate: number | null): MonthlyStatementRow {
   return {
     id,
     name,
@@ -717,7 +709,7 @@ export function settleStatement(row: MonthlyStatementRow, duePaid: boolean): Sta
 }
 
 export function sumMonthlyStatements(rows: MonthlyStatementRow[]): MonthlyStatementRow {
-  const acc = emptyStatementRow('all', '전체', B2C_COMMISSION_RATE);
+  const acc = emptyStatementRow('all', '전체', null);
   for (const r of rows) {
     acc.onlineCount += r.onlineCount;
     acc.onlineListWon += r.onlineListWon;
