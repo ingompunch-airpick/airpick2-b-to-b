@@ -212,7 +212,7 @@ async function loadReservations(
   return [...rows].map(([id, data]) => toScoreReservation(id, data, resolve));
 }
 
-/** 재방문·신규 판단용 — 그달 전 12개월의 에어픽 예약 */
+/** 재방문·신규·이탈 판단용 — 그달 전 12개월의 예약 (에어픽·자체) */
 const HISTORY_MONTHS = 12;
 async function loadHistory(
   month: string,
@@ -225,9 +225,8 @@ async function loadHistory(
     addDaysYmd(`${month}-01`, -1),
     rows
   );
-  return [...rows]
-    .map(([id, data]) => toScoreReservation(id, data, resolve))
-    .filter((r) => r.airpick);
+  // 자체 예약도 넣는다 (에어픽 손님 이탈 측정). 재방문·신규는 compute 가 에어픽만 골라 본다
+  return [...rows].map(([id, data]) => toScoreReservation(id, data, resolve));
 }
 
 async function loadReviews(month: string, resolve: CompanyIndex['resolve']): Promise<ScoreReview[]> {
@@ -265,6 +264,9 @@ function summaryRow(s: CompanyScore) {
     missTotal: s.missTotal,
     volumeAmount: s.items.volume.amount,
     volumeRank: s.items.volume.rank,
+    leakMonth: s.items.leak.month,
+    leakYear: s.items.leak.year,
+    leakYearCustomers: s.items.leak.yearCustomers,
     points: {
       revisit: s.items.revisit.points,
       photo: s.items.photo.points,

@@ -10,6 +10,7 @@
  *    재방문: 그달 에어픽 입고 중, 전에 같은 업체를 에어픽으로 쓴 손님의 비율. 20%면 만점. 감점은 없다.
  *            에어픽 → 에어픽만 센다. 자체 예약으로 왔던 손님·자체 예약으로 다시 온 손님은 재방문이 아니다.
  *    자체 예약(에어픽 밖)은 앱 거래액 가산에만 들어간다. 다른 항목·최소 기준에는 넣지 않는다.
+ *    이탈(측정만, 점수 없음): 전에 이 업체를 에어픽으로 쓴(입고까지 간) 손님이 이 업체 자체 예약으로 온 것.
  *            2027-03 판정월부터 반영 — 그전에는 모두 만점(측정만 한다).
  *    신규 업체: 에어픽 첫 입고 달과 그다음 달(2개월)은 100점으로 본다. 출고 미처리·업체 취소 최소 기준은 그대로.
  * ③ 순위 — 에어픽 입고 5건 이상만. 1등 5 · 2등 3 · 3등 2 (80점 이상일 때만) · 그 밖 1 · 미달 0
@@ -131,6 +132,8 @@ export type CompanyScore = {
     cancel: { count: number; weighted: number; late: number; onsite: number; points: number; max: number };
     /** 앱 거래액 — 금액은 본사·그 업체만 본다. 다른 업체는 순위만 */
     volume: { amount: number; count: number; ownCount: number; rank: number | null; points: number };
+    /** 에어픽 손님 이탈 — 점수 없음. month: 그달 · year: 그달까지 12개월 · customers: 손님 수 */
+    leak: { month: number; monthCustomers: number; year: number; yearCustomers: number };
   };
   score: number;
   /** false면 그달은 최소 기준을 보지 않았다(첫 달) */
@@ -435,6 +438,7 @@ function scoreCompany(
       max: P.points.cancel,
     },
     volume: { amount, count: done.length, ownCount, rank: null, points: 0 },
+    leak: { month: 0, monthCustomers: 0, year: 0, yearCustomers: 0 },
   };
 
   // 에어픽 재방문 — 전에 이 업체를 에어픽으로 쓴(입고까지 간) 손님이 다시 에어픽으로 온 비율
@@ -454,6 +458,28 @@ function scoreCompany(
     );
     if (before) returning += 1;
   }
+  // 에어픽 손님 이탈 — 에어픽으로 입고까지 간 손님이 뒤에 이 업체 자체 예약으로 온 것 (측정만)
+  const firstAirpick = new Map<string, string>();
+  for (const v of visits) {
+    if (!isCheckedIn(v)) continue;
+    const at = `${v.departureYmd} ${v.departureHm}`;
+    const prev = firstAirpick.get(v.customerKey!);
+    if (!prev || at < prev) firstAirpick.set(v.customerKey!, at);
+  }
+  const leaks = [...history, ...rows].filter((r) => {
+    if (r.airpick || r.status === 'cancelled' || !r.customerKey || !r.departureYmd) return false;
+    if (r.departureYmd >= `${shiftMonth(month, 1)}-01`) return false;
+    const first = firstAirpick.get(r.customerKey);
+    return first != null && first < `${r.departureYmd} ${r.departureHm}`;
+  });
+  const leakMonth = leaks.filter((r) => r.departureYmd.startsWith(month));
+  items.leak = {
+    month: leakMonth.length,
+    monthCustomers: new Set(leakMonth.map((r) => r.customerKey)).size,
+    year: leaks.length,
+    yearCustomers: new Set(leaks.map((r) => r.customerKey)).size,
+  };
+
   const revisitApplied = month >= P.revisit.fromMonth;
   const revisitPoints =
     !revisitApplied || keyed.length < P.revisit.minIntakes

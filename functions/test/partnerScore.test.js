@@ -503,3 +503,28 @@ test('자체 예약은 앱 거래액에만 들어가고 다른 항목·건수에
   assert.equal(a.misses.length, 0);
   assert.deepEqual([a.items.volume.count, a.items.volume.ownCount], [10, 4]);
 });
+
+test('에어픽 손님 이탈: 에어픽으로 입고까지 간 손님이 뒤에 같은 업체 자체 예약으로 오면 센다 (점수 없음)', () => {
+  const k = (n) => `0101111000${n}`;
+  const history = [
+    oldVisit('a', { customerKey: k(1) }), // 6월 에어픽 → 12월 자체 = 이탈
+    oldVisit('a', { customerKey: k(2) }), // 6월 에어픽 → 9월 자체 = 이탈(12개월)
+    good('a', { airpick: false, customerKey: k(2), departureYmd: '2026-09-10', arrivalYmd: '2026-09-13' }),
+    good('a', { airpick: false, customerKey: k(3), departureYmd: '2026-05-10', arrivalYmd: '2026-05-13' }), // 자체가 먼저
+    oldVisit('a', { customerKey: k(3) }),
+    oldVisit('a', { customerKey: k(4), status: 'cancelled' }), // 취소만 한 손님
+    oldVisit('b', { customerKey: k(5) }), // 다른 업체 에어픽 손님
+  ];
+  const rows = [
+    ...many('a', 5),
+    good('a', { airpick: false, customerKey: k(1) }),
+    good('a', { airpick: false, customerKey: k(1), departureYmd: '2026-12-20', arrivalYmd: '2026-12-22' }),
+    good('a', { airpick: false, customerKey: k(4) }),
+    good('a', { airpick: false, customerKey: k(5) }),
+    good('a', { airpick: false, customerKey: k(2), status: 'cancelled' }),
+  ];
+  const a = pick(run(rows, [], ['a', 'b'], CONFIRM_AT, MONTH, history), 'a');
+  assert.deepEqual(a.items.leak, { month: 2, monthCustomers: 1, year: 3, yearCustomers: 2 });
+  const before = pick(run(rows.filter((r) => r.airpick), [], ['a', 'b'], CONFIRM_AT, MONTH, history), 'a');
+  assert.equal(a.score, before.score + (a.items.volume.points - before.items.volume.points));
+});

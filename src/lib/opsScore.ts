@@ -38,6 +38,8 @@ export type OpsCompanyScore = {
     cancel: { count: number; weighted?: number; late?: number; onsite?: number; points: number; max: number };
     /** 앱 거래액 — 금액은 그 업체·본사만, 다른 업체와는 순위만 비교 */
     volume: { amount: number; count: number; ownCount: number; rank: number | null; points: number };
+    /** 에어픽 손님 이탈(측정만) — 2026-12-12 전 기록에는 없다 */
+    leak?: { month: number; monthCustomers: number; year: number; yearCustomers: number };
   };
   score: number;
   /** false면 그달은 최소 기준을 보지 않았다(첫 달) */
@@ -78,6 +80,10 @@ export type OpsMonthRow = {
   missTotal: number;
   volumeAmount?: number;
   volumeRank?: number | null;
+  /** 에어픽 손님 이탈(측정만) — 그달 · 12개월 건수 · 12개월 손님 수 */
+  leakMonth?: number;
+  leakYear?: number;
+  leakYearCustomers?: number;
 };
 
 export type OpsMonthSummary = {

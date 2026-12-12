@@ -575,6 +575,16 @@ export default function OpsScoreView({
               ? ' · 첫 달이라 최소 기준 없음'
               : ` · 최소 기준 ${summary.strict ? '90' : '80'}%`}
           </p>
+          {summary.companies.some((row) => row.leakYear != null) && (
+            <p className="text-[12px] text-zinc-400 px-1">
+              에어픽 손님 이탈(에어픽으로 왔던 손님이 그 업체 자체 예약으로 온 것) · 12개월 합계{' '}
+              <span className="font-black text-rose-300">
+                {summary.companies.reduce((n, row) => n + (row.leakYear || 0), 0)}건 ·{' '}
+                {summary.companies.reduce((n, row) => n + (row.leakYearCustomers || 0), 0)}명
+              </span>
+              {' '}· 점수에는 안 들어가요
+            </p>
+          )}
           <div className="rounded-[22px] border border-neutral-800 bg-[#1C1C1E] divide-y divide-neutral-800 overflow-hidden">
             {summary.companies.map((row) => (
               <button
@@ -606,6 +616,11 @@ export default function OpsScoreView({
                     입고 {row.checkedIn}건 · 거래액 {manwon(row.volumeAmount || 0)}
                     {row.volumeRank ? `(${row.volumeRank}위)` : ''} · 깎인 예약 {row.missTotal}건 · 가중치 {row.weight}
                   </span>
+                  {row.leakYear != null && (
+                    <span className={cn('block text-[12px] font-bold', row.leakYear ? 'text-rose-300' : 'text-zinc-600')}>
+                      에어픽 손님 이탈 이달 {row.leakMonth ?? 0}건 · 12개월 {row.leakYear}건({row.leakYearCustomers ?? 0}명)
+                    </span>
+                  )}
                 </span>
                 <span className="shrink-0 text-[17px] font-black text-white">
                   {hasNoRecord(row) ? '—' : pts(row.score)}
