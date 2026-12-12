@@ -147,7 +147,7 @@ export function ScoreDetail({
           },
         ]
       : []),
-    { label: '입고 사진', detail: `${items.photo.ok}/${items.photo.total}건 4장 이상`, points: items.photo.points, max: items.photo.max },
+    { label: '입고 사진', detail: `${items.photo.ok}/${items.photo.total}건 2장 이상`, points: items.photo.points, max: items.photo.max },
     { label: '주차 위치', detail: `${items.parking.ok}/${items.parking.total}건 주차장 선택`, points: items.parking.points, max: items.parking.max },
     { label: '입고 처리 속도', detail: `${items.speed.ok}/${items.speed.total}건 맡기는 시각 3시간 안`, points: items.speed.points, max: items.speed.max },
     { label: '출고 처리', detail: `${items.checkout.ok}/${items.checkout.total}건 찾는 날 안`, points: items.checkout.points, max: items.checkout.max },
@@ -223,7 +223,7 @@ export function ScoreDetail({
         <ul className="mt-1 divide-y divide-neutral-800">
           <MinimumRow
             ok={ratioChecked && items.photo.total > 0 ? minimum.photo : null}
-            label="입고 사진 4장 이상"
+            label="입고 사진 2장 이상"
             value={`${pct(items.photo.ok, items.photo.total)} · 기준 ${ratioPct}% 이상`}
           />
           <MinimumRow
@@ -329,7 +329,7 @@ export function ScoreDetail({
         <summary className="cursor-pointer font-black text-zinc-300">점수는 이렇게 매겨요</summary>
         <ul className="mt-2 space-y-1 leading-relaxed list-disc pl-4">
           <li>에어픽으로 받은 예약만 봐요. 맡기는 날이 그달인 예약이 기준이에요.</li>
-          <li>입고 사진은 앞·뒤·양옆 4장 이상, 주차 위치는 입고 때 보관 주차장을 고른 것이에요.</li>
+          <li>입고 사진은 주차장에 세운 차와 차 키, 2장 이상(계기판·외관은 권장), 주차 위치는 입고 때 보관 주차장을 고른 것이에요.</li>
           <li>입고 처리 속도는 맡기는 시각부터 입고완료를 누를 때까지 3시간 안이면 통과예요. 손님이 늦게 오면 맡기는 시각을 고쳐 주세요.</li>
           <li>출고는 찾는 날 안에 출고완료를 누르면 통과, 다음 날 정오까지 안 누르면 미처리예요.</li>
           <li>후기는 1~3점 한 건마다 5점 빠져요. 후기 개수는 점수에 넣지 않아요.</li>

@@ -80,8 +80,8 @@ test('모두 잘 처리하면 100점 + 거래액 1위 5 = 105, 1등 가중치 5�
   assert.equal(a.misses.length, 0);
 });
 
-test('사진 3장·주차장 안 고름은 비율만큼 깎이고 부족한 예약 목록에 남는다', () => {
-  const rows = [...many('a', 8), good('a', { photoCount: 3 }), good('a', { hasParkingLot: false })];
+test('사진 1장·주차장 안 고름은 비율만큼 깎이고 부족한 예약 목록에 남는다', () => {
+  const rows = [...many('a', 8), good('a', { photoCount: 1 }), good('a', { hasParkingLot: false })];
   const a = pick(run(rows), 'a');
   assert.equal(a.items.photo.ok, 9);
   assert.equal(a.items.photo.total, 10);

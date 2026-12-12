@@ -14,7 +14,7 @@
  */
 
 export const SCORE_POLICY = {
-  photoMin: 4,
+  photoMin: 2, // 계약서 제6조②: 주차장에 세운 차 + 차 키
   speedHours: 3,
   minIntakesForRank: 5,
   topWeightMinScore: 80,
