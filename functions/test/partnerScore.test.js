@@ -80,8 +80,8 @@ test('모두 잘 처리하면 100점 + 거래액 1위 5 = 105, 1등 가중치 5�
   assert.equal(a.misses.length, 0);
 });
 
-test('사진 3장·주차장 안 고름은 비율만큼 깎이고 부족한 예약 목록에 남는다', () => {
-  const rows = [...many('a', 8), good('a', { photoCount: 3 }), good('a', { hasParkingLot: false })];
+test('사진 1장·주차장 안 고름은 비율만큼 깎이고 부족한 예약 목록에 남는다', () => {
+  const rows = [...many('a', 8), good('a', { photoCount: 1 }), good('a', { hasParkingLot: false })];
   const a = pick(run(rows), 'a');
   assert.equal(a.items.photo.ok, 9);
   assert.equal(a.items.photo.total, 10);
@@ -439,6 +439,15 @@ test('에어픽 재방문: 2027-03부터 반영 · 같은 업체를 에어픽으
   assert.equal(a.items.revisit.returning, 0);
   assert.equal(a.items.revisit.points, 0);
 
+  // 자체 예약으로 왔던 손님이 에어픽으로 온 것 · 에어픽 손님이 자체 예약으로 다시 온 것은 재방문이 아니다
+  const own = [oldVisit('a'), oldVisit('a', { customerKey: '01010000000', airpick: false }),
+    oldVisit('a', { customerKey: '01010000001', airpick: false })];
+  a = pick(run(rows, [], ['a'], at, '2027-03', own), 'a');
+  assert.equal(a.items.revisit.returning, 0);
+  const ownAgain = [...rows, good('a', mar({ customerKey: '01099999999', airpick: false }))];
+  a = pick(run(ownAgain, [], ['a'], at, '2027-03', [oldVisit('a', { customerKey: '01099999999' })]), 'a');
+  assert.deepEqual([a.items.revisit.returning, a.items.revisit.total], [0, 10]);
+
   // 2027-02까지는 측정만 하고 만점
   const feb = rows.map((r) => ({ ...r, departureYmd: '2027-02-10', arrivalYmd: '2027-02-13',
     checkInMs: kstMs('2027-02-10', '10:30'), checkOutMs: kstMs('2027-02-13', '18:00') }));
@@ -474,4 +483,23 @@ test('휴대전화로 같은 손님을 알아본다 (숫자만, 9자리 미만�
   assert.equal(toScoreReservation('k1', { phone: '010-1234-5678' }, same).customerKey, '01012345678');
   assert.equal(toScoreReservation('k2', { phone: '1234' }, same).customerKey, '');
   assert.equal(toScoreReservation('k3', {}, same).customerKey, '');
+});
+
+test('입고 사진은 2장부터 통과 · 1장·0장은 부족', () => {
+  const rows = [...many('a', 4), good('a', { photoCount: 2 }), good('a', { photoCount: 1 }), good('a', { photoCount: 0 })];
+  const a = pick(run(rows), 'a');
+  assert.deepEqual([a.items.photo.ok, a.items.photo.total], [5, 7]);
+  assert.deepEqual(
+    a.misses.filter((m) => m.kind === 'photo').map((m) => m.note).sort(),
+    ['사진 1장', '사진 없음']
+  );
+});
+
+test('자체 예약은 앱 거래액에만 들어가고 다른 항목·건수에는 안 들어간다', () => {
+  const own = { airpick: false, photoCount: 0, hasParkingLot: false, checkInMs: kstMs('2026-12-10', '20:00') };
+  const a = pick(run([...many('a', 6), ...many('a', 4, own)]), 'a');
+  assert.equal(a.airpickIntakes, 6);
+  assert.deepEqual([a.items.photo.total, a.items.parking.total, a.items.speed.total, a.items.checkout.total], [6, 6, 6, 6]);
+  assert.equal(a.misses.length, 0);
+  assert.deepEqual([a.items.volume.count, a.items.volume.ownCount], [10, 4]);
 });

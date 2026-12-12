@@ -140,14 +140,14 @@ export function ScoreDetail({
           {
             label: '에어픽 재방문',
             detail: revisit.applied
-              ? `${revisit.returning}/${revisit.total}건 다시 온 손님 (20%면 만점)`
-              : `${revisit.returning}/${revisit.total}건 다시 온 손님 · 2027년 3월부터 반영(지금은 만점)`,
+              ? `${revisit.returning}/${revisit.total}건 에어픽으로 다시 온 손님 (20%면 만점)`
+              : `${revisit.returning}/${revisit.total}건 에어픽으로 다시 온 손님 · 2027년 3월부터 반영(지금은 만점)`,
             points: revisit.points,
             max: revisit.max,
           },
         ]
       : []),
-    { label: '입고 사진', detail: `${items.photo.ok}/${items.photo.total}건 4장 이상`, points: items.photo.points, max: items.photo.max },
+    { label: '입고 사진', detail: `${items.photo.ok}/${items.photo.total}건 2장 이상`, points: items.photo.points, max: items.photo.max },
     { label: '주차 위치', detail: `${items.parking.ok}/${items.parking.total}건 주차장 선택`, points: items.parking.points, max: items.parking.max },
     { label: '입고 처리 속도', detail: `${items.speed.ok}/${items.speed.total}건 맡기는 시각 3시간 안`, points: items.speed.points, max: items.speed.max },
     { label: '출고 처리', detail: `${items.checkout.ok}/${items.checkout.total}건 찾는 날 안`, points: items.checkout.points, max: items.checkout.max },
@@ -223,7 +223,7 @@ export function ScoreDetail({
         <ul className="mt-1 divide-y divide-neutral-800">
           <MinimumRow
             ok={ratioChecked && items.photo.total > 0 ? minimum.photo : null}
-            label="입고 사진 4장 이상"
+            label="입고 사진 2장 이상"
             value={`${pct(items.photo.ok, items.photo.total)} · 기준 ${ratioPct}% 이상`}
           />
           <MinimumRow
@@ -328,13 +328,13 @@ export function ScoreDetail({
       <details className="rounded-[22px] border border-neutral-800 bg-neutral-900/40 px-4 py-3 text-[13px] text-zinc-400">
         <summary className="cursor-pointer font-black text-zinc-300">점수는 이렇게 매겨요</summary>
         <ul className="mt-2 space-y-1 leading-relaxed list-disc pl-4">
-          <li>에어픽으로 받은 예약만 봐요. 맡기는 날이 그달인 예약이 기준이에요.</li>
-          <li>입고 사진은 앞·뒤·양옆 4장 이상, 주차 위치는 입고 때 보관 주차장을 고른 것이에요.</li>
+          <li>에어픽으로 받은 예약만 봐요. 맡기는 날이 그달인 예약이 기준이에요. 직접 받은(자체) 예약은 앱 거래액 가산에만 들어가요.</li>
+          <li>입고 사진은 2장 이상, 주차 위치는 입고 때 보관 주차장을 고른 것이에요.</li>
           <li>입고 처리 속도는 맡기는 시각부터 입고완료를 누를 때까지 3시간 안이면 통과예요. 손님이 늦게 오면 맡기는 시각을 고쳐 주세요.</li>
           <li>출고는 찾는 날 안에 출고완료를 누르면 통과, 다음 날 정오까지 안 누르면 미처리예요.</li>
           <li>후기는 1~3점 한 건마다 5점 빠져요. 후기 개수는 점수에 넣지 않아요.</li>
           <li>배점은 에어픽 재방문 30 · 후기 20 · 입고 사진 15 · 주차 위치 10 · 입고 처리 속도 10 · 출고 처리 10 · 업체 사정 취소 5예요.</li>
-          <li>에어픽 재방문은 그달 에어픽 손님 중 전에 우리 업체를 에어픽으로 이용했던 손님 비율이에요. 20%면 만점이고, 깎이는 일은 없어요. 2027년 3월 판정분부터 반영해요.</li>
+          <li>에어픽 재방문은 그달 에어픽 손님 중 전에 우리 업체를 에어픽으로 이용했던 손님 비율이에요. 직접 받은 예약으로 왔거나 다시 온 손님은 세지 않아요. 20%면 만점이고, 깎이는 일은 없어요. 2027년 3월 판정분부터 반영해요.</li>
           <li>에어픽 첫 입고 달과 그다음 달은 신규 업체로 100점을 드려요. 출고 미처리·업체 사정 취소 기준은 신규도 똑같이 봐요.</li>
           <li>앱 거래액은 에어픽·직접 받은 예약 모두, 그달 입고까지 간 예약 금액을 더해요. 업체 중 1위 +5 · 2위 +4 · 3위 +3 · 그 밖 +2예요. 다른 업체 금액은 보이지 않아요.</li>
           <li>취소할 때 「업체 사정」을 고른 에어픽 예약만 업체 사정 취소로 세요. 맡기는 시각 24시간 안에 취소하면 2건으로 세고, 3시간 안(손님이 오는 중·도착 후)에 취소하면 그달 바로 기준 미달이에요. 「출국편 결항」 취소는 세지 않아요.</li>
