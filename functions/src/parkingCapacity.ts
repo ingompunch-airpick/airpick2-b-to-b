@@ -139,16 +139,28 @@ export async function enforceParkingCapacityOnCreate(
   const days = eachYmdInclusive(departureDate, rangeEnd);
   if (!days.length) return false;
 
+  // 겹칠 수 있는 예약만 읽는다: 출고일(arrivalDate)이 새 예약 입고일 이후인 것.
+  // (예전엔 departureDate <= rangeEnd 로 그 업체의 지난 예약 전체를 매번 읽어, 예약이 쌓일수록 읽기가 늘었음 — 2026-12-14)
+  // 출고일이 비어 있는 옛 문서는 입고일 하루만 차지하므로 따로 한 번 더 읽어 합친다.
   const ids = expandCompanyIds(companyId);
-  const snaps = await Promise.all(
-    ids.map((id) =>
-      db
-        .collection('reservations')
-        .where('companyId', '==', id)
-        .where('departureDate', '<=', rangeEnd)
-        .get()
+  const snaps = (
+    await Promise.all(
+      ids.map((id) =>
+        Promise.all([
+          db
+            .collection('reservations')
+            .where('companyId', '==', id)
+            .where('arrivalDate', '>=', departureDate)
+            .get(),
+          db
+            .collection('reservations')
+            .where('companyId', '==', id)
+            .where('arrivalDate', '==', '')
+            .get(),
+        ])
+      )
     )
-  );
+  ).flat();
 
   const byId = new Map<string, FirebaseFirestore.DocumentData>();
   for (const snap of snaps) {
