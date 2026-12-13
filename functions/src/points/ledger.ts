@@ -10,6 +10,12 @@ export const REVIEW_POINT_WON = 1000;
 /** 출고 완료 적립 — 금액과 관계없이 1건당 1,000P (대표 결정 2026-12-02, 이전 5%). */
 export const CHECKOUT_POINT_WON = 1000;
 
+/**
+ * 포인트 적립 종료 (대표 결정 2026-12-14). 출고·후기 적립을 더 하지 않는다.
+ * 남은 포인트는 상품권으로 지급하고 잔액을 0으로 정리한다. 사용·환원·회수 로직은 그대로 둔다.
+ */
+export const POINT_EARNING_ENDED = true;
+
 /** 출고 완료 적립액. 0원 예약(전액 포인트·무료)은 적립하지 않는다. */
 export function pointsEarnedWon(totalPrice: number): number {
   const total = Math.max(0, Math.floor(Number(totalPrice) || 0));
@@ -143,6 +149,7 @@ export async function settlePointSpendOnCreate(
 }
 
 async function earnOnCheckout(reservationId: string): Promise<void> {
+  if (POINT_EARNING_ENDED) return;
   const db = admin.firestore();
   const ref = db.doc(`reservations/${reservationId}`);
   await db.runTransaction(async (tx) => {
@@ -180,6 +187,7 @@ async function earnOnCheckout(reservationId: string): Promise<void> {
  * 적립한 포인트(원)를 돌려준다. 대상이 아니거나 이미 받았으면 0.
  */
 export async function earnOnReview(reservationId: string): Promise<number> {
+  if (POINT_EARNING_ENDED) return 0;
   const db = admin.firestore();
   const ref = db.doc(`reservations/${reservationId}`);
   return db.runTransaction(async (tx) => {
