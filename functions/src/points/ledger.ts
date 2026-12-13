@@ -4,17 +4,11 @@ import { staffCancelRefundRatio } from '../payments/refundPolicy';
 /** 사용 단위. 클라이언트 접수 화면과 같아야 한다. (대표 결정 2026-12-02, 이전 5,000) */
 export const POINT_STEP_WON = 1000;
 
-/** 후기 적립. 카카오 회원 예약 1건당 한 번 (대표 결정 2026-12-01). */
-export const REVIEW_POINT_WON = 1000;
-
-/** 출고 완료 적립 — 금액과 관계없이 1건당 1,000P (대표 결정 2026-12-02, 이전 5%). */
-export const CHECKOUT_POINT_WON = 1000;
-
-/** 출고 완료 적립액. 0원 예약(전액 포인트·무료)은 적립하지 않는다. */
-export function pointsEarnedWon(totalPrice: number): number {
-  const total = Math.max(0, Math.floor(Number(totalPrice) || 0));
-  return total > 0 ? CHECKOUT_POINT_WON : 0;
-}
+/*
+ * 포인트 적립 종료 (대표 결정 2026-12-14): 출고·후기 1,000P 적립과 그 되돌리기를 없앴다.
+ * 남은 포인트는 상품권으로 지급하고 잔액을 정리한다(이용약관 제11조).
+ * 사용(접수 시 차감)·취소 시 환원·복구 시 재차감·본사 지급/회수는 그대로 둔다.
+ */
 
 function kakaoUid(data: FirebaseFirestore.DocumentData): string | null {
   const uid = String(data.userId || '').trim();
@@ -142,108 +136,6 @@ export async function settlePointSpendOnCreate(
   });
 }
 
-async function earnOnCheckout(reservationId: string): Promise<void> {
-  const db = admin.firestore();
-  const ref = db.doc(`reservations/${reservationId}`);
-  await db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const data = snap.data();
-    if (!data || String(data.status || '') !== 'completed_out') return;
-    if (typeof data.pointsEarnedWon === 'number') return;
-    if (!isAirpickB2cBooking(data)) return;
-
-    const uid = await verifiedKakaoUid(tx, data);
-    const earned = uid ? pointsEarnedWon(Number(data.totalPrice) || 0) : 0;
-    if (!uid || earned < 1) return;
-
-    const accRef = accountRef(uid);
-    const accSnap = await tx.get(accRef);
-    if (isDeletedAccount(accSnap)) return;
-    const balance = Math.floor(Number(accSnap.data()?.balance) || 0);
-    const nextBalance = balance + earned;
-    const now = new Date().toISOString();
-    tx.set(accRef, { uid, balance: nextBalance, updatedAt: now }, { merge: true });
-    tx.set(accRef.collection('entries').doc(), {
-      type: 'earn',
-      won: earned,
-      reservationId,
-      balanceAfter: nextBalance,
-      at: now,
-    });
-    tx.update(ref, { pointsEarnedWon: earned });
-  });
-}
-
-/**
- * 후기 적립 — 카카오 회원이 예약한 건에만, 예약 1건당 한 번.
- * 적립 기록 문서 id 를 review_{예약id} 로 고정해 두 번 쌓이지 않게 한다.
- * 적립한 포인트(원)를 돌려준다. 대상이 아니거나 이미 받았으면 0.
- */
-export async function earnOnReview(reservationId: string): Promise<number> {
-  const db = admin.firestore();
-  const ref = db.doc(`reservations/${reservationId}`);
-  return db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const data = snap.data();
-    if (!data || !isAirpickB2cBooking(data)) return 0;
-    const uid = await verifiedKakaoUid(tx, data);
-    if (!uid) return 0;
-
-    const accRef = accountRef(uid);
-    const entryRef = accRef.collection('entries').doc(`review_${reservationId}`);
-    const [accSnap, entrySnap] = await Promise.all([tx.get(accRef), tx.get(entryRef)]);
-    if (entrySnap.exists || isDeletedAccount(accSnap)) return 0;
-
-    const balance = Math.floor(Number(accSnap.data()?.balance) || 0);
-    const nextBalance = balance + REVIEW_POINT_WON;
-    const now = new Date().toISOString();
-    tx.set(accRef, { uid, balance: nextBalance, updatedAt: now }, { merge: true });
-    tx.set(entryRef, {
-      type: 'review',
-      won: REVIEW_POINT_WON,
-      reservationId,
-      balanceAfter: nextBalance,
-      at: now,
-    });
-    tx.update(ref, { reviewPointsWon: REVIEW_POINT_WON });
-    return REVIEW_POINT_WON;
-  });
-}
-
-async function reverseEarn(reservationId: string): Promise<void> {
-  const db = admin.firestore();
-  const ref = db.doc(`reservations/${reservationId}`);
-  await db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const data = snap.data();
-    if (!data || String(data.status || '') === 'completed_out') return;
-    if (typeof data.pointsEarnedWon !== 'number') return;
-
-    const earned = Math.floor(data.pointsEarnedWon);
-    const uid = kakaoUid(data);
-    if (uid && earned > 0) {
-      const accRef = accountRef(uid);
-      const accSnap = await tx.get(accRef);
-      if (isDeletedAccount(accSnap)) {
-        tx.update(ref, { pointsEarnedWon: admin.firestore.FieldValue.delete() });
-        return;
-      }
-      const balance = Math.floor(Number(accSnap.data()?.balance) || 0);
-      const nextBalance = balance - earned;
-      const now = new Date().toISOString();
-      tx.set(accRef, { uid, balance: nextBalance, updatedAt: now }, { merge: true });
-      tx.set(accRef.collection('entries').doc(), {
-        type: 'reverse',
-        won: -earned,
-        reservationId,
-        balanceAfter: nextBalance,
-        at: now,
-      });
-    }
-    tx.update(ref, { pointsEarnedWon: admin.firestore.FieldValue.delete() });
-  });
-}
-
 async function refundSpend(reservationId: string): Promise<void> {
   const db = admin.firestore();
   const ref = db.doc(`reservations/${reservationId}`);
@@ -333,17 +225,12 @@ async function reapplySpendOnRestore(reservationId: string): Promise<void> {
   });
 }
 
-/** 출고 완료에 적립하고, 되돌리면 빼고, 취소하면 사용한 포인트를 되돌리고, 복구하면 다시 뺀다. */
+/** 취소하면 사용한 포인트를 되돌리고, 복구하면 다시 뺀다. (출고 적립은 2026-12-14 종료) */
 export async function syncPointsOnReservationUpdate(
   reservationId: string,
   before: FirebaseFirestore.DocumentData,
   after: FirebaseFirestore.DocumentData
 ): Promise<void> {
-  const wasOut = String(before.status || '') === 'completed_out';
-  const isOut = String(after.status || '') === 'completed_out';
-  if (!wasOut && isOut) await earnOnCheckout(reservationId);
-  if (wasOut && !isOut) await reverseEarn(reservationId);
-
   const becameCancelled = String(before.status || '') !== 'cancelled' && String(after.status || '') === 'cancelled';
   if (becameCancelled) await refundSpend(reservationId);
 
