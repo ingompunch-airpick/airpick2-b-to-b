@@ -23,6 +23,8 @@ const NOTE_MAX = 500;
 /** 단순 오류는 이만큼 쌓여야 보낸다. 화면 사망·직원 제보는 한 건이어도 보낸다. */
 const ERROR_SEND_THRESHOLD = 3;
 const SEND_LIMIT = 40;
+/** 같은 오류는 메일을 보낸 뒤 이 시간 동안 다시 보내지 않는다(그 사이 횟수는 쌓였다가 다음 메일에 실린다). */
+const RESEND_COOLDOWN_MS = 60 * 60 * 1000;
 
 function scrub(text: string): string {
   return text
@@ -134,7 +136,7 @@ export const reportClientError = onCall(
 );
 
 /**
- * 서버 작업 오류를 남긴다. 같은 작업·같은 오류는 한 문서로 묶고, 다음 평일 09시 메일에 실린다.
+ * 서버 작업 오류를 남긴다. 같은 작업·같은 오류는 한 문서로 묶고, 5분 안에 오는 오류 메일에 실린다.
  * message는 전화번호·이메일처럼 보이는 값을 지운 뒤 저장한다.
  */
 export async function recordServerError(
@@ -187,9 +189,16 @@ type OpenReport = {
   pendingCount: number;
   firstAt?: string;
   lastAt?: string;
+  sentAt?: string;
 };
 
-function shouldSend(report: OpenReport): boolean {
+function inCooldown(report: OpenReport, nowMs: number): boolean {
+  const sent = report.sentAt ? Date.parse(report.sentAt) : NaN;
+  return Number.isFinite(sent) && nowMs - sent < RESEND_COOLDOWN_MS;
+}
+
+function shouldSend(report: OpenReport, nowMs: number): boolean {
+  if (inCooldown(report, nowMs)) return false;
   if (report.app === SERVER_APP) return true;
   if (report.kind === 'crash' || report.kind === 'report') return true;
   return report.pendingCount >= ERROR_SEND_THRESHOLD;
@@ -240,7 +249,7 @@ function mailBody(due: OpenReport[]): string {
     return lines.join('\n');
   });
   return [
-    '직원 앱, 손님 앱, 업체 홈, 서버 작업에서 아래 오류가 모였습니다.',
+    '직원 앱, 손님 앱, 업체 홈, 서버 작업에서 아래 오류가 생겼습니다. (5분마다 확인, 같은 오류는 1시간에 한 번만 알림)',
     '고칠 것이 있으면 이 메일 내용을 Claude 프로젝트에 그대로 보내 주시면 됩니다.',
     '',
     ...blocks,
@@ -273,11 +282,13 @@ export async function dispatchErrorReports(): Promise<{ open: number; sent: numb
       pendingCount: Number(d.pendingCount || 0),
       firstAt: d.firstAt ? String(d.firstAt) : undefined,
       lastAt: d.lastAt ? String(d.lastAt) : undefined,
+      sentAt: d.sentAt ? String(d.sentAt) : undefined,
     };
   });
 
+  const nowMs = Date.now();
   const due = open
-    .filter(shouldSend)
+    .filter((r) => shouldSend(r, nowMs))
     .sort((a, b) => b.pendingCount - a.pendingCount)
     .slice(0, SEND_LIMIT);
   if (!due.length) return { open: open.length, sent: 0, reason: 'nothing_due' };
