@@ -1,7 +1,7 @@
 /**
  * 인천공항 도착편 → 예정 시각·터미널 조회 (홈페이지 /h/ 출고시각 자동 채움용).
  * - 당일: StatusOfPassengerFlightsOdp (실시간)
- * - D+1~D+6: StatusOfPassengerFlightsDSOdp (주간)
+ * - D+1~D+6: StatusOfPassengerFlightsDeOdp (상세 조회, D-3~D+6) — 출발편(icnFlight.ts)과 같은 서비스
  */
 import { defineSecret } from 'firebase-functions/params';
 import { onRequest } from 'firebase-functions/v2/https';
@@ -15,8 +15,9 @@ import { formatHhmm, normalizeFlightId } from '../flightDelay/flightId';
 
 const dataGoKrKey = defineSecret('DATA_GO_KR_SERVICE_KEY');
 
+// 예전 주소 StatusOfPassengerFlightsDSOdp 는 403 으로 막혀 D+1~ 조회가 전부 실패했다 (2026-12-13 확인)
 const WEEKLY_ARRIVAL_URL =
-  'https://apis.data.go.kr/B551177/StatusOfPassengerFlightsDSOdp/getPassengerArrivalsDSOdp';
+  'https://apis.data.go.kr/B551177/StatusOfPassengerFlightsDeOdp/getPassengerArrivalsDeOdp';
 
 type WeeklyItem = {
   airline?: string;
@@ -39,7 +40,7 @@ type CacheEntry = {
 };
 
 const lookupCache = new Map<string, CacheEntry>();
-let weeklyCache: { at: number; items: WeeklyItem[] } | null = null;
+const weeklyCache = new Map<string, { at: number; items: WeeklyItem[] }>();
 
 export type ArrivalLookupResult = {
   flightId: string;
@@ -123,16 +124,24 @@ function asArray<T>(items: T | T[] | undefined): T[] {
   return Array.isArray(items) ? items : [items];
 }
 
-async function fetchWeeklyArrivals(key: string): Promise<WeeklyItem[]> {
+async function fetchWeeklyArrivals(key: string, date: string, flightId: string): Promise<WeeklyItem[]> {
   const now = Date.now();
-  if (weeklyCache && now - weeklyCache.at < 180_000) return weeklyCache.items;
+  const cacheKey = `${date}:${flightId}`;
+  const cached = weeklyCache.get(cacheKey);
+  if (cached && now - cached.at < 180_000) return cached.items;
 
+  // 출발편(icnFlight.ts)과 같은 방식: 날짜·편명으로 좁혀서 조회
   const u = new URL(WEEKLY_ARRIVAL_URL);
-  // 키가 이미 인코딩된 경우가 있어 URLSearchParams 대신 수동 조합
-  const qs = new URLSearchParams({ type: 'json' });
-  const url = /%[0-9A-Fa-f]{2}/.test(key)
-    ? `${u.origin}${u.pathname}?serviceKey=${key}&${qs.toString()}`
-    : `${u.origin}${u.pathname}?${new URLSearchParams({ serviceKey: key, type: 'json' }).toString()}`;
+  u.searchParams.set('serviceKey', key);
+  u.searchParams.set('type', 'json');
+  u.searchParams.set('pageNo', '1');
+  u.searchParams.set('numOfRows', '20');
+  u.searchParams.set('searchday', date);
+  u.searchParams.set('from_time', '0000');
+  u.searchParams.set('to_time', '2400');
+  u.searchParams.set('lang', 'K');
+  u.searchParams.set('flight_id', flightId);
+  const url = u.toString();
 
   const res = await fetch(url);
   if (!res.ok) throw new Error(`weekly_upstream_${res.status}`);
@@ -155,7 +164,7 @@ async function fetchWeeklyArrivals(key: string): Promise<WeeklyItem[]> {
     list = asArray(bodyItems as WeeklyItem | WeeklyItem[] | undefined);
   }
 
-  weeklyCache = { at: now, items: list };
+  weeklyCache.set(cacheKey, { at: now, items: list });
   return list;
 }
 
@@ -202,7 +211,8 @@ async function lookupArrival(
     };
   }
 
-  const weekly = await fetchWeeklyArrivals(key);
+  // 편명은 손님이 넣은 그대로(KE094 등) 보낸다 — 숫자 앞 0을 지우면 공항 데이터와 안 맞을 수 있다. 결과 비교는 pickWeeklyMatch 가 맞춘다
+  const weekly = await fetchWeeklyArrivals(key, date, flightId.toUpperCase().replace(/[^A-Z0-9]/g, ''));
   const item = pickWeeklyMatch(weekly, flightId, date);
   if (!item) return null;
   const sched = parseWeeklySchedule(item.scheduleDateTime);
@@ -279,7 +289,7 @@ export const getIcnArrival = onRequest(
           error: 'not_found',
           flightId,
           date,
-          message: '해당 날짜에 도착편이 없습니다. 편명·날짜를 확인해 주세요.',
+          message: '공항 시각을 자동으로 불러오지 못했어요. 출고 시각을 직접 입력해 주세요.',
         });
         return;
       }
@@ -296,17 +306,22 @@ export const getIcnArrival = onRequest(
           error: 'not_found',
           flightId,
           date,
-          message: '해당 날짜에 도착편이 없습니다. 편명·날짜를 확인해 주세요.',
+          message: '공항 시각을 자동으로 불러오지 못했어요. 출고 시각을 직접 입력해 주세요.',
         });
         return;
       }
       res.set('Cache-Control', 'public, max-age=60');
       res.json(payload);
     } catch (err) {
-      logger.error('getIcnArrival_failed', { flightId, date, err });
+      logger.error('getIcnArrival_failed', {
+        flightId,
+        date,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      // 화면에 그대로 보이는 문구라 내부 코드(weekly_upstream_403 등) 대신 안내 문장을 보낸다. 이유는 위 로그에 남는다
       res.status(502).json({
         error: 'upstream',
-        message: err instanceof Error ? err.message : 'arrival_lookup_failed',
+        message: '공항 시각을 자동으로 불러오지 못했어요. 출고 시각을 직접 입력해 주세요.',
       });
     }
   }
