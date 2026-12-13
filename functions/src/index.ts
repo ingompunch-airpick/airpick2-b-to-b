@@ -34,7 +34,6 @@ import { adminDeleteCompany } from './admin/deleteCompany';
 import { adminRenameCompany } from './admin/renameCompany';
 import { verifyPartnerLogin } from './admin/verifyPartnerLogin';
 import { upsertCompanyEmployees } from './admin/upsertCompanyEmployees';
-import { getHqMonthLedger } from './admin/getHqMonthLedger';
 import { freezePastHqMonths } from './hqMonthSnapshot';
 import { applyAlimtalkRuntimeEnv } from './alimtalk/params';
 import { processRemindBatch } from './alimtalk/processRemindBatch';
@@ -49,12 +48,7 @@ import { lookupReservation } from './api/lookupReservation';
 import { cancelReservation } from './api/cancelReservation';
 import { submitReview } from './api/submitReview';
 import { listAdminReviews, moderateReview } from './api/moderateReview';
-import { getIcnShuttle } from './api/icnShuttle';
-import { getIcnFlight, getIcnFlightSearch } from './api/icnFlight';
 import { getIcnArrival } from './api/icnArrival';
-import { getIcnAirportLive } from './api/icnAirportLive';
-import { getDriveEta } from './api/driveEta';
-import { claimGuestReservations } from './members/claimGuestReservations';
 export { deleteMyAccount } from './members/deleteMyAccount';
 export { adjustMemberPoints } from './points/adjust';
 export { recordVisit, recordPartnerVisit } from './visits/recordVisit';
@@ -72,7 +66,6 @@ export {
   adminRenameCompany,
   verifyPartnerLogin,
   upsertCompanyEmployees,
-  getHqMonthLedger,
   getReceipt,
   getAffiliateStats,
   affiliateLogin,
@@ -81,13 +74,7 @@ export {
   submitReview,
   listAdminReviews,
   moderateReview,
-  getIcnShuttle,
-  getIcnFlight,
-  getIcnFlightSearch,
   getIcnArrival,
-  getIcnAirportLive,
-  getDriveEta,
-  claimGuestReservations,
   submitPartnerApplication,
   submitPartnerStandard,
 };
