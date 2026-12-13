@@ -4,7 +4,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { AppView, Company, CompanyInfo, PartnerCompany } from '../types';
 import { formatPartnerDisplayName } from '../utils/companyDisplay';
 import {
-  mergePartnersFromFirestore,
+  mergePartnersWithOptions,
   readPartnersFromStorage,
   resolveBlockedDatesForCompany,
   sanitizePartnersForStorage,
@@ -415,7 +415,10 @@ export function useCompanies({
 
         setPartners((prev) => {
           const storedPartners = readPartnersFromStorage((key) => localStorage.getItem(key));
-          const mergedList = mergePartnersFromFirestore(data, prev, storedPartners);
+          // 본사(전체 목록)일 때만 서버에 없는 옛 기록을 지운다. 파트너는 자기 업체만 받으므로 건드리지 않음
+          const mergedList = mergePartnersWithOptions(data, [prev, storedPartners], {
+            pruneMissing: !scopedRootId,
+          });
           writePartnersToStorage(mergedList);
           return sanitizePartnersForStorage(mergedList);
         });
