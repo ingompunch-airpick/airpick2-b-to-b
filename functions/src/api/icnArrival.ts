@@ -211,9 +211,17 @@ async function lookupArrival(
     };
   }
 
-  // 편명은 손님이 넣은 그대로(KE094 등) 보낸다 — 숫자 앞 0을 지우면 공항 데이터와 안 맞을 수 있다. 결과 비교는 pickWeeklyMatch 가 맞춘다
-  const weekly = await fetchWeeklyArrivals(key, date, flightId.toUpperCase().replace(/[^A-Z0-9]/g, ''));
-  const item = pickWeeklyMatch(weekly, flightId, date);
+  // 들어온 편명은 앞의 0이 지워져 있다(KE082 → KE82). 공항 데이터는 KE082 처럼 세 자리로 적으므로
+  // 세 자리로 채워 먼저 조회하고, 없을 때만 지워진 모양으로 한 번 더 조회한다
+  const plain = flightId.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const m = plain.match(/^([A-Z0-9]{2}?[A-Z]?)(\d{1,4})$/);
+  const padded = m ? `${m[1]}${m[2].padStart(3, '0')}` : plain;
+  let weekly = await fetchWeeklyArrivals(key, date, padded);
+  let item = pickWeeklyMatch(weekly, flightId, date);
+  if (!item && padded !== plain) {
+    weekly = await fetchWeeklyArrivals(key, date, plain);
+    item = pickWeeklyMatch(weekly, flightId, date);
+  }
   if (!item) return null;
   const sched = parseWeeklySchedule(item.scheduleDateTime);
   const est = parseWeeklySchedule(item.estimatedDateTime);
