@@ -318,9 +318,10 @@ export const getIcnArrival = onRequest(
         date,
         reason: err instanceof Error ? err.message : String(err),
       });
+      // 화면에 그대로 보이는 문구라 내부 코드(weekly_upstream_403 등) 대신 안내 문장을 보낸다. 이유는 위 로그에 남는다
       res.status(502).json({
         error: 'upstream',
-        message: err instanceof Error ? err.message : 'arrival_lookup_failed',
+        message: '공항 시각을 지금 불러오지 못했어요. 출고 시각을 직접 입력해 주세요.',
       });
     }
   }
