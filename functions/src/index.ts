@@ -204,10 +204,14 @@ export const checkInsuranceExpiryDaily = onSchedule(
   }
 );
 
-/** 평일 09:00 KST — 보낼 오류 보고가 있을 때만 본사에 메일을 보낸다. */
+/**
+ * 5분마다(주말 포함) — 보낼 오류 보고가 있을 때만 본사에 메일을 보낸다.
+ * 같은 오류는 1시간에 한 번만 다시 보낸다(errorReports.ts RESEND_COOLDOWN_MS).
+ * 이름은 예전(평일 09시 하루 한 번) 그대로 둔다 — 바꾸면 함수를 지우고 새로 만들어야 한다.
+ */
 export const dispatchErrorReportsDaily = onSchedule(
   {
-    schedule: '0 9 * * 1-5',
+    schedule: '*/5 * * * *',
     timeZone: 'Asia/Seoul',
     region: 'us-central1',
     memory: '256MiB',
