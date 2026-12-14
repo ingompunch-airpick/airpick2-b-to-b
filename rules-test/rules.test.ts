@@ -192,6 +192,25 @@ test('밋앤그릿 요금을 넣은 업체 설정 저장이 허용된다', async
   await assertFails(save(staff('alpha'), { status: 'active' }));
 });
 
+test('기사는 업체 요금·영업·마감을 못 바꾸고, 대표·직원 관리자는 바꾼다', async () => {
+  const set = (ctx: RulesTestContext, data: Record<string, unknown>) =>
+    ctx.firestore().doc('companies/alpha').update(data);
+  const adminEmployee = env.authenticatedContext('emp_alpha_e_admin', {
+    partnerCompanyId: 'alpha',
+    partnerRole: 'admin',
+    employeeId: 'e_admin',
+  });
+  const oldToken = env.authenticatedContext('partner_alpha_old', { partnerCompanyId: 'alpha' });
+  await assertFails(set(employee('alpha', 'e_old'), { isOpen: false }));
+  await assertFails(set(employee('alpha', 'e_old'), { base_price: 1000 }));
+  await assertFails(set(employee('alpha', 'e_old'), { blockedDates: ['2026-12-31'] }));
+  await assertSucceeds(set(adminEmployee, { isOpen: false }));
+  await assertSucceeds(set(staff('alpha'), { base_price: 30000 }));
+  await assertSucceeds(set(hq(), { blockedDates: ['2026-12-31'] }));
+  // 역할 기록이 없는 예전 로그인은 지금처럼 통과
+  await assertSucceeds(set(oldToken, { isOpen: true }));
+});
+
 test('잠금 기록은 클라이언트에서 읽거나 쓸 수 없다', async () => {
   const path = 'passwordAttemptLimits/reservation_pin_abc';
   for (const ctx of [hq(), staff('alpha'), guest(), nobody()]) {
