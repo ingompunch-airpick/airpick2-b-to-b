@@ -50,6 +50,7 @@ import { submitReview } from './api/submitReview';
 import { listAdminReviews, moderateReview } from './api/moderateReview';
 import { getIcnArrival } from './api/icnArrival';
 export { deleteMyAccount } from './members/deleteMyAccount';
+export { getMyGrade } from './members/grade';
 export { adjustMemberPoints } from './points/adjust';
 export { recordVisit, recordPartnerVisit } from './visits/recordVisit';
 import { dispatchErrorReports, reportClientError } from './ops/errorReports';
