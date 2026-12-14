@@ -493,7 +493,7 @@ export interface Reservation {
   /** 알림톡 보낸 기록 (서버만 씀) — 본사 화면에서 확인 */
   alimtalkSent?: Partial<Record<AlimtalkEvent, AlimtalkSentRecord>>;
   /** 에어픽 온라인 결제 (서버만 씀) — awaiting(결제 대기, 서버 PAYMENT_HOLD_MINUTES) · paid · refunded · partial_refunded · expired */
-  payment?: { status?: string; amount?: number; paidAt?: string };
+  payment?: { status?: string; amount?: number; paidAt?: string; paymentId?: string };
   /** 온라인 결제 환불 기록 */
   paymentRefund?: { won?: number; ratio?: number; source?: string; at?: string };
   paymentAmount?: number;
