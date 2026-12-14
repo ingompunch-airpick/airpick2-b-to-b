@@ -77,11 +77,24 @@ test('편도·김포·지난 날짜는 안내를 붙인다', () => {
 });
 
 test('형식이 틀린 구간·JSON 아님은 버린다', () => {
-  assert.deepEqual(parseItineraryResponse('not json'), { isItinerary: false, legs: [] });
+  assert.deepEqual(parseItineraryResponse('not json'), { isItinerary: false, legs: [], passengerName: '', phone: '' });
   const { legs } = parseItineraryResponse(JSON.stringify({ legs: [
     leg({ flightNumber: '???', fromAirport: 'ICN', toAirport: 'NRT', departDate: '2027-01-03', departTime: '09:30' }),
     leg({ flightNumber: 'KE701', fromAirport: '인천', toAirport: 'NRT', departDate: '2027-01-03', departTime: '09:30' }),
     leg({ flightNumber: 'KE701', fromAirport: 'ICN', toAirport: 'NRT', departDate: '2027-02-30', departTime: '09:30' }),
   ] }));
   assert.equal(legs.length, 0);
+});
+
+test('탑승객 이름·휴대폰: 있으면 정리해서, 대표번호·이상한 값은 버린다', () => {
+  const { parseItineraryResponse, cleanPassengerName, cleanMobilePhone } = require('../lib/documents/itineraryParse.js');
+  const r = parseItineraryResponse(JSON.stringify({ isItinerary: true, legs: [], passengerName: 'HONG/GILDONG MR', phone: '+82 10-1234-5678' }));
+  assert.equal(r.passengerName, 'HONG GILDONG MR');
+  assert.equal(r.phone, '01012345678');
+  assert.equal(cleanMobilePhone('1588-2001'), '');
+  assert.equal(cleanMobilePhone('02-2656-2001'), '');
+  assert.equal(cleanPassengerName('M1234567'), '');
+  assert.equal(cleanPassengerName('김에어'), '김에어');
+  const empty = parseItineraryResponse('not json');
+  assert.equal(empty.passengerName, '');
 });

@@ -22,10 +22,12 @@ const TOTAL_DAILY = 500;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
 const PROMPT = `이 자료는 손님이 올린 항공권(e-티켓), 여행사 일정표, 예약 확인 화면 캡처, 또는 카톡으로 받은 일정표 글자일 수 있다.
-항공편 구간만 모두 찾아 JSON 으로 적어라.
+항공편 구간을 모두 찾아 JSON 으로 적어라. 손님 예약 칸을 채우는 데만 쓴다.
 
 규칙:
-- 사람 이름, 예약번호, 여권번호, 연락처, 금액은 절대 적지 않는다.
+- 예약번호, 여권번호, 금액, 생년월일은 절대 적지 않는다.
+- passengerName: 탑승객이 여럿이면 첫 번째 한 명의 이름만, 적힌 그대로(영문이면 영문, "HONG/GILDONG"이면 "HONG GILDONG"). 없으면 빈 글자.
+- phone: 손님 본인 휴대폰(010으로 시작)이 보일 때만 숫자로. 여행사·항공사 대표번호, 고객센터 번호는 적지 않는다. 없으면 빈 글자.
 - 구간마다: 항공사 코드(IATA 2글자), 항공사 이름(적힌 그대로), 편명(예: KE701), 출발 공항 코드(3글자), 도착 공항 코드(3글자),
   출발 날짜·시간, 도착 날짜·시간, 출발·도착 터미널(적혀 있을 때만, "1" 또는 "2").
 - 날짜는 YYYY-MM-DD, 시간은 24시간 HH:MM. 모두 그 공항의 현지 시간으로, 적힌 그대로.
@@ -41,6 +43,8 @@ const SCHEMA = {
   type: 'OBJECT',
   properties: {
     isItinerary: { type: 'BOOLEAN' },
+    passengerName: { type: 'STRING' },
+    phone: { type: 'STRING' },
     legs: {
       type: 'ARRAY',
       items: {
@@ -183,14 +187,21 @@ export const readItinerary = onCall(
     if (!parsed.isItinerary || !parsed.legs.length) {
       return { ok: false, message: '항공편을 찾지 못했어요. 항공편이 보이게 다시 찍거나 직접 넣어 주세요.' };
     }
-    // 내용은 남기지 않고 결과 개수만 기록
+    // 내용(이름·번호 포함)은 남기지 않고 결과 개수만 기록
     logger.info('readItinerary', {
       legs: parsed.legs.length,
       outbound: !!pick.outbound,
       inbound: !!pick.inbound,
       kind: pastedText ? 'text' : isPdf ? 'pdf' : 'image',
       retried,
+      name: !!parsed.passengerName,
+      phone: !!parsed.phone,
     });
-    return { ok: !!pick.outbound || !!pick.inbound, ...pick };
+    return {
+      ok: !!pick.outbound || !!pick.inbound,
+      ...pick,
+      passengerName: parsed.passengerName,
+      phone: parsed.phone,
+    };
   }
 );

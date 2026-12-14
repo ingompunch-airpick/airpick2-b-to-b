@@ -79,12 +79,33 @@ export function normalizeFlightNumber(raw: unknown, airlineCode = ''): string {
 }
 
 /** AI 응답(JSON 문자열) → 검사한 구간 목록. 형식이 틀린 구간은 버린다. */
-export function parseItineraryResponse(text: string): { isItinerary: boolean; legs: ItineraryLeg[] } {
+/** 탑승객 이름 — 적힌 그대로(영문이면 영문), 글자·공백·마침표·하이픈만, 40자까지. 이상하면 빈 값 */
+export function cleanPassengerName(v: unknown): string {
+  const s = clean(v).replace(/\s+/g, ' ').replace(/\s*\/\s*/g, ' ').trim();
+  if (!s || s.length > 40) return '';
+  if (!/^[\p{L} .'-]+$/u.test(s)) return '';
+  return s;
+}
+
+/** 손님 휴대폰 — 010으로 시작하는 11자리만. 여행사·항공사 대표번호 등은 버린다 */
+export function cleanMobilePhone(v: unknown): string {
+  let d = clean(v).replace(/[^0-9+]/g, '');
+  if (d.startsWith('+82')) d = '0' + d.slice(3);
+  d = d.replace(/\D/g, '');
+  return /^010\d{8}$/.test(d) ? d : '';
+}
+
+export function parseItineraryResponse(text: string): {
+  isItinerary: boolean;
+  legs: ItineraryLeg[];
+  passengerName: string;
+  phone: string;
+} {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
-    return { isItinerary: false, legs: [] };
+    return { isItinerary: false, legs: [], passengerName: '', phone: '' };
   }
   const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const list = Array.isArray(obj.legs) ? obj.legs : [];
@@ -115,7 +136,12 @@ export function parseItineraryResponse(text: string): { isItinerary: boolean; le
       arriveTerminal: normalizeTerminal(r.arriveTerminal),
     });
   }
-  return { isItinerary: obj.isItinerary === true || legs.length > 0, legs };
+  return {
+    isItinerary: obj.isItinerary === true || legs.length > 0,
+    legs,
+    passengerName: cleanPassengerName(obj.passengerName),
+    phone: cleanMobilePhone(obj.phone),
+  };
 }
 
 /**
