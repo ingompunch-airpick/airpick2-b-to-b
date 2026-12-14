@@ -38,6 +38,8 @@ import { formatPhoneDisplay, formatPhoneInput, normalizePhoneDigits } from '../u
 import MetaField from './MetaField';
 import { resolveReceiptHandoffType } from '../utils/handoffPlaces';
 import PaymentPicker from './PaymentPicker';
+import TimePickerModal from './TimePickerModal';
+import { asianaRenamedHint } from '../utils/icnAirlineHints';
 import { alimtalkEntries, alimtalkTimeLabel } from '../utils/alimtalkStatus';
 import { resolveOperatorBrandLabel } from '../utils/operatorBrandLabel';
 function cn(...classes: (string | boolean | undefined | null)[]) {
@@ -386,6 +388,9 @@ export default function EditModal({
     onSave(updateData);
   };
 
+  // 시간은 현장 접수와 같은 선택 창으로 고른다 (숫자 직접 입력 대신, 12/14)
+  const [timePickerFor, setTimePickerFor] = useState<'departure' | 'arrival' | null>(null);
+
   return (
     <div className="fixed inset-0 z-[145] flex items-center justify-center p-0 sm:p-4">
       <motion.div 
@@ -574,13 +579,13 @@ export default function EditModal({
                   onChange={(e) => setDriverEditDepartureDate(e.target.value)}
                   className="w-full bg-[#2C2C2E] border border-neutral-700/80 rounded-xl px-2.5 h-[42px] text-[13px] text-white font-bold outline-none focus:border-amber-500 text-center"
                 />
-                <input
-                  type="text"
-                  value={driverEditDepartureTime}
-                  onChange={(e) => setDriverEditDepartureTime(e.target.value)}
-                  placeholder="08:30"
+                <button
+                  type="button"
+                  onClick={() => setTimePickerFor('departure')}
                   className="w-full bg-[#2C2C2E] border border-neutral-700/80 rounded-xl px-2.5 h-[42px] text-[13px] text-white font-bold outline-none focus:border-amber-500 text-center font-mono"
-                />
+                >
+                  {driverEditDepartureTime || '시간 선택'}
+                </button>
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -592,13 +597,13 @@ export default function EditModal({
                   onChange={(e) => setDriverEditArrivalDate(e.target.value)}
                   className="w-full bg-[#2C2C2E] border border-neutral-700/80 rounded-xl px-2.5 h-[42px] text-[13px] text-white font-bold outline-none focus:border-amber-500 text-center"
                 />
-                <input
-                  type="text"
-                  value={driverEditArrivalTime}
-                  onChange={(e) => setDriverEditArrivalTime(e.target.value)}
-                  placeholder="21:15"
+                <button
+                  type="button"
+                  onClick={() => setTimePickerFor('arrival')}
                   className="w-full bg-[#2C2C2E] border border-neutral-700/80 rounded-xl px-2.5 h-[42px] text-[13px] text-white font-bold outline-none focus:border-amber-500 text-center font-mono"
-                />
+                >
+                  {driverEditArrivalTime || '시간 선택'}
+                </button>
               </div>
             </div>
             {stayLength ? (
@@ -773,6 +778,11 @@ export default function EditModal({
                   className="w-full bg-[#1C1C1E] border-b border-[#2C2C2E] py-1.5 text-[15px] text-white font-bold outline-none focus:border-[#FF9F0A] transition-colors font-mono"
                   placeholder="예: KE102"
                 />
+                {asianaRenamedHint(driverEditArrFlight, driverEditArrivalDate) ? (
+                  <p className="mt-1 text-[12px] font-bold leading-snug text-amber-300">
+                    {asianaRenamedHint(driverEditArrFlight, driverEditArrivalDate)}
+                  </p>
+                ) : null}
               </div>
             </div>
             {arrivalStatus ? (
@@ -963,6 +973,19 @@ export default function EditModal({
           </div>
         </div>
 
+      <TimePickerModal
+        isOpen={timePickerFor !== null}
+        onClose={() => setTimePickerFor(null)}
+        initialValue={
+          (timePickerFor === 'arrival' ? driverEditArrivalTime : driverEditDepartureTime) || '12:00'
+        }
+        onSelect={(t) => {
+          if (timePickerFor === 'arrival') setDriverEditArrivalTime(t);
+          else setDriverEditDepartureTime(t);
+          setTimePickerFor(null);
+        }}
+        title={timePickerFor === 'arrival' ? '출고 시각' : '입고 시각'}
+      />
       </motion.div>
     </div>
   );

@@ -167,13 +167,33 @@ const AIRLINE_EXTRA_IATA: Record<string, string[]> = {
   아시아나항공: ['KE'],
 };
 
+/** 아시아나가 대한항공으로 합쳐지는 날 — 이날 출발편부터 KE 편명 */
+export const ASIANA_MERGED_INTO_KE_FROM = '2026-12-17';
+
+/**
+ * 12월 17일 이후 여행인데 옛 아시아나 편명(OZ)이면 안내한다 (막지는 않음).
+ * travelDate: YYYY-MM-DD (그 편명의 출발·도착 날짜)
+ */
+export function asianaRenamedHint(flight: string, travelDate?: string): string | null {
+  const f = String(flight || '').trim().toUpperCase().replace(/\s+/g, '');
+  const day = String(travelDate || '').slice(0, 10);
+  if (!f.startsWith('OZ') || !day || day < ASIANA_MERGED_INTO_KE_FROM) return null;
+  return '12월 17일부터 아시아나 편은 대한항공 편명(KE)으로 바뀌었어요. 항공사 안내 문자에 온 KE 편명을 확인해 주세요.';
+}
+
 /**
  * 편명 확인 안내 (막지는 않음). 공동운항편은 다른 코드일 수 있어 안내만 한다.
  * 문제가 없으면 null.
  */
-export function flightNumberHint(airlineName: string, flight: string): string | null {
+export function flightNumberHint(
+  airlineName: string,
+  flight: string,
+  travelDate?: string
+): string | null {
   const f = String(flight || '').trim().toUpperCase().replace(/\s+/g, '');
   if (!f) return null;
+  const renamed = asianaRenamedHint(f, travelDate);
+  if (renamed) return renamed;
   if (!/^[A-Z0-9]{2}\d{1,4}[A-Z]?$/.test(f)) {
     return '편명은 영문 2글자 + 숫자예요. 예: KE701';
   }

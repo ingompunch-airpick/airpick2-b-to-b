@@ -26,3 +26,9 @@ test('아시아나 KE·OZ 둘 다, 파라타 1터미널·WE', () => {
   assert.equal(suggestedIcnTerminalForAirline('파라타항공', '2026-12-20'), 'T1');
   assert.equal(flightNumberHint('파라타항공', 'WE501'), null);
 });
+
+test('12월 17일 이후 옛 아시아나 편명(OZ)이면 KE로 바뀌었다고 안내', () => {
+  assert.match(flightNumberHint('아시아나항공', 'OZ102', '2026-12-20') || '', /KE/);
+  assert.equal(flightNumberHint('아시아나항공', 'OZ102', '2026-12-16'), null);
+  assert.equal(flightNumberHint('아시아나항공', 'KE5102', '2026-12-20'), null);
+});

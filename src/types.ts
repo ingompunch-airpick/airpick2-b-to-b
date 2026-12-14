@@ -648,6 +648,8 @@ export interface Reservation {
    * 홈페이지·에어픽 예약에서는 서버가 무시한다.
    */
   scheduleBlockOverride?: boolean;
+  /** 직원 현장 접수 때 마감·만차 확인창을 보고 받은 기록 (12/14) */
+  intakeOverride?: { reasons: string[]; by: string; at: string };
 }
 
 export type AppView = 
