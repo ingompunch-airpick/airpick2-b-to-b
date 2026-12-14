@@ -1,20 +1,9 @@
 import * as admin from 'firebase-admin';
-import { defineSecret } from 'firebase-functions/params';
 import { onRequest } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
-import { timingSafeEqual } from 'crypto';
 
 import { PLATFORM_ADMIN_EMAILS } from '../admin/constants';
 import { recomputeCompanyRating } from '../reviews/aggregate';
-
-const reviewAdminSecret = defineSecret('REVIEW_ADMIN_SECRET');
-
-function secretMatches(stored: string, provided: string): boolean {
-  const a = Buffer.from(stored.trim());
-  const b = Buffer.from(provided.trim());
-  if (a.length === 0 || a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
-}
 
 type ReqLike = {
   method?: string;
@@ -36,12 +25,12 @@ function readAuthHeader(req: ReqLike): string {
 }
 
 /**
- * 본사 인증: Firebase ID 토큰(권장) 또는 REVIEW_ADMIN_SECRET(레거시 B2C 관리 페이지).
+ * 본사 인증: 본사 계정 Firebase ID 토큰만 (옛 공유 비밀번호 방식은 2026-12-15 삭제).
  */
 async function assertReviewAdmin(
   req: ReqLike,
   res: ResLike
-): Promise<{ email: string; via: 'token' | 'secret' } | null> {
+): Promise<{ email: string; via: 'token' } | null> {
   const authHeader = readAuthHeader(req);
   const bearer = authHeader.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   if (bearer) {
@@ -62,12 +51,6 @@ async function assertReviewAdmin(
     }
   }
 
-  const body = (req.body ?? {}) as Record<string, unknown>;
-  const provided = String(body.secret ?? '').trim();
-  const expected = reviewAdminSecret.value();
-  if (secretMatches(expected, provided)) {
-    return { email: 'secret', via: 'secret' };
-  }
 
   res.status(403).json({ error: 'forbidden' });
   return null;
@@ -95,10 +78,10 @@ function mapReviewDoc(id: string, data: Record<string, unknown>) {
 
 /**
  * 본사만 — 후기 목록 (숨김 포함).
- * Authorization: Bearer <platform admin idToken> 또는 body.secret.
+ * Authorization: Bearer <platform admin idToken>.
  */
 export const listAdminReviews = onRequest(
-  { region: 'asia-northeast3', cors: true, secrets: [reviewAdminSecret] },
+  { region: 'asia-northeast3', cors: true },
   async (req, res) => {
     if (req.method === 'OPTIONS') {
       res.status(204).send('');
@@ -129,10 +112,10 @@ export const listAdminReviews = onRequest(
 
 /**
  * 본사만 — 후기 숨김 또는 삭제.
- * Authorization: Bearer <platform admin idToken> 또는 body.secret.
+ * Authorization: Bearer <platform admin idToken>.
  */
 export const moderateReview = onRequest(
-  { region: 'asia-northeast3', cors: true, secrets: [reviewAdminSecret] },
+  { region: 'asia-northeast3', cors: true },
   async (req, res) => {
     if (req.method === 'OPTIONS') {
       res.status(204).send('');
