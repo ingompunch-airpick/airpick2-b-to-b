@@ -14,7 +14,7 @@ import { deleteReservationSecrets } from './reservations/reservationSecrets';
 const BATCH_LIMIT = 200;
 
 /**
- * 예약 문서 + 하위 secrets. 사진은 출차 후 PHOTO 보관일(현재 14일)에 따로 지운다.
+ * 예약 문서 + 하위 secrets. 사진은 출차 후 PHOTO 보관일(현재 10일)에 따로 지운다.
  * 지우기 전에 그 손님의 출차 1회를 본사 재방문 기록에 남긴다.
  */
 async function deleteReservationDocument(

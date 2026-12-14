@@ -213,7 +213,7 @@ export default function PhotoSearchView({
   const [query, setQuery] = useState('');
   const [dateRange, setDateRange] = useState<DateRange>('30d');
   {
-    // 사진은 출차 14일 뒤 삭제되므로 '전체'도 최근 120일이면 충분
+    // 사진은 출차 10일 뒤 삭제되므로 '전체'도 최근 120일이면 충분
     const back = dateRange === '7d' ? 7 : dateRange === '30d' ? 30 : 120;
     const [pf, pt] = rangeAroundToday(getKSTDateOnlyString(), back, 1);
     useReservationRange(pf, pt);

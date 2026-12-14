@@ -71,7 +71,7 @@ export type ScoreReservation = {
   checkInMs: number | null;
   /** 출고완료 누른 시각 (ms). 모르면 null */
   checkOutMs: number | null;
-  /** 사진 장수. 출차 14일 뒤 지워졌는데 장수 기록이 없으면 null(모름 → 사진 비율에서 뺌) */
+  /** 사진 장수. 출차 10일 뒤 지워졌는데 장수 기록이 없으면 null(모름 → 사진 비율에서 뺌) */
   photoCount: number | null;
   hasParkingLot: boolean;
   cancelledBy: string;
