@@ -7,6 +7,7 @@
  *
  * 넣지 않은 칸:
  * - sheetsSyncKickAt: 시트 동기화가 막혔을 때 일부러 트리거를 다시 깨우는 칸이라 빼면 안 된다.
+ * - alimtalkFailCount: 알림톡이 실패하면 이 칸이 오르고, 그 재실행에서 한 번 다시 보낸다(재발송 1회). 빼면 재발송이 안 된다.
  * - updatedAt·updatedBy: 화면이 저장할 때 같이 바뀌는 칸. 이것만 바뀐 경우도 기존처럼 처리한다.
  * - payment·memberProvider·status·날짜 등: 실제 예약 내용.
  */
@@ -14,8 +15,7 @@ const SERVER_BOOKKEEPING_FIELDS = new Set<string>([
   'reservationPassword', // 지우기만 (비밀번호를 비밀 저장소로 옮긴 뒤)
   'receiptLinkCode',
   'acceptedAt',
-  'alimtalkSent',
-  'alimtalkFailCount',
+  'alimtalkSent', // 발송 예약(claimAt)·성공 기록. 실패 기록은 alimtalkFailCount 가 같이 바뀌어 아래에서 걸러진다
   'sheetsArchive',
   'sheetsSyncInProgress',
   'sheetsSyncPending',
