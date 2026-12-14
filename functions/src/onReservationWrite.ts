@@ -100,17 +100,22 @@ export const onReservationSync = onDocumentWritten(
 
     // 신규 생성 시 정책·한도 위반이면 즉시 취소하고 알림톡·시트는 이 턴에서 스킵
     if (!beforeData) {
-      const policyRejected = await enforceBookingPolicyOnCreate(reservationId, afterData);
-      if (policyRejected) return;
+      // 직원 현장 접수(createdBy b2b)는 직원이 화면에서 마감·만차 확인창을 보고 받은 것 — 서버가 지우지 않는다 (12/14).
+      // b2b 표시는 업체·본사 계정만 붙일 수 있다 (firestore.rules 손님 생성 조건).
+      const staffIntake = String(afterData.createdBy || '').trim() === 'b2b';
+      if (!staffIntake) {
+        const policyRejected = await enforceBookingPolicyOnCreate(reservationId, afterData);
+        if (policyRejected) return;
 
-      const parkingRejected = await enforceParkingCapacityOnCreate(reservationId, afterData);
-      if (parkingRejected) return;
+        const parkingRejected = await enforceParkingCapacityOnCreate(reservationId, afterData);
+        if (parkingRejected) return;
 
-      const rejected = await enforceHourlyCapacityOnCreate(reservationId, afterData);
-      if (rejected) return;
+        const rejected = await enforceHourlyCapacityOnCreate(reservationId, afterData);
+        if (rejected) return;
 
-      const dailyRejected = await enforceDailyIntakeOnCreate(reservationId, afterData);
-      if (dailyRejected) return;
+        const dailyRejected = await enforceDailyIntakeOnCreate(reservationId, afterData);
+        if (dailyRejected) return;
+      }
       // 손님 사이트·업체 홈페이지 접수는 통과 표시를 붙인다 — 화면이 이걸 보고 「완료」를 띄운다
       if (['airpick-b2c', 'homepage'].includes(String(afterData.createdBy || '').trim())) {
         try {

@@ -369,6 +369,8 @@ service cloud.firestore {
           )
           || (
             request.resource.data.status == 'pending'
+            // 손님은 손님 사이트·업체 홈페이지 예약만 만든다. 직원 접수(b2b) 표시는 업체·본사만 (12/14)
+            && request.resource.data.createdBy in ['airpick-b2c', 'homepage']
             // 포인트·회원 확인·접수 통과 표시는 서버만 쓴다 (꾸민 값으로 포인트가 생기지 않게)
             && !request.resource.data.keys().hasAny([
               'pointSpentWon', 'pointsEarnedWon', 'pointRefunded', 'pointSpendSettled',

@@ -913,8 +913,8 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
   };
   const departureTerminalHint = terminalHint(departureAirline, departureTerminal, depLocal.slice(0, 10));
   const arrivalTerminalHint = terminalHint(arrivalAirline, arrivalTerminal, arrLocal.slice(0, 10));
-  const departureFlightHint = flightNumberHint(departureAirline, departureFlight);
-  const arrivalFlightNumberHint = flightNumberHint(arrivalAirline, arrivalFlight);
+  const departureFlightHint = flightNumberHint(departureAirline, departureFlight, depLocal.slice(0, 10));
+  const arrivalFlightNumberHint = flightNumberHint(arrivalAirline, arrivalFlight, arrLocal.slice(0, 10));
   const inputClass =
     'w-full min-h-12 rounded-lg border border-stone-200 bg-white px-3.5 py-3 text-base text-stone-900 outline-none transition placeholder:text-stone-400 focus:border-stone-400';
 

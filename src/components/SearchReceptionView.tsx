@@ -382,30 +382,40 @@ export default function SearchReceptionView({
     const arrDateStr = intakeEndDate.substring(0, 10);
     const arrTimeStr = intakeEndDate.substring(11, 16);
 
+    // 현장 접수는 막지 않고 묻는다 (12/14 대표 결정: 누구나 확인 후 접수, 누가 받았는지 남김).
+    // 마감·당일 막기·몇 시간 전·만차는 온라인 예약용 설정이라, 직원이 보고 판단한다.
+    const overrideReasons: string[] = [];
+    const askOverride = (reason: string, message: string): boolean => {
+      const ok = window.confirm(`${message}\n\n그래도 현장 접수할까요? (누가 받았는지 기록이 남아요)`);
+      if (ok) overrideReasons.push(reason);
+      return ok;
+    };
+
     if (partnerObj && isParkingSideClosed(partnerObj, reservationParkingSide(isIndoor), depDateStr)) {
       const side = reservationParkingSide(isIndoor);
       const other = side === 'indoor' ? 'outdoor' : 'indoor';
       const otherClosed = isParkingSideClosed(partnerObj, other, depDateStr);
       const availability = companyParkingTypeAvailability(partnerObj);
       const otherOffered = other === 'indoor' ? availability.indoor : availability.outdoor;
-      alert(!otherOffered || otherClosed ? BOOKING_CLOSED_MESSAGE : parkingSideClosedLabel(side));
-      setIsSubmittingBooking(false);
-      return;
+      if (!askOverride('side_closed', !otherOffered || otherClosed ? BOOKING_CLOSED_MESSAGE : parkingSideClosedLabel(side))) {
+        setIsSubmittingBooking(false);
+        return;
+      }
     }
 
     if (partnerObj && partnerObj.isOpen === false) {
-      alert('전체 예약이 마감된 상태입니다. 앱 예약 마감 설정 또는 홈페이지 마감과 동일하게 적용됩니다.');
-      setIsSubmittingBooking(false);
-      return;
+      if (!askOverride('company_closed', '전체 예약이 마감된 상태입니다.')) {
+        setIsSubmittingBooking(false);
+        return;
+      }
     }
 
     const todayKst = getKSTDateOnlyString();
     if (partnerObj?.sameDayBookingBlocked === true && depDateStr === todayKst) {
-      alert(
-        `당일 입고 예약이 마감되어 있습니다.\n입고일 ${depDateStr}로는 현장 접수할 수 없습니다.`
-      );
-      setIsSubmittingBooking(false);
-      return;
+      if (!askOverride('same_day_blocked', `당일 입고 예약이 마감되어 있습니다. (입고일 ${depDateStr})`)) {
+        setIsSubmittingBooking(false);
+        return;
+      }
     }
     if (
       partnerObj?.sameDayBookingBlocked !== true &&
@@ -416,9 +426,10 @@ export default function SearchReceptionView({
       })
     ) {
       const lead = normalizeBookingLeadHours(partnerObj?.bookingLeadHours);
-      alert(`입고 ${lead}시간 전까지만 받습니다.`);
-      setIsSubmittingBooking(false);
-      return;
+      if (!askOverride('lead_closed', `입고 ${lead}시간 전까지만 받도록 설정돼 있습니다.`)) {
+        setIsSubmittingBooking(false);
+        return;
+      }
     }
 
     try {
@@ -438,9 +449,11 @@ export default function SearchReceptionView({
       );
       await assertDailyIntakeAvailable(partnerObj || partner, partner.id, depDateStr);
     } catch (capErr) {
-      alert(capErr instanceof Error ? capErr.message : '해당 일정 예약이 마감되었습니다.');
-      setIsSubmittingBooking(false);
-      return;
+      const message = capErr instanceof Error ? capErr.message : '해당 일정 예약이 마감되었습니다.';
+      if (!askOverride('capacity_full', `만차예요. ${message}`)) {
+        setIsSubmittingBooking(false);
+        return;
+      }
     }
 
     const scheduleHit = findScheduleBlock({
@@ -518,6 +531,15 @@ export default function SearchReceptionView({
           ? '본사 마스터(최고관리자)'
           : '업체 마스터',
       ...(scheduleBlockOverride ? { scheduleBlockOverride: true } : {}),
+      ...(overrideReasons.length
+        ? {
+            intakeOverride: {
+              reasons: overrideReasons,
+              by: isEmployee ? employeeName : isSuperAdmin ? '본사 마스터(최고관리자)' : '업체 마스터',
+              at: new Date().toISOString(),
+            },
+          }
+        : {}),
       paymentMethod: 'unpaid',
       receiptCode: randReceipt,
       receiptToken,
