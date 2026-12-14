@@ -6,6 +6,7 @@ import { reservationPasswordMatches } from '../reservations/publicReservation';
 import { portoneApiSecret } from '../payments/config';
 import { customerRefundRatio, refundReservationPayment } from '../payments/reservationPayment';
 import { resolveReservationPassword } from '../reservations/reservationSecrets';
+import { requestOwnsMemberReservation } from '../reservations/memberOwner';
 import {
   RateLimitedError,
   releasePasswordAttempt,
@@ -44,7 +45,7 @@ async function resolveCancelCutoffHours(companyId: unknown): Promise<number> {
 }
 
 /**
- * 고객 셀프 취소 — 서버에서 비밀번호·상태·취소 마감을 모두 검증하고 status: cancelled 로 변경.
+ * 고객 셀프 취소 — 서버에서 본인 확인(회원은 로그인, 비회원은 비밀번호)·상태·취소 마감을 모두 검증하고 status: cancelled 로 변경.
  * 클라이언트 화면만 막으면 API 직접 호출로 입고 완료된 차량까지 취소되므로 서버에서 다시 본다.
  */
 export const cancelReservation = onRequest(
@@ -67,11 +68,6 @@ export const cancelReservation = onRequest(
       res.status(400).json({ error: 'missing_id' });
       return;
     }
-    if (!/^\d{4}$/.test(password)) {
-      res.status(400).json({ error: 'invalid_password' });
-      return;
-    }
-
     try {
       const ref = admin.firestore().doc(`reservations/${id}`);
       const snap = await ref.get();
@@ -80,28 +76,37 @@ export const cancelReservation = onRequest(
         return;
       }
 
-      // 조회와 같은 예약 건별 버킷 — 조회에서 틀린 횟수와 합쳐 5회 실패 시 30분 잠금.
-      // 대조하기 전에 시도 1회를 먼저 세고, 맞으면 되돌린다 (동시 요청으로 5회를 넘기지 못하게)
-      const pinLock = { action: 'cancel' as const, extra: [reservationPinBucket(id)] };
-      try {
-        await reservePasswordAttempt(pinLock);
-      } catch (err) {
-        if (err instanceof RateLimitedError) {
-          sendRateLimited(res, err);
+      const data = snap.data() as Record<string, unknown>;
+
+      // 회원으로 접수한 예약은 로그인한 본인이면 비밀번호 없이 연다. 비회원 예약은 비밀번호로만.
+      const ownedByMember = await requestOwnsMemberReservation(req, data);
+      if (!ownedByMember) {
+        if (!/^\d{4}$/.test(password)) {
+          res.status(400).json({ error: 'invalid_password' });
           return;
         }
-        throw err;
-      }
+        // 조회와 같은 예약 건별 버킷 — 조회에서 틀린 횟수와 합쳐 5회 실패 시 30분 잠금.
+        // 대조하기 전에 시도 1회를 먼저 세고, 맞으면 되돌린다 (동시 요청으로 5회를 넘기지 못하게)
+        const pinLock = { action: 'cancel' as const, extra: [reservationPinBucket(id)] };
+        try {
+          await reservePasswordAttempt(pinLock);
+        } catch (err) {
+          if (err instanceof RateLimitedError) {
+            sendRateLimited(res, err);
+            return;
+          }
+          throw err;
+        }
 
-      const data = snap.data() as Record<string, unknown>;
-      const storedPassword = await resolveReservationPassword(id, data);
-      if (!reservationPasswordMatches(storedPassword, password)) {
-        res.status(403).json({ error: 'invalid_password' });
-        return;
+        const storedPassword = await resolveReservationPassword(id, data);
+        if (!reservationPasswordMatches(storedPassword, password)) {
+          res.status(403).json({ error: 'invalid_password' });
+          return;
+        }
+        await releasePasswordAttempt(pinLock).catch((err) =>
+          logger.warn('cancelReservation_rate_release_failed', { err })
+        );
       }
-      await releasePasswordAttempt(pinLock).catch((err) =>
-        logger.warn('cancelReservation_rate_release_failed', { err })
-      );
       const status = String(data.status ?? '');
       if (status === 'cancelled') {
         res.status(409).json({ error: 'already_cancelled' });
