@@ -30,6 +30,25 @@ test('알림톡 발송 표시만 붙은 재실행은 끝낸다 (중복 발송 �
   assert.equal(isServerBookkeepingOnlyChange(claimed, sent), true);
 });
 
+test('알림톡 실패 기록(실패 횟수 증가)은 끝내지 않는다 — 그 재실행에서 한 번 다시 보낸다', () => {
+  const failed = {
+    ...base,
+    alimtalkSent: { confirmed: { sentAt: 't', error: 'send failed', templateCode: 'T' } },
+    alimtalkFailCount: { confirmed: 1 },
+  };
+  assert.equal(isServerBookkeepingOnlyChange(base, failed), false);
+  const { resolveAlimtalkEvents } = require('../lib/alimtalk/sendReservationAlimtalk.js');
+  const pending = { id: 'r1', status: 'pending', phone: '01000000000', companyId: 'demo' };
+  const pendingFailed = {
+    ...pending,
+    alimtalkSent: { reserve: { error: 'send failed', templateCode: 'T' } },
+    alimtalkFailCount: { reserve: 1 },
+  };
+  // 끝내지 않으니 실제 재발송 판단까지 간다
+  assert.equal(isServerBookkeepingOnlyChange(pending, pendingFailed), false);
+  assert.deepEqual(resolveAlimtalkEvents(pending, pendingFailed), ['reserve']);
+});
+
 test('접수 통과·접수증 코드·가격 검사·회원 잠금 표시만 붙으면 끝낸다', () => {
   assert.equal(isServerBookkeepingOnlyChange(base, { ...base, acceptedAt: 'x' }), true);
   assert.equal(isServerBookkeepingOnlyChange(base, { ...base, receiptLinkCode: 'abc123' }), true);
