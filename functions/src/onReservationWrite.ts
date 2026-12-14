@@ -34,6 +34,25 @@ import {
 } from './reservations/reservationSecrets';
 import { syncCapacityAggregate } from './capacityAggregate';
 import { syncParkingOccupancy } from './parkingOccupancy';
+import { isServerBookkeepingOnlyChange } from './reservations/bookkeepingOnly';
+import { recordServerError } from './ops/errorReports';
+
+/** 단계 하나가 실패해도 다음 단계는 계속 — 실패는 로그와 오류 메일(5분 묶음)에 남긴다 */
+async function reportStepFailure(
+  step: string,
+  reservationId: string,
+  err: unknown,
+  companyId?: unknown
+): Promise<void> {
+  const message = err instanceof Error ? err.message : String(err);
+  console.error(`[${step}] failed`, { reservationId, err: message });
+  try {
+    const cid = typeof companyId === 'string' ? companyId : '';
+    await recordServerError(`reservation-${step}`, message, cid ? [cid] : []);
+  } catch {
+    // 오류 기록 실패는 무시 (예약 처리에 영향 없게)
+  }
+}
 
 function applyRuntimeEnv(): void {
   applyAlimtalkRuntimeEnv();
@@ -72,16 +91,15 @@ export const onReservationSync = onDocumentWritten(
     if (isPasswordStripOnlyChange(beforeData, afterData)) return;
     if (isReceiptLinkStampOnlyChange(beforeData, afterData)) return;
     if (isAcceptedStampOnlyChange(beforeData, afterData)) return;
+    // 트리거·알림톡·시트·항공편 작업이 붙인 기록용 칸만 바뀌었으면 다시 돌 일이 없다 (12/15)
+    if (isServerBookkeepingOnlyChange(beforeData, afterData)) return;
 
     // 손님 화면이 예약 목록 대신 읽는 시간당 집계 — 삭제·자동취소도 반영되도록 먼저 갱신
     try {
       await syncCapacityAggregate(beforeData, afterData);
       await syncParkingOccupancy(beforeData, afterData);
     } catch (err) {
-      console.error('[capacityAggregate] sync failed', {
-        reservationId,
-        err: err instanceof Error ? err.message : String(err),
-      });
+      await reportStepFailure('capacityAggregate', reservationId, err, (afterData ?? beforeData)?.companyId);
     }
 
     if (!afterData) return;
@@ -121,10 +139,7 @@ export const onReservationSync = onDocumentWritten(
         try {
           afterData = await stampAccepted(reservationId, afterData);
         } catch (err) {
-          console.error('[acceptStamp] failed', {
-            reservationId,
-            err: err instanceof Error ? err.message : String(err),
-          });
+          await reportStepFailure('acceptStamp', reservationId, err, afterData.companyId);
         }
       }
       // 손님 접수증 링크는 비밀 코드로만 열린다 — 코드 없는 예약엔 붙인다
@@ -266,16 +281,21 @@ export const onReservationSync = onDocumentWritten(
       }
     }
 
-    // 알림톡 우선 — 시트 잠금/지연에 카톡이 묶이지 않게
-    if (justPaid) {
-      await processReservationAlimtalk(reservationId, undefined, afterData, buildNhnConfigFromEnv());
-    } else if (!isAwaitingPayment(afterData)) {
-      await processReservationAlimtalk(
-        reservationId,
-        beforeData,
-        afterData,
-        buildNhnConfigFromEnv()
-      );
+    // 알림톡 우선 — 시트 잠금/지연에 카톡이 묶이지 않게.
+    // 알림톡이 실패해도 시트는 계속 쓴다 (예전엔 여기서 멈추면 시트도 빠졌다).
+    try {
+      if (justPaid) {
+        await processReservationAlimtalk(reservationId, undefined, afterData, buildNhnConfigFromEnv());
+      } else if (!isAwaitingPayment(afterData)) {
+        await processReservationAlimtalk(
+          reservationId,
+          beforeData,
+          afterData,
+          buildNhnConfigFromEnv()
+        );
+      }
+    } catch (err) {
+      await reportStepFailure('alimtalk', reservationId, err, afterData.companyId);
     }
 
     const sheetsConfig = buildSheetsConfigFromEnv();
@@ -292,6 +312,10 @@ export const onReservationSync = onDocumentWritten(
       return;
     }
 
-    await processReservationSheetsArchive(reservationId, beforeData, afterData, sheetsConfig);
+    try {
+      await processReservationSheetsArchive(reservationId, beforeData, afterData, sheetsConfig);
+    } catch (err) {
+      await reportStepFailure('sheets', reservationId, err, afterData.companyId);
+    }
   }
 );
