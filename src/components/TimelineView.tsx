@@ -1,6 +1,11 @@
 import React, { useState, useMemo } from 'react';
-import { getKSTDateOnlyString } from '../utils/kstDate';
-import { useReservationRange, rangeAroundToday } from '../contexts/ReservationRangeContext';
+import { getReservationSyncDateRange, shiftKSTDateOnlyString } from '../utils/reservationQuery';
+import { useReservationRange } from '../contexts/ReservationRangeContext';
+
+/** end 까지 days 일 전부터 (YYYY-MM-DD) */
+function rangeEndingAt(end: string, days: number): [string, string] {
+  return [shiftKSTDateOnlyString(end, -days), end];
+}
 import { Search, X, RefreshCw, Car, FileText } from 'lucide-react';
 import { Reservation, ReservationStatus, AppView, Company, PaymentMethod } from '../types';
 import ReservationCard from './ReservationCard';
@@ -65,7 +70,14 @@ export default function TimelineView({
   // Local UI filters
   const [searchKeyword, setSearchKeyword] = useState('');
   {
-    const [tf, tt] = rangeAroundToday(getKSTDateOnlyString(), 30, 90);
+    // 고른 날짜가 실시간 창(-3~+14일) 안이면 이미 받고 있으니 더 받지 않는다.
+    // 창 밖 날짜를 고를 때만 그 날짜까지 30일(입고일 기준)을 받는다 — 그 날 출고하는 장기 주차 포함.
+    // 예전엔 기사 화면이 열려 있는 내내 입고일 -30~+90일(121일)을 실시간으로 받아,
+    // 앱을 열 때마다 수백~수천 건을 다시 읽었다 (12/15 읽기 급증 원인).
+    const live = getReservationSyncDateRange();
+    const sel = normalizeDateString(selectedDate);
+    const outside = Boolean(sel) && (sel < live.startDate || sel > live.endDate);
+    const [tf, tt] = outside ? rangeEndingAt(sel, 30) : ['', ''];
     useReservationRange(tf, tt);
   }
   const [filterType, setFilterType] = useState<'주/출차일자' | '주차예약' | '출차예약' | '등록일시'>('주/출차일자');

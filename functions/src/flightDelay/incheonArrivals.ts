@@ -9,6 +9,10 @@ export type IncheonArrival = {
   remark: string;
   airline: string;
   terminalId: string;
+  /** 예정 날짜 YYYY-MM-DD — 공항 자료에 날짜가 붙어 올 때만. 없으면 '' (오늘로 본다) */
+  scheduleYmd: string;
+  /** 출발 공항 이름(예: 오사카/간사이) */
+  originAirport: string;
 };
 
 type ApiItem = Record<string, unknown>;
@@ -37,7 +41,12 @@ function unwrapItems(payload: unknown): ApiItem[] {
 function parseArrival(raw: ApiItem): IncheonArrival | null {
   const flightId = asString(raw.flightId || raw.flight_id);
   if (!flightId) return null;
-  const scheduleHhmm = asString(raw.scheduleDateTime).replace(/\D/g, '').slice(-4);
+  const scheduleDigits = asString(raw.scheduleDateTime).replace(/\D/g, '');
+  const scheduleHhmm = scheduleDigits.slice(-4);
+  const scheduleYmd =
+    scheduleDigits.length === 12
+      ? `${scheduleDigits.slice(0, 4)}-${scheduleDigits.slice(4, 6)}-${scheduleDigits.slice(6, 8)}`
+      : '';
   const estimatedRaw = asString(raw.estimatedDateTime).replace(/\D/g, '');
   const estimatedHhmm = estimatedRaw.slice(-4) || scheduleHhmm;
   const masterFlightId = asString(raw.masterflightid || raw.masterFlightId);
@@ -51,6 +60,8 @@ function parseArrival(raw: ApiItem): IncheonArrival | null {
     remark: asString(raw.remark),
     airline: asString(raw.airline),
     terminalId: asString(raw.terminalId || raw.terminalid),
+    scheduleYmd,
+    originAirport: asString(raw.airport || raw.airportCode),
   };
 }
 
@@ -130,4 +141,48 @@ export function findArrivalForFlight(
     arrivals.find((a) => a.normalizedFlightId === key) ||
     arrivals.find((a) => normalizeFlightId(a.masterFlightId) === key);
   return exact || null;
+}
+
+/**
+ * 예약 한 건에 맞는 도착편 찾기.
+ * - 같은 편명은 매일 있으므로, 공항 자료에 날짜가 있으면 예약의 찾는 날짜와 같은 날 편만 본다.
+ *   날짜가 없는 자료는 오늘 편으로 본다 → 어제·내일 예약은 날짜가 붙은 자료에서만 맞춰진다.
+ * - 아시아나(OZ) 편명이 대한항공(KE)으로 바뀐 뒤(12/17~): OZ 로 못 찾으면, 같은 날 KE 편 중
+ *   예정 도착 시각이 예약의 찾는 시각과 똑같은 편이 딱 하나일 때만 그 편으로 본다.
+ *   여럿이면 여행지(destination)가 출발 공항 이름에 들어 있는 편으로 좁히고, 그래도 하나가 아니면 맞추지 않는다.
+ * - 한 번 맞춘 편명(trackedFlight)은 다음부터 그대로 쓴다 (찾는 시각이 예상 시각으로 바뀌어도 놓치지 않게).
+ */
+export function matchArrivalForReservation(
+  arrivals: IncheonArrival[],
+  r: {
+    flightRaw: string;
+    arrivalDate: string;
+    arrivalTime: string;
+    today: string;
+    trackedFlight?: string;
+    destination?: string;
+  }
+): IncheonArrival | null {
+  const pool = arrivals.filter((a) => (a.scheduleYmd || r.today) === r.arrivalDate);
+  const direct = findArrivalForFlight(pool, r.flightRaw);
+  if (direct) return direct;
+
+  const isOz = normalizeFlightId(r.flightRaw).startsWith('OZ');
+  if (!isOz) return null;
+  if (r.trackedFlight) {
+    const tracked = findArrivalForFlight(pool, r.trackedFlight);
+    if (tracked) return tracked;
+  }
+  const hhmm = String(r.arrivalTime || '').replace(/\D/g, '').slice(0, 4);
+  if (hhmm.length !== 4) return null;
+  const keSameTime = pool.filter(
+    (a) => a.normalizedFlightId.startsWith('KE') && a.scheduleHhmm === hhmm
+  );
+  if (keSameTime.length === 1) return keSameTime[0];
+  const place = String(r.destination || '').trim();
+  if (keSameTime.length > 1 && place.length >= 2) {
+    const byPlace = keSameTime.filter((a) => a.originAirport.includes(place));
+    if (byPlace.length === 1) return byPlace[0];
+  }
+  return null;
 }

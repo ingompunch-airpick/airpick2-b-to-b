@@ -11,6 +11,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // EdgeToEdge 가 화면 틀을 먼저 만들기 때문에, 그 전에 제목 줄 없는 테마를 지정한다
+        setTheme(R.style.AppTheme_NoActionBar);
         EdgeToEdge.enable(this, SystemBarStyle.dark(BAR_SCRIM), SystemBarStyle.dark(BAR_SCRIM));
         super.onCreate(savedInstanceState);
 

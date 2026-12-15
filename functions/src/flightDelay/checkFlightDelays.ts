@@ -2,8 +2,8 @@ import * as admin from 'firebase-admin';
 import { delayMinutes, formatHhmm, normalizeFlightId } from './flightId';
 import {
   fetchIncheonArrivals,
-  findArrivalForFlight,
   isFlightArrived,
+  matchArrivalForReservation,
   type IncheonArrival,
 } from './incheonArrivals';
 import { notifyPartnersFlightArrival, notifyPartnersFlightDelay } from '../partnerPush';
@@ -233,12 +233,45 @@ type TodayCandidate = {
   flightRaw: string;
 };
 
-/** 오늘 출고 + 인천 입국편이 있는 예약만. 공항 API 전에 걸러 호출을 아낀다. */
+function shiftYmd(ymd: string, days: number): string {
+  const [y, m, d] = ymd.split('-').map((n) => parseInt(n, 10));
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/** 볼 예약인지 — 오늘 출고는 지금처럼, 어제·내일 출고는 주차 중(completed_in)인 차만 */
+export function isFlightCandidate(
+  data: FirebaseFirestore.DocumentData,
+  today: string
+): boolean {
+  const status = String(data.status || '');
+  const arrivalDate = resolveArrivalDate(data);
+  if (arrivalDate === today) {
+    if (!ACTIVE_STATUSES.has(status)) return false;
+  } else if (arrivalDate === shiftYmd(today, -1) || arrivalDate === shiftYmd(today, 1)) {
+    if (status !== 'completed_in') return false;
+  } else {
+    return false;
+  }
+  const airport = resolveAirport(data);
+  if (airport && airport !== 'ICN') return false;
+  return Boolean(normalizeFlightId(resolveArrivalFlight(data)));
+}
+
+/**
+ * 출고일 예약 + 인천 입국편이 있는 예약만. 공항 API 전에 걸러 호출을 아낀다.
+ *
+ * 어제·내일(주차 중인 차만)까지 보려면 공항 자료에 날짜가 있어야 한다. 지금 쓰는 「여객편 운항현황(다국어)」은
+ * 오늘 편을 시각(HHMM)으로만 주므로, 어제·내일 예약을 읽어도 맞출 수 없어 읽기만 늘어난다.
+ * D-3~D+6 을 주는 「항공기 운항 현황 상세 조회」 API 를 신청한 뒤 EXTRA_DAYS 를 true 로 바꾼다 (12/15).
+ */
+const EXTRA_DAYS = false;
+
 async function loadTodayCandidates(): Promise<TodayCandidate[]> {
   const today = kstTodayYmd();
+  const days = EXTRA_DAYS ? [shiftYmd(today, -1), today, shiftYmd(today, 1)] : [today];
   const exitDatesCopied = await copyExitDateIntoArrivalDate();
   const queries = [
-    db().collection('reservations').where('arrivalDate', '==', today).limit(500).get(),
+    db().collection('reservations').where('arrivalDate', 'in', days).limit(1500).get(),
   ];
   if (!exitDatesCopied) {
     queries.push(db().collection('reservations').where('exitDate', '==', today).limit(500).get());
@@ -251,13 +284,8 @@ async function loadTodayCandidates(): Promise<TodayCandidate[]> {
   const out: TodayCandidate[] = [];
   for (const doc of docs.values()) {
     const data = doc.data();
-    if (!ACTIVE_STATUSES.has(String(data.status || ''))) continue;
-    const airport = resolveAirport(data);
-    if (airport && airport !== 'ICN') continue;
-    const flightRaw = resolveArrivalFlight(data);
-    if (!normalizeFlightId(flightRaw)) continue;
-    if (resolveArrivalDate(data) !== today) continue;
-    out.push({ doc, data, flightRaw });
+    if (!isFlightCandidate(data, today)) continue;
+    out.push({ doc, data, flightRaw: resolveArrivalFlight(data) });
   }
   return out;
 }
@@ -302,6 +330,7 @@ export async function runFlightDelayCheck(serviceKey: string): Promise<FlightDel
     };
   }
 
+  const today = kstTodayYmd();
   let matched = 0;
   let notified = 0;
   let promotedToRequestOut = 0;
@@ -309,7 +338,15 @@ export async function runFlightDelayCheck(serviceKey: string): Promise<FlightDel
 
   for (const { doc, data, flightRaw } of candidatesList) {
     const status = String(data.status || '');
-    const arrival = findArrivalForFlight(arrivals, flightRaw);
+    const prevTracking = (data.flightTracking || {}) as Record<string, unknown>;
+    const arrival = matchArrivalForReservation(arrivals, {
+      flightRaw,
+      arrivalDate: resolveArrivalDate(data),
+      arrivalTime: String(data.arrivalTime || ''),
+      today,
+      trackedFlight: String(prevTracking.arrivalFlight || ''),
+      destination: String(data.destination || ''),
+    });
     if (!arrival) continue;
     matched += 1;
 
