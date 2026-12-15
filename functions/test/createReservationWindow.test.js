@@ -67,6 +67,7 @@ test('날짜·시간·터미널·순서가 이상하면 막는다', () => {
 test('이름·연락처·차량번호는 꼭 있어야 한다', () => {
   assert.equal(code(() => readCustomerFields({ ...ok, userName: ' ' })), 'missing_customer');
   assert.equal(code(() => readCustomerFields({ ...ok, phone: 'abc' })), 'bad_phone');
+  assert.equal(readCustomerFields({ ...ok, phone: '010 1234 5678' }).phone, '010 1234 5678');
 });
 
 test('유입 칸은 acquisition 으로 시작하는 글자만, 길이 제한', () => {

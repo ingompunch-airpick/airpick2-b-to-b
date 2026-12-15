@@ -1,4 +1,5 @@
 import * as admin from 'firebase-admin';
+import { randomBytes } from 'crypto';
 import { onRequest } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 
@@ -60,14 +61,11 @@ export function makeBookingNo(prefix: string, now = new Date(), rand: () => numb
 }
 
 function newReservationId(): string {
-  const rand = Array.from(require('crypto').randomBytes(8) as Buffer, (b: number) =>
-    b.toString(16).padStart(2, '0')
-  ).join('');
-  return `res_${Date.now()}_${rand}`;
+  return `res_${Date.now()}_${randomBytes(8).toString('hex')}`;
 }
 
 function newReceiptToken(): string {
-  return (require('crypto').randomBytes(6) as Buffer).toString('hex');
+  return randomBytes(6).toString('hex');
 }
 
 function str(value: unknown, max: number): string {
@@ -109,7 +107,8 @@ export function readCustomerFields(raw: Record<string, unknown>) {
   const carNumber = str(raw.carNumber, 20);
   const carModel = str(raw.carModel, 40);
   if (!userName || !phone || !carNumber) throw new WindowError(400, 'missing_customer');
-  if (!/^[0-9-]{9,20}$/.test(phone)) throw new WindowError(400, 'bad_phone');
+  const phoneDigits = phone.replace(/\D/g, '');
+  if (phoneDigits.length < 9 || phoneDigits.length > 12) throw new WindowError(400, 'bad_phone');
 
   return {
     companyId,
