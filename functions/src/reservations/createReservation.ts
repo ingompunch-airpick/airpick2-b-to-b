@@ -124,12 +124,12 @@ export function readCustomerFields(raw: Record<string, unknown>) {
     carNumber,
     carModel,
     carNumberTail: str(raw.carNumberTail, 4),
-    departureFlight: str(raw.departureFlight, 12),
-    arrivalFlight: str(raw.arrivalFlight, 12),
+    departureFlight: str(raw.departureFlight, 20),
+    arrivalFlight: str(raw.arrivalFlight, 20),
     departureAirline: str(raw.departureAirline, 40),
     arrivalAirline: str(raw.arrivalAirline, 40),
     destination: str(raw.destination, 60),
-    customerNotes: str(raw.customerNotes, 500),
+    customerNotes: str(raw.customerNotes, 2000),
     reservationPassword: str(raw.reservationPassword, 4),
     faceToFace: raw.faceToFace === true,
     parkingProductId: str(raw.parkingProductId, 60),
@@ -362,7 +362,7 @@ async function windowEnabled(): Promise<boolean> {
 }
 
 export const createReservation = onRequest(
-  { region: 'asia-northeast3', cors: true, concurrency: 20 },
+  { region: 'asia-northeast3', cors: true },
   async (req, res) => {
     if (req.method === 'OPTIONS') {
       res.status(204).send('');

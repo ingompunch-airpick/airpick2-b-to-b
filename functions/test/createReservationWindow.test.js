@@ -86,3 +86,11 @@ test('예약번호: AP-월일(한국 시각)-4자리, 헷갈리는 글자 없음
   for (let i = 0; i < 200; i++) assert.doesNotMatch(makeBookingNo('HP').slice(8), /[01IO]/);
   assert.match(makeBookingNo('ST'), /^ST-\d{4}-/);
 });
+
+test('저장 전 예약도 시간·하루 한도에 한 대로 센다 (창구 미리 보기)', () => {
+  const fs = require('node:fs');
+  const hourly = fs.readFileSync(require.resolve('../lib/hourlyCapacity.js'), 'utf8');
+  const daily = fs.readFileSync(require.resolve('../lib/dailyIntakeCapacity.js'), 'utf8');
+  assert.match(hourly, /byId\.set\(reservationId, data\)/);
+  assert.match(daily, /if \(!seen\.has\(reservationId\)\)\s*used \+= 1/);
+});

@@ -86,6 +86,9 @@ export async function enforceHourlyCapacityOnCreate(
     }
   }
 
+  // 아직 저장 전인 예약(예약 만들기 창구가 미리 볼 때)도 한 대로 센다. 저장된 뒤면 같은 id라 겹치지 않는다
+  byId.set(reservationId, data);
+
   let used = 0;
   for (const [id, row] of byId) {
     if (statusIsCancelled(row.status)) continue;

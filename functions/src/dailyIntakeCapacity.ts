@@ -73,6 +73,9 @@ export async function enforceDailyIntakeOnCreate(
     }
   }
 
+  // 아직 저장 전인 예약(예약 만들기 창구가 미리 볼 때)도 한 대로 센다. 저장된 뒤면 이미 위에서 셌다
+  if (!seen.has(reservationId)) used += 1;
+
   if (used <= max) return false;
 
   if (opts.dryRun) return true;
