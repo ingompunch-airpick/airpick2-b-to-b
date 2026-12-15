@@ -2,6 +2,11 @@ import * as admin from 'firebase-admin';
 import { rejectNewReservation } from './rejectNewReservation';
 import { matchScheduleBlock, scheduleBlockOverrideHonored } from './scheduleBlock';
 
+/** dryRun 때 지우지 않고 걸렸다는 것만 알린다 */
+async function skipReject(_id: string, _tag: string, _detail: string): Promise<void> {
+  return undefined;
+}
+
 type PolicyCompany = {
   isOpen?: boolean;
   blockedDates?: unknown;
@@ -104,18 +109,20 @@ function ymdUtcMs(ymd: string): number | null {
  */
 async function enforceAirpickB2cBookingWindow(
   reservationId: string,
-  data: FirebaseFirestore.DocumentData
+  data: FirebaseFirestore.DocumentData,
+  opts: { dryRun?: boolean } = {}
 ): Promise<boolean> {
+  const reject = opts.dryRun ? skipReject : rejectNewReservation;
   if (String(data.createdBy || '').trim() !== AIRPICK_B2C_CREATED_BY) return false;
 
   const departureDate = resolveDepartureDate(data);
   const arrivalDate = normalizeYmd(data.arrivalDate);
   if (!departureDate || !arrivalDate) {
-    await rejectNewReservation(reservationId, 'bookingWindow', 'missing dates');
+    await reject(reservationId, 'bookingWindow', 'missing dates');
     return true;
   }
   if (arrivalDate < departureDate) {
-    await rejectNewReservation(
+    await reject(
       reservationId,
       'bookingWindow',
       `order dep=${departureDate} arr=${arrivalDate}`
@@ -126,7 +133,7 @@ async function enforceAirpickB2cBookingWindow(
   const depMs = ymdUtcMs(departureDate);
   const arrMs = ymdUtcMs(arrivalDate);
   if (depMs == null || arrMs == null) {
-    await rejectNewReservation(reservationId, 'bookingWindow', 'bad ymd');
+    await reject(reservationId, 'bookingWindow', 'bad ymd');
     return true;
   }
 
@@ -136,7 +143,7 @@ async function enforceAirpickB2cBookingWindow(
 
   const advanceDays = Math.round((depMs - todayMs) / (24 * 60 * 60 * 1000));
   if (advanceDays > B2C_MAX_ADVANCE_DAYS) {
-    await rejectNewReservation(
+    await reject(
       reservationId,
       'bookingWindow',
       `advance dep=${departureDate} days=${advanceDays}`
@@ -146,7 +153,7 @@ async function enforceAirpickB2cBookingWindow(
 
   const stayDiff = Math.round((arrMs - depMs) / (24 * 60 * 60 * 1000));
   if (stayDiff > B2C_MAX_STAY_DAY_DIFF) {
-    await rejectNewReservation(
+    await reject(
       reservationId,
       'bookingWindow',
       `stay dep=${departureDate} arr=${arrivalDate} diff=${stayDiff}`
@@ -165,11 +172,14 @@ async function enforceAirpickB2cBookingWindow(
  */
 export async function enforceBookingPolicyOnCreate(
   reservationId: string,
-  data: FirebaseFirestore.DocumentData
+  data: FirebaseFirestore.DocumentData,
+  /** dryRun: 걸리는지만 보고 문서는 지우지 않는다 (예약 만들기 창구가 저장 전에 쓴다) */
+  opts: { dryRun?: boolean } = {}
 ): Promise<boolean> {
+  const reject = opts.dryRun ? skipReject : rejectNewReservation;
   if (statusIsCancelled(data.status)) return false;
 
-  if (await enforceAirpickB2cBookingWindow(reservationId, data)) return true;
+  if (await enforceAirpickB2cBookingWindow(reservationId, data, opts)) return true;
 
   const companyId = String(data.companyId || '').trim();
   if (!companyId) return false;
@@ -182,12 +192,12 @@ export async function enforceBookingPolicyOnCreate(
   const company = (companySnap.data() || {}) as PolicyCompany;
 
   if (company.isOpen === false) {
-    await rejectNewReservation(reservationId, 'bookingPolicy', `closed company=${companyId}`);
+    await reject(reservationId, 'bookingPolicy', `closed company=${companyId}`);
     return true;
   }
 
   if (company.sameDayBookingBlocked === true && departureDate === kstTodayYmd()) {
-    await rejectNewReservation(
+    await reject(
       reservationId,
       'bookingPolicy',
       `same-day company=${companyId} dep=${departureDate}`
@@ -199,7 +209,7 @@ export async function enforceBookingPolicyOnCreate(
   if (lead > 0) {
     const departureTime = String(data.departureTime || '').trim().slice(0, 5);
     if (intakeLeadClosed(departureDate, departureTime, lead)) {
-      await rejectNewReservation(
+      await reject(
         reservationId,
         'bookingPolicy',
         `lead company=${companyId} dep=${departureDate} ${departureTime} lead=${lead}`
@@ -209,7 +219,7 @@ export async function enforceBookingPolicyOnCreate(
   }
 
   if (sideClosed(company, data.isIndoor !== false, departureDate)) {
-    await rejectNewReservation(
+    await reject(
       reservationId,
       'bookingPolicy',
       `blocked company=${companyId} dep=${departureDate}`
@@ -221,7 +231,7 @@ export async function enforceBookingPolicyOnCreate(
     String(data.createdBy || '').trim() === 'airpick-b2c' &&
     airpickSideClosed(company, data.isIndoor !== false, departureDate)
   ) {
-    await rejectNewReservation(
+    await reject(
       reservationId,
       'bookingPolicy',
       `airpick-closed company=${companyId} dep=${departureDate}`
@@ -234,7 +244,7 @@ export async function enforceBookingPolicyOnCreate(
   const hit = matchScheduleBlock(company.scheduleBlocks, data);
   if (!hit) return false;
 
-  await rejectNewReservation(
+  await reject(
     reservationId,
     'bookingPolicy',
     `schedule company=${companyId} ${hit.leg} ${hit.date} ${hit.terminal}`
