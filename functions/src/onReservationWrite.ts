@@ -36,6 +36,7 @@ import { syncCapacityAggregate } from './capacityAggregate';
 import { syncParkingOccupancy } from './parkingOccupancy';
 import { isServerBookkeepingOnlyChange } from './reservations/bookkeepingOnly';
 import { recordServerError } from './ops/errorReports';
+import { createdThroughWindow } from './reservations/createReservation';
 
 /** 단계 하나가 실패해도 다음 단계는 계속 — 실패는 로그와 오류 메일(5분 묶음)에 남긴다 */
 async function reportStepFailure(
@@ -121,7 +122,10 @@ export const onReservationSync = onDocumentWritten(
       // 직원 현장 접수(createdBy b2b)는 직원이 화면에서 마감·만차 확인창을 보고 받은 것 — 서버가 지우지 않는다 (12/14).
       // b2b 표시는 업체·본사 계정만 붙일 수 있다 (firestore.rules 손님 생성 조건).
       const staffIntake = String(afterData.createdBy || '').trim() === 'b2b';
-      if (!staffIntake) {
+      // 예약 만들기 창구로 들어온 예약은 창구가 업체 줄을 잡고 이미 검사했다 — 다시 검사하면
+      // 같은 순간 옛 길(직접 저장)로 들어온 예약과 둘 다 지워질 수 있어 건너뛴다 (12/15)
+      const viaWindow = !staffIntake && (await createdThroughWindow(reservationId).catch(() => false));
+      if (!staffIntake && !viaWindow) {
         const policyRejected = await enforceBookingPolicyOnCreate(reservationId, afterData);
         if (policyRejected) return;
 

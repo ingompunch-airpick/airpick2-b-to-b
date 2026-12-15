@@ -46,6 +46,7 @@ import { getAffiliateStats } from './api/getAffiliateStats';
 import { affiliateLogin } from './api/affiliateLogin';
 import { lookupReservation } from './api/lookupReservation';
 import { cancelReservation } from './api/cancelReservation';
+import { createReservation } from './reservations/createReservation';
 import { submitReview } from './api/submitReview';
 import { listAdminReviews, moderateReview } from './api/moderateReview';
 import { getIcnArrival } from './api/icnArrival';
@@ -71,6 +72,7 @@ export {
   affiliateLogin,
   lookupReservation,
   cancelReservation,
+  createReservation,
   submitReview,
   listAdminReviews,
   moderateReview,
