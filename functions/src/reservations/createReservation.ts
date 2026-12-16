@@ -583,16 +583,18 @@ export async function createReservationThroughWindow(input: WindowInput): Promis
     tx.create(db.collection('reservations').doc(id), doc);
     tx.create(db.collection(NUMBER_COLLECTION).doc(bookingNo), { reservationId: id, createdAt: stamp });
     tx.set(db.collection(WINDOW_MARK_COLLECTION).doc(id), { createdAt: stamp, channel: input.channel });
+    // 저장한 금액 (직원이 금액을 정했으면 그 금액)
+    const savedTotal = Number(reservation.totalPrice) || 0;
     tx.set(requestRef, {
       reservationId: id,
       bookingNo,
-      totalPrice: quote.total,
+      totalPrice: savedTotal,
       listPrice: quote.listPrice,
       receiptToken,
       createdAt: stamp,
     });
     tx.set(lockRef, { lastAt: stamp, lastId: id });
-    return { id, bookingNo, totalPrice: quote.total, listPrice: quote.listPrice, receiptToken };
+    return { id, bookingNo, totalPrice: savedTotal, listPrice: quote.listPrice, receiptToken };
   });
 }
 
