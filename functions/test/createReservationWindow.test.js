@@ -1,7 +1,12 @@
 /** 예약 만들기 창구: 화면이 보낸 값 검사와 예약번호 모양. 값은 지어낸 것. */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readCustomerFields, makeBookingNo, WindowError } = require('../lib/reservations/createReservation.js');
+const {
+  readCustomerFields,
+  makeBookingNo,
+  WindowError,
+  partnerDisplayName,
+} = require('../lib/reservations/createReservation.js');
 
 const ok = {
   companyId: 'demo',
@@ -93,4 +98,23 @@ test('저장 전 예약도 시간·하루 한도에 한 대로 센다 (창구 �
   const daily = fs.readFileSync(require.resolve('../lib/dailyIntakeCapacity.js'), 'utf8');
   assert.match(hourly, /byId\.set\(reservationId, data\)/);
   assert.match(daily, /if \(!seen\.has\(reservationId\)\)\s*used \+= 1/);
+});
+
+test('업체 홈페이지: 인계 방식은 정해진 세 가지만 받는다', () => {
+  assert.equal(readCustomerFields({ ...ok, handoffType: 'curb' }).handoffType, 'curb');
+  assert.equal(readCustomerFields({ ...ok, handoffType: 'meet_greet' }).handoffType, 'meet_greet');
+  assert.equal(readCustomerFields({ ...ok, handoffType: 'free_upgrade' }).handoffType, '');
+  assert.equal(readCustomerFields(ok).handoffType, '');
+});
+
+test('업체 홈페이지: 업체 이름 표시는 직원 화면과 같다', () => {
+  assert.equal(partnerDisplayName('와와 발렛', 'wawa'), '와와발렛');
+  assert.equal(partnerDisplayName('가유 주차대행', 'gayu'), '가유');
+  assert.equal(partnerDisplayName('🏢 주차벅스 주차대행(본사)', 'bucks'), '주차벅스 주차대행');
+  assert.equal(partnerDisplayName('', 'demo'), 'demo');
+});
+
+test('업체 홈페이지 예약번호: HP-월일-4자리', () => {
+  const no = makeBookingNo('HP', new Date('2026-12-16T03:00:00Z'), () => 0);
+  assert.equal(no, 'HP-1216-2222');
 });

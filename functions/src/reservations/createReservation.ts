@@ -23,7 +23,8 @@ import { recordServerError } from '../ops/errorReports';
  * - 저장 형식(칸 이름)은 손님 사이트가 직접 저장하던 것과 똑같다. 알림톡·시트·통계는 지금처럼 트리거가 한다.
  * - 되돌리기 스위치: ops/bookingWindow 의 enabled 를 false 로 두면 window_off 를 돌려주고, 화면은 옛 길(직접 저장)로 간다.
  *
- * 지금은 손님 사이트(airpick-b2c)만 받는다. 업체 홈페이지(HP)·직원 접수(ST)는 다음 단계.
+ * 받는 곳: 손님 사이트(airpick-b2c, AP-) · 업체 홈페이지(homepage, HP-, 12/16). 직원 접수(ST)는 다음 단계.
+ * 업체 홈페이지는 예전처럼 비밀번호 없이(접수증 링크로 확인) 받고, 인계 방식·공항은 예전 저장 칸 그대로 둔다.
  */
 
 export const WINDOW_MARK_COLLECTION = 'reservationWindow';
@@ -33,6 +34,7 @@ const NUMBER_COLLECTION = 'reservationNumbers';
 
 const CHANNELS = {
   'airpick-b2c': { prefix: 'AP' },
+  homepage: { prefix: 'HP' },
 } as const;
 type Channel = keyof typeof CHANNELS;
 
@@ -140,7 +142,34 @@ export function readCustomerFields(raw: Record<string, unknown>) {
     acquisitionDevice: raw.acquisitionDevice === 'pc' ? 'pc' : 'mobile',
     internalTest: raw.internalTest === true,
     acquisition: readAcquisition(raw.acquisition),
+    handoffType: HANDOFF_TYPES.has(str(raw.handoffType, 20)) ? str(raw.handoffType, 20) : '',
   };
+}
+
+/** 업체 홈페이지가 업체 상품대로 정해 보내는 인계 방식 — 요금에는 안 들어간다(예전 홈페이지와 같게) */
+const HANDOFF_TYPES = new Set(['curb', 'drop', 'meet_greet']);
+
+/** 업체 이름 표시 — 직원 화면 utils/companyDisplay.ts formatPartnerDisplayName 과 같다 (홈페이지 예약 저장용) */
+export function partnerDisplayName(name: string, companyId: string): string {
+  const id = companyId.trim().toLowerCase();
+  const raw = name.trim();
+  if (id === 'wawa' || id === 'wawa_valet' || raw.includes('와와')) return '와와발렛';
+  if (id === 'gayu' || id === 'gayu_partner' || raw.includes('가유')) return '가유';
+  if (id === 'airpick') return '에어픽';
+  return (
+    raw
+      .replace(/🏢\s*/g, '')
+      .replace(/\(본사\)/g, '')
+      .replace(/\(직영\)/g, '')
+      .replace(/주차장/g, '')
+      .replace(/\s+/g, ' ')
+      .trim() || companyId || raw || '업체'
+  );
+}
+
+/** 직원 화면 utils/airport.ts normalizeAirportId 와 같다 */
+function airportId(value: unknown): 'ICN' | 'GMP' {
+  return String(value || '').trim().toUpperCase() === 'GMP' ? 'GMP' : 'ICN';
 }
 
 function readAcquisition(value: unknown): Record<string, string> {
@@ -177,69 +206,13 @@ async function firstBlock(id: string, data: Record<string, unknown>): Promise<st
   return null;
 }
 
-export type WindowInput = {
-  uid: string;
-  signInProvider: string;
-  channel: Channel;
-  requestId: string;
-  expectedTotal: number | null;
-  fields: ReturnType<typeof readCustomerFields>;
-};
-
-export type WindowResult = {
-  id: string;
-  bookingNo: string;
-  totalPrice: number;
-  listPrice: number;
-  repeated?: boolean;
-};
-
-export async function createReservationThroughWindow(input: WindowInput): Promise<WindowResult> {
-  const db = admin.firestore();
-  const f = input.fields;
-  const member = Boolean(input.signInProvider) && input.signInProvider !== 'anonymous';
-  if (!member && !/^\d{4}$/.test(f.reservationPassword)) throw new WindowError(400, 'missing_password');
-
-  const companySnap = await db.collection('companies').doc(f.companyId).get();
-  if (!companySnap.exists) throw new WindowError(404, 'company_not_found');
-  const company = (companySnap.data() || {}) as Record<string, unknown>;
-  const companyName = str(company.name, 80) || f.companyId;
-
-  // 인계 방식·상품 — 손님 사이트 BookingModal 과 같은 규칙
-  const product = findProduct(company, f.parkingProductId);
-  const handoff: Handoff = f.faceToFace ? 'face' : product ? 'drop' : 'none';
-
-  let affiliate: { code: string; customerDiscountWon: number; referrerCreditWon: number } | null = null;
-  if (f.affiliateCode && company.isAirpickPartner !== false && /^[a-z0-9_-]+$/.test(f.affiliateCode)) {
-    const aff = await db.collection('affiliates').doc(f.affiliateCode).get();
-    if (aff.exists && aff.data()?.status !== 'suspended') {
-      affiliate = {
-        code: f.affiliateCode,
-        customerDiscountWon: won(aff.data()?.customerDiscountWon),
-        referrerCreditWon: won(aff.data()?.referrerCreditWon),
-      };
-    }
-  }
-
-  const quote = quotePrice({
-    company: pricingCompanyFromDoc(f.companyId, company),
-    departureDate: f.departureDate,
-    departureTime: f.departureTime,
-    arrivalDate: f.arrivalDate,
-    arrivalTime: f.arrivalTime,
-    isIndoor: f.isIndoor,
-    departureTerminal: f.departureTerminal,
-    arrivalTerminal: f.arrivalTerminal,
-    handoff,
-    affiliateDiscountWon: affiliate?.customerDiscountWon ?? 0,
-  });
-
-  // 손님이 화면에서 본 금액과 다르면 저장하지 않고 새 금액을 알려 준다
-  if (input.expectedTotal !== null && input.expectedTotal !== quote.total) {
-    throw new WindowError(409, 'price_changed', { totalPrice: quote.total, listPrice: quote.listPrice });
-  }
-
-  const now = new Date();
+/** 손님 사이트(airpick-b2c) 예약 — 12/15 창구 첫 버전 그대로 */
+function customerSiteReservation(
+  input: WindowInput,
+  f: WindowInput['fields'],
+  ctx: { member: boolean; companyName: string; quote: ReturnType<typeof quotePrice>; product: Product | null; affiliate: { code: string; customerDiscountWon: number; referrerCreditWon: number } | null; receiptToken: string; now: Date }
+): Record<string, unknown> {
+  const { member, companyName, quote, product, affiliate, receiptToken, now } = ctx;
   const reservation: Record<string, unknown> = {
     userId: input.uid || 'guest',
     ...(member ? { memberProvider: 'kakao' } : {}),
@@ -261,7 +234,7 @@ export async function createReservationThroughWindow(input: WindowInput): Promis
     status: 'pending',
     createdAt: now.toISOString(),
     createdBy: input.channel,
-    receiptToken: newReceiptToken(),
+    receiptToken,
     paymentMethod: 'unpaid',
     ...(f.payOnline ? { paymentRequested: true } : {}),
     isIndoor: quote.isIndoor,
@@ -296,6 +269,133 @@ export async function createReservationThroughWindow(input: WindowInput): Promis
   if (f.marketingOptIn) reservation.marketingOptIn = true;
   if (f.heardFrom) reservation.heardFrom = f.heardFrom;
   if (f.internalTest) reservation.internalTest = true;
+  return reservation;
+}
+
+/**
+ * 업체 홈페이지(/h/업체) 예약 — 예전 HomepageBookingPage 가 직접 저장하던 칸과 같게.
+ * 금액만 서버가 정하고, 예약번호(HP-)가 새로 붙는다.
+ */
+function homepageReservation(
+  input: WindowInput,
+  f: WindowInput['fields'],
+  ctx: { company: Record<string, unknown>; quote: ReturnType<typeof quotePrice>; receiptToken: string; now: Date }
+): Record<string, unknown> {
+  const { company, quote, receiptToken, now } = ctx;
+  const reservation: Record<string, unknown> = {
+    userId: input.uid || 'guest',
+    companyId: f.companyId,
+    companyName: partnerDisplayName(str(company.name, 80), f.companyId),
+    airport: airportId(company.airport),
+    userName: f.userName,
+    phone: f.phone,
+    carModel: f.carModel,
+    carNumber: f.carNumber.replace(/\s+/g, ''),
+    departureDate: f.departureDate,
+    departureTime: f.departureTime,
+    departureTerminal: f.departureTerminal,
+    arrivalDate: f.arrivalDate,
+    arrivalTime: f.arrivalTime,
+    arrivalTerminal: f.arrivalTerminal,
+    totalPrice: quote.total,
+    status: 'pending',
+    createdAt: now.toISOString(),
+    createdBy: 'homepage',
+    receiptToken,
+    paymentMethod: 'unpaid',
+    isIndoor: quote.isIndoor,
+    startDate: `${f.departureDate} ${f.departureTime}`,
+    endDate: `${f.arrivalDate} ${f.arrivalTime}`,
+    scratchPhotos: { synced: false },
+    departureAirline: f.departureAirline,
+    departureFlight: f.departureFlight.toUpperCase(),
+    arrivalAirline: f.arrivalAirline,
+    arrivalFlight: f.arrivalFlight.toUpperCase(),
+    ...f.acquisition,
+  };
+  if (f.handoffType) reservation.handoffType = f.handoffType;
+  if (f.destination) reservation.destination = f.destination;
+  if (f.customerNotes) {
+    reservation.customerNotes = f.customerNotes;
+    reservation.userRequest = f.customerNotes;
+  }
+  if (f.internalTest) reservation.internalTest = true;
+  return reservation;
+}
+
+export type WindowInput = {
+  uid: string;
+  signInProvider: string;
+  channel: Channel;
+  requestId: string;
+  expectedTotal: number | null;
+  fields: ReturnType<typeof readCustomerFields>;
+};
+
+export type WindowResult = {
+  id: string;
+  bookingNo: string;
+  totalPrice: number;
+  listPrice: number;
+  /** 접수증 링크용 — 업체 홈페이지 완료 화면이 쓴다 */
+  receiptToken: string;
+  repeated?: boolean;
+};
+
+export async function createReservationThroughWindow(input: WindowInput): Promise<WindowResult> {
+  const db = admin.firestore();
+  const f = input.fields;
+  const member = Boolean(input.signInProvider) && input.signInProvider !== 'anonymous';
+  const homepage = input.channel === 'homepage';
+  // 업체 홈페이지는 예전부터 비밀번호 없이 받는다 (접수증 링크로 확인)
+  if (!homepage && !member && !/^\d{4}$/.test(f.reservationPassword)) {
+    throw new WindowError(400, 'missing_password');
+  }
+
+  const companySnap = await db.collection('companies').doc(f.companyId).get();
+  if (!companySnap.exists) throw new WindowError(404, 'company_not_found');
+  const company = (companySnap.data() || {}) as Record<string, unknown>;
+  const companyName = str(company.name, 80) || f.companyId;
+
+  // 인계 방식·상품 — 손님 사이트 BookingModal 과 같은 규칙. 업체 홈페이지는 상품·대면 요금 없이 기본 요금만(예전과 같게)
+  const product = homepage ? null : findProduct(company, f.parkingProductId);
+  const handoff: Handoff = homepage ? 'none' : f.faceToFace ? 'face' : product ? 'drop' : 'none';
+
+  let affiliate: { code: string; customerDiscountWon: number; referrerCreditWon: number } | null = null;
+  if (!homepage && f.affiliateCode && company.isAirpickPartner !== false && /^[a-z0-9_-]+$/.test(f.affiliateCode)) {
+    const aff = await db.collection('affiliates').doc(f.affiliateCode).get();
+    if (aff.exists && aff.data()?.status !== 'suspended') {
+      affiliate = {
+        code: f.affiliateCode,
+        customerDiscountWon: won(aff.data()?.customerDiscountWon),
+        referrerCreditWon: won(aff.data()?.referrerCreditWon),
+      };
+    }
+  }
+
+  const quote = quotePrice({
+    company: pricingCompanyFromDoc(f.companyId, company),
+    departureDate: f.departureDate,
+    departureTime: f.departureTime,
+    arrivalDate: f.arrivalDate,
+    arrivalTime: f.arrivalTime,
+    isIndoor: f.isIndoor,
+    departureTerminal: f.departureTerminal,
+    arrivalTerminal: f.arrivalTerminal,
+    handoff,
+    affiliateDiscountWon: affiliate?.customerDiscountWon ?? 0,
+  });
+
+  // 손님이 화면에서 본 금액과 다르면 저장하지 않고 새 금액을 알려 준다
+  if (input.expectedTotal !== null && input.expectedTotal !== quote.total) {
+    throw new WindowError(409, 'price_changed', { totalPrice: quote.total, listPrice: quote.listPrice });
+  }
+
+  const now = new Date();
+  const receiptToken = newReceiptToken();
+  const reservation = homepage
+    ? homepageReservation(input, f, { company, quote, receiptToken, now })
+    : customerSiteReservation(input, f, { member, companyName, quote, product, affiliate, receiptToken, now });
 
   const requestRef = db
     .collection(REQUEST_COLLECTION)
@@ -313,6 +413,7 @@ export async function createReservationThroughWindow(input: WindowInput): Promis
         bookingNo: String(p.bookingNo),
         totalPrice: Number(p.totalPrice) || 0,
         listPrice: Number(p.listPrice) || 0,
+        receiptToken: String(p.receiptToken || ''),
         repeated: true,
       };
     }
@@ -343,10 +444,11 @@ export async function createReservationThroughWindow(input: WindowInput): Promis
       bookingNo,
       totalPrice: quote.total,
       listPrice: quote.listPrice,
+      receiptToken,
       createdAt: stamp,
     });
     tx.set(lockRef, { lastAt: stamp, lastId: id });
-    return { id, bookingNo, totalPrice: quote.total, listPrice: quote.listPrice };
+    return { id, bookingNo, totalPrice: quote.total, listPrice: quote.listPrice, receiptToken };
   });
 }
 
@@ -362,7 +464,8 @@ async function windowEnabled(): Promise<boolean> {
 }
 
 export const createReservation = onRequest(
-  { region: 'asia-northeast3', cors: true },
+  // 1대는 항상 깨워 둔다(첫 손님 4~9초 대기 방지, 12/16). 봇이 몰려도 서버가 끝없이 늘지 않게 상한.
+  { region: 'asia-northeast3', cors: true, minInstances: 1, maxInstances: 10 },
   async (req, res) => {
     if (req.method === 'OPTIONS') {
       res.status(204).send('');
