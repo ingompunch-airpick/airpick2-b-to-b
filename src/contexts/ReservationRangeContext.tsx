@@ -20,9 +20,12 @@ export function useReservationRange(from: string | undefined, to: string | undef
   }, [request, from, to]);
 }
 
+/** 날짜 칸을 지우는 중이면 ''가 들어온다. 잘못된 날짜는 ''를 돌려줘 조회만 건너뛴다(화면 멈춤 방지). */
 function shift(ymd: string, days: number): string {
-  const [y, m, d] = ymd.split('-').map(Number);
+  if (!/^\d{4}-\d{2}-\d{2}/.test(String(ymd || ''))) return '';
+  const [y, m, d] = ymd.slice(0, 10).split('-').map(Number);
   const t = new Date(Date.UTC(y, m - 1, d));
+  if (Number.isNaN(t.getTime())) return '';
   t.setUTCDate(t.getUTCDate() + days);
   return t.toISOString().slice(0, 10);
 }
