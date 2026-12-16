@@ -12,6 +12,7 @@ import { importCompanyDocuments, type ImportedDocType } from '../lib/documentImp
 import { useStaffDocumentUrl } from '../hooks/useStaffDocumentUrl';
 import { readImageFilesAsDataUrls } from '../utils/imageFile';
 import { getEnabledAirports, type AirportId } from '../utils/airport';
+import { DatePickField } from './PickerFields';
 
 type Props = {
   profile: PartnerProfileInput;
@@ -498,25 +499,25 @@ export default function PartnerProfileFormFields({
                 <label htmlFor="insurance-period-start" className={labelCls}>
                   보험 시작일
                 </label>
-                <input
+                <DatePickField
                   id="insurance-period-start"
-                  type="date"
                   value={profile.insurancePeriodStart}
-                  onChange={(e) => set('insurancePeriodStart', e.target.value)}
-                  className={inputCls}
+                  onChange={(v) => set('insurancePeriodStart', v)}
+                  ariaLabel="보험 시작일"
+                  className={`${inputCls} text-left`}
                 />
               </div>
               <div>
                 <label htmlFor="insurance-period-end" className={labelCls}>
                   보험 만기일
                 </label>
-                <input
+                <DatePickField
                   id="insurance-period-end"
-                  type="date"
                   value={profile.insurancePeriodEnd}
-                  min={profile.insurancePeriodStart || undefined}
-                  onChange={(e) => set('insurancePeriodEnd', e.target.value)}
-                  className={inputCls}
+                  minDate={profile.insurancePeriodStart || undefined}
+                  onChange={(v) => set('insurancePeriodEnd', v)}
+                  ariaLabel="보험 만기일"
+                  className={`${inputCls} text-left`}
                 />
               </div>
             </div>

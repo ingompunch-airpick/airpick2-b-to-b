@@ -8,6 +8,7 @@ import {
   PARKING_PRODUCT_TYPES,
   productsOfferHandoff,
 } from '../utils/parkingProducts';
+import { TimePickField } from './PickerFields';
 
 export interface HandoffFees {
   valetFeeT1: number;
@@ -292,23 +293,17 @@ export default function ParkingProductsEditor({
                 />
                 {curbMode === 'range' ? (
                   <div className="grid grid-cols-2 gap-3 mt-2">
-                    <input
-                      type="time"
+                    <TimePickField
                       value={curbRange.open}
-                      onChange={(e) =>
-                        update(p.id, { curbHours: { open: e.target.value, close: curbRange.close } })
-                      }
-                      className={`${inputCls} font-mono`}
-                      aria-label="커브사이드 시작"
+                      onChange={(t) => update(p.id, { curbHours: { open: t, close: curbRange.close } })}
+                      className={`${inputCls} font-mono text-left`}
+                      ariaLabel="커브사이드 시작"
                     />
-                    <input
-                      type="time"
+                    <TimePickField
                       value={curbRange.close}
-                      onChange={(e) =>
-                        update(p.id, { curbHours: { open: curbRange.open, close: e.target.value } })
-                      }
-                      className={`${inputCls} font-mono`}
-                      aria-label="커브사이드 종료"
+                      onChange={(t) => update(p.id, { curbHours: { open: curbRange.open, close: t } })}
+                      className={`${inputCls} font-mono text-left`}
+                      ariaLabel="커브사이드 종료"
                     />
                   </div>
                 ) : null}
@@ -392,19 +387,17 @@ export default function ParkingProductsEditor({
               />
               {mode === 'range' ? (
                 <div className="grid grid-cols-2 gap-3 mt-2">
-                  <input
-                    type="time"
+                  <TimePickField
                     value={range.open}
-                    onChange={(e) => update(p.id, { hours: { open: e.target.value, close: range.close } })}
-                    className={`${inputCls} font-mono`}
-                    aria-label="영업 시작"
+                    onChange={(t) => update(p.id, { hours: { open: t, close: range.close } })}
+                    className={`${inputCls} font-mono text-left`}
+                    ariaLabel="영업 시작"
                   />
-                  <input
-                    type="time"
+                  <TimePickField
                     value={range.close}
-                    onChange={(e) => update(p.id, { hours: { open: range.open, close: e.target.value } })}
-                    className={`${inputCls} font-mono`}
-                    aria-label="영업 종료"
+                    onChange={(t) => update(p.id, { hours: { open: range.open, close: t } })}
+                    className={`${inputCls} font-mono text-left`}
+                    ariaLabel="영업 종료"
                   />
                 </div>
               ) : null}
