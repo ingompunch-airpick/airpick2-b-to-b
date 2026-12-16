@@ -129,7 +129,6 @@ export type StaffIntakeFields = {
   arrivalFlight: string;
   destination: string;
   customerNotes: string;
-  reservationPassword: string;
   handoffType: string | null;
 };
 

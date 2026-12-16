@@ -56,6 +56,16 @@ export function publicLookupReservation(
   return clone;
 }
 
+/**
+ * 에어픽 사이트(예약 조회·셀프 취소)에서 다룰 예약인지 (2026-12-17).
+ * 에어픽에서 받은 예약만 — 업체 홈페이지(homepage)·직원 접수(b2b) 예약은 업체 손님이라 에어픽 사이트에 보이지 않는다.
+ * 표시(createdBy)가 없는 옛 예약은 에어픽 손님이 못 찾는 일이 없게 그대로 둔다.
+ */
+export function isAirpickSiteReservation(data: Record<string, unknown> | undefined): boolean {
+  const by = String(data?.createdBy ?? '').trim().toLowerCase();
+  return by === '' || by === 'airpick-b2c';
+}
+
 /** 저장된 예약 비밀번호와 입력값을 타이밍 안전 비교 */
 export function reservationPasswordMatches(
   stored: unknown,

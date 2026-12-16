@@ -3,6 +3,7 @@ import { onRequest } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 
 import {
+  isAirpickSiteReservation,
   publicLookupReservation,
   reservationPasswordMatches,
 } from '../reservations/publicReservation';
@@ -109,6 +110,8 @@ export const lookupReservation = onRequest(
       const addSnap = async (field: string, needle: string) => {
         const snap = await db.collection('reservations').where(field, '==', needle).get();
         for (const doc of snap.docs) {
+          // 업체 홈페이지·직원 접수 예약은 에어픽 사이트 조회에 넣지 않는다 (비밀번호 대조도 하지 않음)
+          if (!isAirpickSiteReservation(doc.data() as Record<string, unknown>)) continue;
           if (!seen.has(doc.id)) {
             seen.set(doc.id, doc.data() as Record<string, unknown>);
           }
