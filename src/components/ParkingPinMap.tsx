@@ -31,6 +31,40 @@ export default function ParkingPinMap({
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
+  /**
+   * 핀 붙이기·떼기. 네이버 지도 쪽 오류(예: 지도 상태가 꼬여 Marker.setMap 이 null 을 읽음, 12/16 가유)로
+   * 화면 전체가 멈추지 않게 막는다. 핀 좌표 저장(applyPin)은 지도와 상관없이 그대로 된다.
+   */
+  const removeMarker = () => {
+    const marker = markerRef.current;
+    markerRef.current = null;
+    if (!marker) return;
+    try {
+      marker.setMap(null);
+    } catch (err) {
+      console.warn('[ParkingPinMap] marker remove failed', err);
+    }
+  };
+
+  const placeMarker = (map: naver.maps.Map, position: naver.maps.LatLng) => {
+    try {
+      if (markerRef.current) {
+        markerRef.current.setPosition(position);
+        return;
+      }
+    } catch (err) {
+      console.warn('[ParkingPinMap] marker move failed', err);
+      removeMarker();
+    }
+    try {
+      if (!window.naver?.maps) return;
+      markerRef.current = new window.naver.maps.Marker({ position, map });
+    } catch (err) {
+      console.warn('[ParkingPinMap] marker create failed', err);
+      markerRef.current = null;
+    }
+  };
+
   const [status, setStatus] = useState<'loading' | 'ready' | 'missing_key' | 'error'>('loading');
   const [errorMsg, setErrorMsg] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -93,14 +127,7 @@ export default function ParkingPinMap({
             if (!coord) return;
             const nextLat = coord.lat();
             const nextLng = coord.lng();
-            if (!markerRef.current) {
-              markerRef.current = new window.naver!.maps.Marker({
-                position: coord,
-                map,
-              });
-            } else {
-              markerRef.current.setPosition(coord);
-            }
+            placeMarker(map, coord);
             void applyPin(nextLat, nextLng);
           }
         );
@@ -127,10 +154,7 @@ export default function ParkingPinMap({
         window.naver.maps.Event.removeListener(clickListenerRef.current);
         clickListenerRef.current = null;
       }
-      if (markerRef.current) {
-        markerRef.current.setMap(null);
-        markerRef.current = null;
-      }
+      removeMarker();
       mapRef.current = null;
     };
     // 초기 마운트만 — lat/lng 동기화는 아래 effect
@@ -143,20 +167,17 @@ export default function ParkingPinMap({
 
     const pin = parseLatLng(lat, lng);
     if (!pin) {
-      if (markerRef.current) {
-        markerRef.current.setMap(null);
-        markerRef.current = null;
-      }
+      removeMarker();
       return;
     }
 
     const pos = new window.naver.maps.LatLng(pin.lat, pin.lng);
-    if (!markerRef.current) {
-      markerRef.current = new window.naver.maps.Marker({ position: pos, map });
-    } else {
-      markerRef.current.setPosition(pos);
+    placeMarker(map, pos);
+    try {
+      map.setCenter(pos);
+    } catch (err) {
+      console.warn('[ParkingPinMap] setCenter failed', err);
     }
-    map.setCenter(pos);
   }, [lat, lng, status]);
 
   const handleSearch = async () => {
@@ -174,11 +195,7 @@ export default function ParkingPinMap({
         const pos = new window.naver.maps.LatLng(hit.lat, hit.lng);
         map.setCenter(pos);
         map.setZoom(Math.max(map.getZoom(), 16));
-        if (!markerRef.current) {
-          markerRef.current = new window.naver.maps.Marker({ position: pos, map });
-        } else {
-          markerRef.current.setPosition(pos);
-        }
+        placeMarker(map, pos);
       }
       await applyPin(hit.lat, hit.lng, hit.address);
       setSearchQuery(hit.address);
