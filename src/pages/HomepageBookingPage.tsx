@@ -5,7 +5,7 @@ import type { Company, Reservation } from '../types';
 import { fetchCompanyById } from '../lib/receiptFirestore';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { createReservationId, persistReservation } from '../lib/reservationFirestore';
+import { createReservationId, persistReservation, phoneForSave } from '../lib/reservationFirestore';
 import {
   HomepagePriceChangedError,
   HomepageSoldOutError,
@@ -714,7 +714,7 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
           {
             companyId: company.id,
             userName: payload.userName,
-            phone: payload.phone,
+            phone: phoneForSave(payload.phone),
             carModel: payload.carModel || '',
             carNumber: payload.carNumber,
             departureDate: dep.date,

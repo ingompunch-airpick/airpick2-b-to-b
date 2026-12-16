@@ -10,6 +10,12 @@ import { enforceHourlyCapacityOnCreate } from '../hourlyCapacity';
 import { enforceDailyIntakeOnCreate } from '../dailyIntakeCapacity';
 import { parkingCapCompanyDocId } from '../parkingOccupancy';
 import { recordServerError } from '../ops/errorReports';
+import { staffCanAccessCompany } from './staffAccess';
+import {
+  changeReservationThroughWindow,
+  readScheduleChanges,
+  reservationCompanyId,
+} from './changeReservation';
 
 /**
  * 예약 만들기 창구 (2026-12-15, 기초 공사 3단계).
@@ -23,8 +29,10 @@ import { recordServerError } from '../ops/errorReports';
  * - 저장 형식(칸 이름)은 손님 사이트가 직접 저장하던 것과 똑같다. 알림톡·시트·통계는 지금처럼 트리거가 한다.
  * - 되돌리기 스위치: ops/bookingWindow 의 enabled 를 false 로 두면 window_off 를 돌려주고, 화면은 옛 길(직접 저장)로 간다.
  *
- * 받는 곳: 손님 사이트(airpick-b2c, AP-) · 업체 홈페이지(homepage, HP-, 12/16). 직원 접수(ST)는 다음 단계.
+ * 받는 곳: 손님 사이트(airpick-b2c, AP-) · 업체 홈페이지(homepage, HP-) · 직원 현장·전화 접수(b2b, ST-) (12/16).
  * 업체 홈페이지는 예전처럼 비밀번호 없이(접수증 링크로 확인) 받고, 인계 방식·공항은 예전 저장 칸 그대로 둔다.
+ * 직원 접수는 로그인한 그 업체 직원·본사만. 마감·만차여도 직원이 확인하면 받고(누가·왜 기록), 금액을 직접 정할 수 있다.
+ * 예약 바꾸기(날짜·연장·실내외·터미널)는 changeReservation.ts — 같은 서버 함수가 action: 'change' 로 받는다.
  */
 
 export const WINDOW_MARK_COLLECTION = 'reservationWindow';
@@ -35,6 +43,7 @@ const NUMBER_COLLECTION = 'reservationNumbers';
 const CHANNELS = {
   'airpick-b2c': { prefix: 'AP' },
   homepage: { prefix: 'HP' },
+  b2b: { prefix: 'ST' },
 } as const;
 type Channel = keyof typeof CHANNELS;
 
@@ -170,6 +179,62 @@ export function partnerDisplayName(name: string, companyId: string): string {
 /** 직원 화면 utils/airport.ts normalizeAirportId 와 같다 */
 function airportId(value: unknown): 'ICN' | 'GMP' {
   return String(value || '').trim().toUpperCase() === 'GMP' ? 'GMP' : 'ICN';
+}
+
+/** 직원이 확인하고 넘긴 이유 — 직원 화면 SearchReceptionView 의 askOverride 이유와 같다 */
+const OVERRIDE_REASONS = new Set([
+  'side_closed',
+  'company_closed',
+  'same_day_blocked',
+  'lead_closed',
+  'capacity_full',
+  'schedule_block',
+  /** 서버가 마감으로 본 것을 직원이 확인 (화면이 미리 못 잡은 경우) */
+  'policy_closed',
+]);
+
+/** 서버가 걸린 이유 → 직원이 이미 확인한 이유 중 하나면 통과 */
+export const BLOCK_COVERED_BY: Record<string, string[]> = {
+  closed: ['side_closed', 'company_closed', 'same_day_blocked', 'lead_closed', 'schedule_block', 'policy_closed'],
+  parking_full: ['capacity_full'],
+  hour_full: ['capacity_full'],
+  day_full: ['capacity_full'],
+};
+
+export function overrideCovers(block: string, reasons: string[]): boolean {
+  return (BLOCK_COVERED_BY[block] || []).some((r) => reasons.includes(r));
+}
+
+export type StaffOptions = {
+  /** 접수한 사람 이름 (직원 이름 · 업체 마스터 · 본사 마스터) */
+  operator: string;
+  /** 직원이 정한 금액. 없으면 서버 계산 */
+  manualPrice: number | null;
+  /** 직원이 확인하고 넘긴 이유들 */
+  overrideReasons: string[];
+  /** 일정 막기 확인 (관리자) */
+  scheduleBlockOverride: boolean;
+  /** 화면이 미리 정한 예약 ID — 연결이 끊겨 예전 길로 저장해도 같은 문서가 되게 */
+  reservationId: string;
+  /** 예약 바꾸기: 직원이 금액을 자동 계산으로 둠 (예전 수동 금액이었어도 다시 계산) */
+  autoPrice: boolean;
+};
+
+export function readStaffOptions(raw: unknown): StaffOptions {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const manual = typeof o.manualPrice === 'number' && Number.isFinite(o.manualPrice) ? won(o.manualPrice) : null;
+  const reasons = Array.isArray(o.overrideReasons)
+    ? [...new Set(o.overrideReasons.map((r) => String(r)).filter((r) => OVERRIDE_REASONS.has(r)))]
+    : [];
+  const id = str(o.reservationId, 60);
+  return {
+    operator: str(o.operator, 40) || '업체 직원',
+    manualPrice: manual,
+    overrideReasons: reasons,
+    scheduleBlockOverride: o.scheduleBlockOverride === true,
+    reservationId: /^res_\d{10,16}_[0-9a-f]{16}$/.test(id) ? id : '',
+    autoPrice: o.autoPrice === true,
+  };
 }
 
 function readAcquisition(value: unknown): Record<string, string> {
@@ -323,6 +388,72 @@ function homepageReservation(
   return reservation;
 }
 
+/**
+ * 직원 현장·전화 접수(createdBy b2b) — 예전 SearchReceptionView 가 직접 저장하던 칸과 같게.
+ * 금액은 서버 계산, 직원이 정했으면 그 금액(priceManual). 예약번호(ST-)가 새로 붙는다.
+ */
+function staffReservation(
+  input: WindowInput,
+  f: WindowInput['fields'],
+  ctx: {
+    company: Record<string, unknown>;
+    quote: ReturnType<typeof quotePrice>;
+    receiptToken: string;
+    now: Date;
+    staff: StaffOptions;
+  }
+): Record<string, unknown> {
+  const { company, quote, receiptToken, now, staff } = ctx;
+  const totalPrice = staff.manualPrice !== null ? staff.manualPrice : quote.total;
+  const at = now.toISOString();
+  const reservation: Record<string, unknown> = {
+    userId: input.uid || 'anonymous_guest',
+    companyId: f.companyId,
+    companyName: partnerDisplayName(str(company.name, 80), f.companyId) || str(company.name, 80),
+    airport: airportId(company.airport),
+    userName: f.userName,
+    carModel: f.carModel,
+    carNumber: f.carNumber,
+    phone: f.phone,
+    departureDate: f.departureDate,
+    departureTime: f.departureTime,
+    departureTerminal: f.departureTerminal,
+    arrivalDate: f.arrivalDate,
+    arrivalTime: f.arrivalTime,
+    arrivalTerminal: f.arrivalTerminal,
+    totalPrice,
+    priceManual: staff.manualPrice !== null && staff.manualPrice !== quote.total,
+    status: 'pending',
+    createdAt: at,
+    createdBy: 'b2b',
+    createdByOperator: staff.operator,
+    updatedBy: staff.operator,
+    paymentMethod: 'unpaid',
+    receiptCode: `177020${Math.floor(1000 + Math.random() * 9000)}_BEIAKF`,
+    receiptToken,
+    scratchPhotos: { synced: false },
+    isIndoor: quote.isIndoor,
+    startDate: `${f.departureDate} ${f.departureTime}`,
+    endDate: `${f.arrivalDate} ${f.arrivalTime}`,
+  };
+  if (staff.scheduleBlockOverride) reservation.scheduleBlockOverride = true;
+  if (staff.overrideReasons.length) {
+    reservation.intakeOverride = { reasons: staff.overrideReasons, by: staff.operator, at };
+  }
+  if (f.handoffType) reservation.handoffType = f.handoffType;
+  if (f.departureAirline) reservation.departureAirline = f.departureAirline;
+  if (f.departureFlight) reservation.departureFlight = f.departureFlight;
+  if (f.arrivalAirline) reservation.arrivalAirline = f.arrivalAirline;
+  if (f.arrivalFlight) reservation.arrivalFlight = f.arrivalFlight;
+  if (f.destination) reservation.destination = f.destination;
+  if (f.customerNotes) {
+    reservation.customerNotes = f.customerNotes;
+    reservation.userRequest = f.customerNotes;
+  }
+  if (/^\d{4}$/.test(f.reservationPassword)) reservation.reservationPassword = f.reservationPassword;
+  return reservation;
+}
+
 export type WindowInput = {
   uid: string;
   signInProvider: string;
@@ -330,6 +461,8 @@ export type WindowInput = {
   requestId: string;
   expectedTotal: number | null;
   fields: ReturnType<typeof readCustomerFields>;
+  /** 직원 접수(b2b)만 */
+  staff?: StaffOptions;
 };
 
 export type WindowResult = {
@@ -347,8 +480,9 @@ export async function createReservationThroughWindow(input: WindowInput): Promis
   const f = input.fields;
   const member = Boolean(input.signInProvider) && input.signInProvider !== 'anonymous';
   const homepage = input.channel === 'homepage';
-  // 업체 홈페이지는 예전부터 비밀번호 없이 받는다 (접수증 링크로 확인)
-  if (!homepage && !member && !/^\d{4}$/.test(f.reservationPassword)) {
+  const staff = input.channel === 'b2b' ? input.staff ?? readStaffOptions({}) : null;
+  // 업체 홈페이지·직원 접수는 예전부터 비밀번호 없이 받는다 (접수증 링크로 확인, 직원은 넣어 줄 수도 있음)
+  if (!homepage && !staff && !member && !/^\d{4}$/.test(f.reservationPassword)) {
     throw new WindowError(400, 'missing_password');
   }
 
@@ -358,11 +492,12 @@ export async function createReservationThroughWindow(input: WindowInput): Promis
   const companyName = str(company.name, 80) || f.companyId;
 
   // 인계 방식·상품 — 손님 사이트 BookingModal 과 같은 규칙. 업체 홈페이지는 상품·대면 요금 없이 기본 요금만(예전과 같게)
-  const product = homepage ? null : findProduct(company, f.parkingProductId);
-  const handoff: Handoff = homepage ? 'none' : f.faceToFace ? 'face' : product ? 'drop' : 'none';
+  const plainChannel = homepage || Boolean(staff);
+  const product = plainChannel ? null : findProduct(company, f.parkingProductId);
+  const handoff: Handoff = plainChannel ? 'none' : f.faceToFace ? 'face' : product ? 'drop' : 'none';
 
   let affiliate: { code: string; customerDiscountWon: number; referrerCreditWon: number } | null = null;
-  if (!homepage && f.affiliateCode && company.isAirpickPartner !== false && /^[a-z0-9_-]+$/.test(f.affiliateCode)) {
+  if (!plainChannel && f.affiliateCode && company.isAirpickPartner !== false && /^[a-z0-9_-]+$/.test(f.affiliateCode)) {
     const aff = await db.collection('affiliates').doc(f.affiliateCode).get();
     if (aff.exists && aff.data()?.status !== 'suspended') {
       affiliate = {
@@ -386,16 +521,18 @@ export async function createReservationThroughWindow(input: WindowInput): Promis
     affiliateDiscountWon: affiliate?.customerDiscountWon ?? 0,
   });
 
-  // 손님이 화면에서 본 금액과 다르면 저장하지 않고 새 금액을 알려 준다
-  if (input.expectedTotal !== null && input.expectedTotal !== quote.total) {
+  // 손님이 화면에서 본 금액과 다르면 저장하지 않고 새 금액을 알려 준다 (직원이 금액을 직접 정했으면 그 금액)
+  if (!(staff && staff.manualPrice !== null) && input.expectedTotal !== null && input.expectedTotal !== quote.total) {
     throw new WindowError(409, 'price_changed', { totalPrice: quote.total, listPrice: quote.listPrice });
   }
 
   const now = new Date();
   const receiptToken = newReceiptToken();
-  const reservation = homepage
-    ? homepageReservation(input, f, { company, quote, receiptToken, now })
-    : customerSiteReservation(input, f, { member, companyName, quote, product, affiliate, receiptToken, now });
+  const reservation = staff
+    ? staffReservation(input, f, { company, quote, receiptToken, now, staff })
+    : homepage
+      ? homepageReservation(input, f, { company, quote, receiptToken, now })
+      : customerSiteReservation(input, f, { member, companyName, quote, product, affiliate, receiptToken, now });
 
   const requestRef = db
     .collection(REQUEST_COLLECTION)
@@ -418,10 +555,17 @@ export async function createReservationThroughWindow(input: WindowInput): Promis
       };
     }
 
-    const id = newReservationId();
+    const id = staff?.reservationId || newReservationId();
+    if (staff?.reservationId) {
+      const taken = await tx.get(db.collection('reservations').doc(id));
+      if (taken.exists) throw new WindowError(409, 'id_taken');
+    }
     // 업체 줄을 잡은 뒤에 센다 — 같은 업체 다른 요청은 이 트랜잭션이 끝날 때까지 기다렸다가 다시 센다
     const blocked = await firstBlock(id, reservation);
-    if (blocked) throw new WindowError(409, blocked);
+    // 직원 접수는 직원이 이미 확인한 이유면 받는다 (12/14 대표 결정). 아니면 이유를 돌려줘 화면이 물어보게 한다
+    if (blocked && !(staff && overrideCovers(blocked, staff.overrideReasons))) {
+      throw new WindowError(409, blocked);
+    }
 
     let bookingNo = '';
     for (let i = 0; i < 8 && !bookingNo; i++) {
@@ -495,6 +639,24 @@ export const createReservation = onRequest(
       }
 
       const body = (req.body ?? {}) as Record<string, unknown>;
+
+      // 예약 바꾸기 (직원·본사만)
+      if (str(body.action, 20) === 'change') {
+        const reservationId = str(body.reservationId, 80);
+        const companyId = await reservationCompanyId(reservationId);
+        if (!(await staffCanAccessCompany(decoded, companyId))) {
+          res.status(403).json({ error: 'not_staff' });
+          return;
+        }
+        const changed = await changeReservationThroughWindow({
+          reservationId,
+          changes: readScheduleChanges(body.changes),
+          staff: readStaffOptions(body.staff),
+        });
+        res.status(200).json(changed);
+        return;
+      }
+
       const channel = str(body.channel, 20) || 'airpick-b2c';
       if (!(channel in CHANNELS)) {
         res.status(400).json({ error: 'bad_channel' });
@@ -505,6 +667,12 @@ export const createReservation = onRequest(
         res.status(400).json({ error: 'bad_request_id' });
         return;
       }
+      const fields = readCustomerFields((body.reservation ?? {}) as Record<string, unknown>);
+      // 직원 접수는 그 업체 직원·본사 로그인만
+      if (channel === 'b2b' && !(await staffCanAccessCompany(decoded, fields.companyId))) {
+        res.status(403).json({ error: 'not_staff' });
+        return;
+      }
       const expected = body.expectedTotal;
       const result = await createReservationThroughWindow({
         uid: decoded.uid,
@@ -512,7 +680,8 @@ export const createReservation = onRequest(
         channel: channel as Channel,
         requestId,
         expectedTotal: typeof expected === 'number' && Number.isFinite(expected) ? Math.round(expected) : null,
-        fields: readCustomerFields((body.reservation ?? {}) as Record<string, unknown>),
+        fields,
+        ...(channel === 'b2b' ? { staff: readStaffOptions(body.staff) } : {}),
       });
       res.status(200).json(result);
     } catch (err) {
