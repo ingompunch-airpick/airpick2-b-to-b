@@ -6,6 +6,12 @@ import { fetchCompanyById } from '../lib/receiptFirestore';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { createReservationId, persistReservation } from '../lib/reservationFirestore';
+import {
+  HomepagePriceChangedError,
+  HomepageSoldOutError,
+  submitHomepageThroughWindow,
+  type HomepageWindowResult,
+} from '../lib/homepageReservationWindow';
 import { ensureFirestoreAuth } from '../lib/firebaseAuth';
 import { RESERVATION_CREATED_BY } from '../utils/bookingSource';
 import { formatPartnerDisplayName } from '../utils/companyDisplay';
@@ -133,6 +139,8 @@ const DONE_TTL_MS = 6 * 60 * 60 * 1000;
 
 type DoneSnapshot = {
   id: string;
+  /** 창구로 받은 예약번호(HP-월일-4자리). 예전 길로 저장되면 없다 */
+  bookingNo?: string;
   receiptUrl: string;
   value: number;
   depLocal: string;
@@ -233,11 +241,16 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
   const [formError, setFormError] = useState<string | null>(null);
   const [done, setDone] = useState<{
     id: string;
+    bookingNo?: string;
     receiptUrl: string;
     value: number;
   } | null>(() =>
-    restored ? { id: restored.id, receiptUrl: restored.receiptUrl, value: restored.value } : null
+    restored
+      ? { id: restored.id, bookingNo: restored.bookingNo, receiptUrl: restored.receiptUrl, value: restored.value }
+      : null
   );
+  /** 서버가 알려 준 금액 — 화면 계산과 다르면 이 금액을 보여 주고, 손님이 한 번 더 누르면 이 금액으로 접수 */
+  const [confirmedPrice, setConfirmedPrice] = useState<number | null>(null);
   const [hourlyHint, setHourlyHint] = useState<HourlyCapacityResult | null>(null);
   const [dailyHint, setDailyHint] = useState<DailyIntakeResult | null>(null);
   const [parkingHint, setParkingHint] = useState<ParkingCapacityResult | null>(null);
@@ -425,6 +438,10 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
       isT2
     );
   }, [pricedCompany, dep.date, dep.time, arr.date, arr.time, isIndoor, isT2]);
+
+  useEffect(() => {
+    setConfirmedPrice(null);
+  }, [depLocal, arrLocal, isIndoor, departureTerminal, arrivalTerminal]);
 
   const policyError = useMemo(() => {
     if (!company) return null;
@@ -683,58 +700,118 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
         ...acquisitionFields,
       };
 
-      await persistReservation(id, payload);
-
-      // 서버가 마감·한도로 거절하면 문서를 지운다. 통과하면 acceptedAt 을 붙인다.
-      // 예전엔 1.4초만 보고 완료를 띄워, 서버가 늦게 지우면 손님은 예약된 줄 알았다 (손님 사이트와 같게 최대 15초).
-      let rejected = false;
-      const started = Date.now();
-      let wait = 700;
-      while (Date.now() - started < 15000) {
-        await new Promise((resolve) => window.setTimeout(resolve, wait));
-        wait = Math.min(1500, wait + 200);
-        let snap;
-        try {
-          snap = await getDoc(doc(db, 'reservations', id));
-        } catch {
-          break; // 읽기 실패는 판단하지 않는다 (서버가 마지막에 다시 본다)
+      // 서버 창구로 먼저 보낸다 (12/16). 창구가 꺼져 있거나 배포 전이면 예전처럼 직접 저장한다.
+      const expectedTotal = confirmedPrice ?? price;
+      const acquisitionOnly: Record<string, string> = {};
+      for (const [key, value] of Object.entries(acquisitionFields)) {
+        if (key.startsWith('acquisition') && typeof value === 'string' && value.trim()) {
+          acquisitionOnly[key] = value;
         }
-        if (!snap.exists()) {
-          rejected = true;
-          break;
-        }
-        const status = String(snap.data()?.status || '');
-        if (status === 'cancelled' || status === '취소') {
-          rejected = true;
-          break;
-        }
-        if (typeof snap.data()?.acceptedAt === 'string') break;
       }
-      if (rejected) {
-        setFormError(BOOKING_CLOSED_MESSAGE);
-        return;
+      let windowResult: HomepageWindowResult | null = null;
+      try {
+        windowResult = await submitHomepageThroughWindow(
+          {
+            companyId: company.id,
+            userName: payload.userName,
+            phone: payload.phone,
+            carModel: payload.carModel || '',
+            carNumber: payload.carNumber,
+            departureDate: dep.date,
+            departureTime: dep.time,
+            departureTerminal,
+            arrivalDate: arr.date,
+            arrivalTime: arr.time,
+            arrivalTerminal,
+            isIndoor,
+            departureAirline: payload.departureAirline || '',
+            departureFlight: payload.departureFlight || '',
+            arrivalAirline: payload.arrivalAirline || '',
+            arrivalFlight: payload.arrivalFlight || '',
+            destination: destination.trim(),
+            customerNotes: customerNotes.trim(),
+            handoffType: (payload as { handoffType?: string }).handoffType || null,
+          },
+          acquisitionOnly,
+          expectedTotal
+        );
+      } catch (windowErr) {
+        if (windowErr instanceof HomepagePriceChangedError) {
+          setConfirmedPrice(windowErr.totalPrice);
+          setFormError(windowErr.message);
+          return;
+        }
+        if (windowErr instanceof HomepageSoldOutError) {
+          setFormError(windowErr.message);
+          return;
+        }
+        throw windowErr;
+      }
+
+      let savedId = id;
+      let savedReceiptToken = receiptToken;
+      let savedPrice = price;
+      let bookingNo = '';
+      if (windowResult) {
+        savedId = windowResult.id;
+        savedReceiptToken = windowResult.receiptToken || receiptToken;
+        savedPrice = windowResult.totalPrice;
+        bookingNo = windowResult.bookingNo;
+      } else {
+        await persistReservation(id, payload);
+
+        // 서버가 마감·한도로 거절하면 문서를 지운다. 통과하면 acceptedAt 을 붙인다.
+        // 예전엔 1.4초만 보고 완료를 띄워, 서버가 늦게 지우면 손님은 예약된 줄 알았다 (손님 사이트와 같게 최대 15초).
+        let rejected = false;
+        const started = Date.now();
+        let wait = 700;
+        while (Date.now() - started < 15000) {
+          await new Promise((resolve) => window.setTimeout(resolve, wait));
+          wait = Math.min(1500, wait + 200);
+          let snap;
+          try {
+            snap = await getDoc(doc(db, 'reservations', id));
+          } catch {
+            break; // 읽기 실패는 판단하지 않는다 (서버가 마지막에 다시 본다)
+          }
+          if (!snap.exists()) {
+            rejected = true;
+            break;
+          }
+          const status = String(snap.data()?.status || '');
+          if (status === 'cancelled' || status === '취소') {
+            rejected = true;
+            break;
+          }
+          if (typeof snap.data()?.acceptedAt === 'string') break;
+        }
+        if (rejected) {
+          setFormError(BOOKING_CLOSED_MESSAGE);
+          return;
+        }
       }
 
       if (acquisitionFields.acquisitionClickId) {
         try {
-          await markAcquisitionConverted(acquisitionFields.acquisitionClickId, id);
+          await markAcquisitionConverted(acquisitionFields.acquisitionClickId, savedId);
         } catch {
           // 전환 마킹 실패해도 예약은 이미 저장됨
         }
       }
       trackPurchaseOnce({
-        transactionId: id,
-        value: price,
+        transactionId: savedId,
+        value: savedPrice,
         vendor: company.id,
         vendorName: displayName,
         bookingPath: 'vendor_page',
         bookingMethod: 'vendor_form',
       });
-      const receiptUrl = buildReceiptUrl({ id, receiptToken, receiptCode: undefined });
+      const receiptUrl = buildReceiptUrl({ id: savedId, receiptToken: savedReceiptToken, receiptCode: undefined });
       saveDoneSnapshot(company.id, {
-        id,
+        id: savedId,
+        ...(bookingNo ? { bookingNo } : {}),
         receiptUrl,
-        value: price,
+        value: savedPrice,
         depLocal,
         arrLocal,
         departureTerminal,
@@ -744,7 +821,7 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
         phone: phone.trim(),
         savedAt: Date.now(),
       });
-      setDone({ id, receiptUrl, value: price });
+      setDone({ id: savedId, ...(bookingNo ? { bookingNo } : {}), receiptUrl, value: savedPrice });
     } catch (submitErr) {
       setFormError(
         submitErr instanceof Error ? submitErr.message : '예약 저장에 실패했습니다. 다시 시도해 주세요.'
@@ -808,7 +885,7 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
               <div className="flex items-end justify-between gap-4">
                 <div>
                   <p className="text-[13px] font-medium text-stone-400">예약번호</p>
-                  <p className="mt-1 font-mono text-[15px] font-semibold text-stone-800">{done.id}</p>
+                  <p className="mt-1 font-mono text-[15px] font-semibold text-stone-800">{done.bookingNo || done.id}</p>
                 </div>
                 <div className="text-right">
                   <p className="text-[13px] font-medium text-stone-400">예상 요금</p>
@@ -1203,7 +1280,7 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
               <div className="min-w-0 flex-1">
                 <p className="text-[13px] font-medium text-stone-400">결제 예정</p>
                 <p className="truncate text-xl font-bold tabular-nums tracking-tight">
-                  {totalPrice.toLocaleString('ko-KR')}원
+                  {(confirmedPrice ?? totalPrice).toLocaleString('ko-KR')}원
                 </p>
               </div>
               <button

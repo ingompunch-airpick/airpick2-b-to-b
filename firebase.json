@@ -65,6 +65,13 @@
         }
       },
       {
+        "source": "/api/reservation-create",
+        "function": {
+          "functionId": "createReservation",
+          "region": "asia-northeast3"
+        }
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }
