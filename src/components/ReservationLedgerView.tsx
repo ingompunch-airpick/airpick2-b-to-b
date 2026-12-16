@@ -9,6 +9,7 @@ import {
   normalizeTerminalCode,
   terminalShortLabel,
 } from '../utils/airport';
+import { DatePickField } from './PickerFields';
 
 type DateBasis = 'intake' | 'exit';
 type StatusFilter = 'all' | ReservationStatus;
@@ -136,9 +137,9 @@ export default function ReservationLedgerView({
 
       <div className="bg-[#1C1C1E] border border-neutral-800/60 rounded-2xl p-3 space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={field} aria-label="시작일" />
+          <DatePickField value={from} onChange={setFrom} className={`${field} text-left`} ariaLabel="시작일" />
           <span className="text-zinc-500 text-[13px]">–</span>
-          <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={field} aria-label="종료일" />
+          <DatePickField value={to} onChange={setTo} className={`${field} text-left`} ariaLabel="종료일" minDate={from || undefined} />
           <button type="button" className={chip(basis === 'intake')} onClick={() => setBasis('intake')}>
             입고일
           </button>

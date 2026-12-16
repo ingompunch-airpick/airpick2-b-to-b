@@ -11,6 +11,8 @@ interface CustomDatePickerModalProps {
   blockedDates?: string[];
   /** 이 날짜 이후 선택 불가 (YYYY-MM-DD) */
   maxDate?: string;
+  /** 이 날짜 이전 선택 불가 (YYYY-MM-DD) */
+  minDate?: string;
 }
 
 export default function CustomDatePickerModal({
@@ -21,6 +23,7 @@ export default function CustomDatePickerModal({
   title = "날짜 선택",
   blockedDates = [],
   maxDate,
+  minDate,
 }: CustomDatePickerModalProps) {
   // Parse year, month, day from initial value
   const [currentYear, setCurrentYear] = useState<number>(() => {
@@ -100,12 +103,14 @@ export default function CustomDatePickerModal({
 
   const handleDateSelect = (dateStr: string) => {
     if (maxDate && dateStr > maxDate) return;
+    if (minDate && dateStr < minDate) return;
     setSelectedDateStr(dateStr);
   };
 
   const handleConfirm = () => {
     if (!selectedDateStr) return;
     if (maxDate && selectedDateStr > maxDate) return;
+    if (minDate && selectedDateStr < minDate) return;
     onSelect(selectedDateStr);
     onClose();
   };
@@ -201,7 +206,8 @@ export default function CustomDatePickerModal({
 
                   const isSelected = selectedDateStr === cell.dateStr;
                   const isPastMax = Boolean(maxDate && cell.dateStr > maxDate);
-                  const isBlocked = blockedDates.includes(cell.dateStr) || isPastMax;
+                  const isBeforeMin = Boolean(minDate && cell.dateStr < minDate);
+                  const isBlocked = blockedDates.includes(cell.dateStr) || isPastMax || isBeforeMin;
 
                   return (
                     <button

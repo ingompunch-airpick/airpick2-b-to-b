@@ -21,6 +21,7 @@ import { getAirportTerminals, resolveCompanyAirportId, type AirportTerminalDef }
 import type { Company } from '../types';
 import { companyParkingTypeAvailability } from '../utils/companyProfile';
 import type { ParkingSide } from '../utils/parkingSide';
+import { DatePickField } from './PickerFields';
 
 type Scene = 'usual' | 'date';
 type BlockLeg = ScheduleBlockRule['leg'];
@@ -493,12 +494,12 @@ export default function BlockoutCalendarModal({
                 <div className="space-y-2">
                   <p className="text-[13px] font-bold text-zinc-300">에어픽만 막는 날 (입고일)</p>
                   <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="date"
+                    <DatePickField
                       value={apDate}
-                      min={kstTodayYmd()}
-                      onChange={(e) => setApDate(e.target.value)}
-                      className="bg-neutral-900 border border-neutral-800 rounded-xl px-2.5 py-1.5 text-[13px] text-white"
+                      minDate={kstTodayYmd()}
+                      onChange={setApDate}
+                      ariaLabel="에어픽만 막는 날"
+                      className="bg-neutral-900 border border-neutral-800 rounded-xl px-2.5 py-1.5 text-[13px] text-white text-left"
                     />
                     {offersBoth ? (
                       <select

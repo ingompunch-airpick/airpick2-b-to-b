@@ -42,6 +42,8 @@ import TimePickerModal from './TimePickerModal';
 import { asianaRenamedHint } from '../utils/icnAirlineHints';
 import { alimtalkEntries, alimtalkTimeLabel } from '../utils/alimtalkStatus';
 import { resolveOperatorBrandLabel } from '../utils/operatorBrandLabel';
+import { DatePickField } from './PickerFields';
+
 function cn(...classes: (string | boolean | undefined | null)[]) {
   return classes.filter(Boolean).join(' ');
 }
@@ -573,10 +575,10 @@ export default function EditModal({
             <div className="flex items-center gap-2">
               <span className="w-10 shrink-0 text-[13px] font-black text-zinc-400">입고</span>
               <div className="flex-1 grid grid-cols-2 gap-2">
-                <input
-                  type="date"
+                <DatePickField
                   value={driverEditDepartureDate}
-                  onChange={(e) => setDriverEditDepartureDate(e.target.value)}
+                  onChange={setDriverEditDepartureDate}
+                  ariaLabel="입고일"
                   className="w-full bg-[#2C2C2E] border border-neutral-700/80 rounded-xl px-2.5 h-[42px] text-[13px] text-white font-bold outline-none focus:border-amber-500 text-center"
                 />
                 <button
@@ -591,10 +593,11 @@ export default function EditModal({
             <div className="flex items-center gap-2">
               <span className="w-10 shrink-0 text-[13px] font-black text-zinc-400">출고</span>
               <div className="flex-1 grid grid-cols-2 gap-2">
-                <input
-                  type="date"
+                <DatePickField
                   value={driverEditArrivalDate}
-                  onChange={(e) => setDriverEditArrivalDate(e.target.value)}
+                  onChange={setDriverEditArrivalDate}
+                  ariaLabel="출고일"
+                  minDate={driverEditDepartureDate || undefined}
                   className="w-full bg-[#2C2C2E] border border-neutral-700/80 rounded-xl px-2.5 h-[42px] text-[13px] text-white font-bold outline-none focus:border-amber-500 text-center"
                 />
                 <button
