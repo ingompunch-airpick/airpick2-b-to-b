@@ -11,6 +11,7 @@ import { parseHomepageCompanyIdFromPath } from './utils/homepageBookingPath.ts';
 import { parseReceiptCodeFromPath } from './utils/receipt.ts';
 import { parseAffiliateStatsPortal } from './utils/affiliate.ts';
 import { installGlobalErrorReporting, reportError } from './lib/errorReport.ts';
+import { installStaleChunkReload } from './lib/staleChunkReload.ts';
 import './index.css';
 import AppDialogHost from './components/AppDialogHost';
 
@@ -70,6 +71,7 @@ function resolveRootElement(): HTMLElement {
 }
 
 installGlobalErrorReporting();
+installStaleChunkReload();
 
 try {
   createRoot(resolveRootElement()).render(
