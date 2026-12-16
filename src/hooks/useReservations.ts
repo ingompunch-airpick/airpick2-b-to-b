@@ -27,7 +27,7 @@ import {
   hasPartnerCompanyClaim,
   isPlatformAdminUser,
 } from '../lib/firebaseAuth';
-import { patchReservation } from '../lib/reservationFirestore';
+import { patchReservation, ReservationChangeDeclinedError } from '../lib/reservationFirestore';
 import { isPending } from '../utils/reservationStatus';
 import {
   enrichReservationWritePatch,
@@ -704,6 +704,8 @@ export function useReservations({
           prev.map((r) => (r.id === resId ? { ...r, ...enriched } : r))
         );
       } catch (err) {
+        // 마감·만차 확인에서 직원이 「취소」 — 저장 안 함, 창은 열어 둔다
+        if (err instanceof ReservationChangeDeclinedError) throw err;
         console.warn('Reservation patch failed/offline:', err);
         const msg = err instanceof Error ? err.message : String(err);
         await appAlert(

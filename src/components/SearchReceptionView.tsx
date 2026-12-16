@@ -11,7 +11,23 @@ import {
   X,
   Settings
 } from 'lucide-react';
-import { createReservationId, persistReservation, patchReservation } from '../lib/reservationFirestore';
+import {
+  createReservationId,
+  persistReservation,
+  patchReservation,
+  phoneForSave,
+  ReservationChangeDeclinedError,
+} from '../lib/reservationFirestore';
+import { doc, getDoc } from 'firebase/firestore';
+import { db } from '../firebase';
+import {
+  BLOCK_TO_OVERRIDE,
+  StaffWindowBlockedError,
+  StaffWindowPriceChangedError,
+  newStaffRequestId,
+  submitStaffIntakeThroughWindow,
+  type StaffIntakeResult,
+} from '../lib/staffReservationWindow';
 import { createReceiptToken } from '../utils/receiptToken';
 import { assertHourlyCapacityAvailable } from '../lib/hourlyCapacityFirestore';
 import { assertParkingCapacityAvailable } from '../lib/parkingCapacityFirestore';
@@ -562,12 +578,108 @@ export default function SearchReceptionView({
       reservationPassword: reservationPassword.trim() || undefined,
     };
 
+    // 서버 창구로 먼저 보낸다 (12/16, ST- 예약번호). 서버가 마감·만차를 다시 보면 직원에게 묻고,
+    // 창구가 꺼져 있거나 인터넷이 끊겼으면 예전처럼 직접 저장한다(같은 예약 ID).
+    const operator = bookingPayload.createdByOperator || '업체 직원';
+    const requestId = newStaffRequestId();
+    const reasons = [...overrideReasons];
+    let expectedTotal = autoPrice;
+    let windowResult: StaffIntakeResult | null = null;
     try {
-      await persistReservation(id, bookingPayload);
+      for (let round = 0; round < 4; round++) {
+        try {
+          windowResult = await submitStaffIntakeThroughWindow(
+            {
+              companyId: partner.id,
+              userName: bookingPayload.userName,
+              phone: phoneForSave(bookingPayload.phone),
+              carModel: bookingPayload.carModel || '',
+              carNumber: bookingPayload.carNumber,
+              departureDate: depDateStr,
+              departureTime: depTimeStr,
+              departureTerminal,
+              arrivalDate: arrDateStr,
+              arrivalTime: arrTimeStr,
+              arrivalTerminal,
+              isIndoor,
+              departureAirline: departureAirline.trim(),
+              departureFlight: departureFlight.trim(),
+              arrivalAirline: arrivalAirline.trim(),
+              arrivalFlight: arrivalFlight.trim(),
+              destination: destination.trim(),
+              customerNotes: customerNotes.trim(),
+              reservationPassword: reservationPassword.trim(),
+              handoffType: bookingPayload.handoffType || null,
+            },
+            {
+              operator,
+              manualPrice: bookingPayload.priceManual ? totalPrice : null,
+              overrideReasons: reasons,
+              scheduleBlockOverride,
+              reservationId: id,
+            },
+            expectedTotal,
+            requestId
+          );
+          break;
+        } catch (windowErr) {
+          if (windowErr instanceof StaffWindowBlockedError) {
+            const reason = BLOCK_TO_OVERRIDE[windowErr.code] || 'capacity_full';
+            if (reasons.includes(reason)) throw windowErr;
+            if (!askOverride(reason, windowErr.message)) {
+              setIsSubmittingBooking(false);
+              return;
+            }
+            reasons.splice(0, reasons.length, ...overrideReasons);
+            continue;
+          }
+          if (windowErr instanceof StaffWindowPriceChangedError) {
+            const ok = window.confirm(
+              `화면 계산 ${autoPrice.toLocaleString('ko-KR')}원과 서버 계산 ${windowErr.totalPrice.toLocaleString('ko-KR')}원이 달라요.\n\n서버 금액으로 접수할까요? (금액을 직접 정하려면 「취소」 후 금액 직접 입력)`
+            );
+            if (!ok) {
+              setIsSubmittingBooking(false);
+              return;
+            }
+            expectedTotal = windowErr.totalPrice;
+            continue;
+          }
+          throw windowErr;
+        }
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      alert(`차량 번호 ${bookingPayload.carNumber} 접수가 저장되지 않았습니다.\n\n${msg}`);
+      setIsSubmittingBooking(false);
+      return;
+    }
+
+    try {
+      let saved: Reservation = { id, ...bookingPayload };
+      if (windowResult) {
+        saved = {
+          ...saved,
+          id: windowResult.id,
+          bookingNo: windowResult.bookingNo,
+          totalPrice: windowResult.totalPrice,
+          receiptToken: windowResult.receiptToken || bookingPayload.receiptToken,
+        };
+      } else {
+        // 답만 못 받고 서버에 이미 저장됐으면 그대로 쓴다 (예약이 두 건 되지 않게)
+        const existing = await getDoc(doc(db, 'reservations', id)).catch(() => null);
+        if (existing?.exists()) {
+          saved = { ...(existing.data() as Reservation), id };
+        } else {
+          await persistReservation(id, bookingPayload);
+        }
+      }
       onUpdateReservations((prev) => {
-        return [{ id, ...bookingPayload }, ...prev.filter((r) => r.id !== id)];
+        return [saved, ...prev.filter((r) => r.id !== saved.id)];
       });
-      alert(`차량 번호 ${bookingPayload.carNumber} 현장 접수가 완료됐습니다.`);
+      alert(
+        `차량 번호 ${bookingPayload.carNumber} 현장 접수가 완료됐습니다.` +
+          (saved.bookingNo ? `\n예약번호 ${saved.bookingNo}` : '')
+      );
       onNavigate('timeline');
       setUserName('');
       setCarModel('');
@@ -689,6 +801,8 @@ export default function SearchReceptionView({
       alert('예약 정보가 수정됐습니다.');
       setEditingSearchedRes(null);
     } catch (err) {
+      // 마감·만차 확인에서 「취소」 — 저장 안 함, 창은 열어 둔다
+      if (err instanceof ReservationChangeDeclinedError) return;
       // 실패하면 고친 내용이 남아 있게 창을 닫지 않는다
       alert(
         `수정 저장에 실패했습니다.\n\n인터넷 연결 후 다시 저장해 주세요.\n(${err instanceof Error ? err.message : String(err)})`

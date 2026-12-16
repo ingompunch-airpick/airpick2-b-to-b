@@ -29,6 +29,7 @@ import {
 import { cn } from './lib/utils';
 import { setErrorReportContext } from './lib/errorReport';
 import { useReservations } from './hooks/useReservations';
+import { ReservationChangeDeclinedError } from './lib/reservationFirestore';
 import { useSession } from './hooks/useSession';
 import { useCompanies } from './hooks/useCompanies';
 import { useAppNavigation } from './hooks/useAppNavigation';
@@ -346,7 +347,13 @@ export default function App() {
     if (!driverDetailRes || !driverDetailRes.id) return;
 
     const resId = driverDetailRes.id;
-    await handlePatchReservationFields(resId, updateData);
+    try {
+      await handlePatchReservationFields(resId, updateData);
+    } catch (err) {
+      // 마감·만차 확인에서 「취소」 — 고친 내용이 남아 있게 창을 닫지 않는다
+      if (err instanceof ReservationChangeDeclinedError) return;
+      throw err;
+    }
     setDriverDetailRes(null);
   };
 
