@@ -74,7 +74,6 @@ import {
   bookingSourceBadgeClass,
   bookingSourceLabel,
   resolveBookingSourceFromReservation,
-  isExternalCustomerBooking,
 } from '../utils/bookingSource';
 
 interface SearchReceptionViewProps {
@@ -161,7 +160,6 @@ export default function SearchReceptionView({
   const [editSearchedArrivalFlight, setEditSearchedArrivalFlight] = useState('');
   const [editSearchedDestination, setEditSearchedDestination] = useState('');
   const [editSearchedCustomerNotes, setEditSearchedCustomerNotes] = useState('');
-  const [editSearchedReservationPassword, setEditSearchedReservationPassword] = useState('');
   const [editSearchedTotalPrice, setEditSearchedTotalPrice] = useState(0);
   const [editSearchedPriceManual, setEditSearchedPriceManual] = useState(false);
   // New Contract Intake Form states
@@ -239,7 +237,6 @@ export default function SearchReceptionView({
   const [arrivalFlight, setArrivalFlight] = useState('');
   const [destination, setDestination] = useState('');
   const [customerNotes, setCustomerNotes] = useState('');
-  const [reservationPassword, setReservationPassword] = useState('');
   const [intakePriceManual, setIntakePriceManual] = useState(false);
   const [intakeTotalPrice, setIntakeTotalPrice] = useState(0);
   // Date and Time picker control states
@@ -575,7 +572,6 @@ export default function SearchReceptionView({
       destination: destination.trim() || undefined,
       customerNotes: customerNotes.trim() || undefined,
       userRequest: customerNotes.trim() || undefined,
-      reservationPassword: reservationPassword.trim() || undefined,
     };
 
     // 서버 창구로 먼저 보낸다 (12/16, ST- 예약번호). 서버가 마감·만차를 다시 보면 직원에게 묻고,
@@ -608,7 +604,6 @@ export default function SearchReceptionView({
               arrivalFlight: arrivalFlight.trim(),
               destination: destination.trim(),
               customerNotes: customerNotes.trim(),
-              reservationPassword: reservationPassword.trim(),
               handoffType: bookingPayload.handoffType || null,
             },
             {
@@ -697,7 +692,6 @@ export default function SearchReceptionView({
       setArrivalFlight('');
       setDestination('');
       setCustomerNotes('');
-      setReservationPassword('');
       setIntakePriceManual(false);
       setIntakeTotalPrice(0);
     } catch (err: unknown) {
@@ -789,10 +783,6 @@ export default function SearchReceptionView({
       updatedAt: new Date().toISOString(),
       updatedBy: isEmployee ? employeeName : (isSuperAdmin ? '본사 마스터(최고관리자)' : '업체 마스터'),
     };
-    if (!isExternalCustomerBooking(editingSearchedRes)) {
-      // reservationPassword는 Firestore 보호 필드 — 클라이언트 수정 불가 (생성 시에만 저장)
-    }
-
     try {
       await patchReservation(editingSearchedRes.id || '', updatePayload);
       onUpdateReservations((prev) =>
@@ -964,7 +954,6 @@ export default function SearchReceptionView({
                         );
                         setEditSearchedDestination(target.destination || '');
                         setEditSearchedCustomerNotes(target.customerNotes || target.userRequest || '');
-                        setEditSearchedReservationPassword(target.reservationPassword || '');
                         setEditSearchedTotalPrice(Number(target.totalPrice) || 0);
                         setEditSearchedPriceManual(!!target.priceManual);
                       }}
@@ -1230,17 +1219,6 @@ export default function SearchReceptionView({
                     onChange={(e) => setCustomerNotes(e.target.value)}
                     placeholder="고객 요청 메모"
                     className="w-full px-3 py-2 bg-neutral-950 border border-neutral-850 rounded-xl text-zinc-100 text-[13px] font-bold outline-none focus:border-amber-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-[13px] text-zinc-500 font-bold block mb-1">예약 비밀번호</label>
-                  <input
-                    type="text"
-                    value={reservationPassword}
-                    onChange={(e) => setReservationPassword(e.target.value)}
-                    placeholder="4자리 숫자"
-                    maxLength={8}
-                    className="w-full px-3 py-2 bg-neutral-950 border border-neutral-850 rounded-xl text-zinc-100 text-[13px] font-bold outline-none focus:border-amber-500 font-mono"
                   />
                 </div>
               </div>
@@ -1674,12 +1652,6 @@ export default function SearchReceptionView({
                     <label className="text-[13px] text-zinc-500 font-bold block mb-1">고객 요청사항</label>
                     <input type="text" value={editSearchedCustomerNotes} onChange={(e) => setEditSearchedCustomerNotes(e.target.value)} className="w-full px-2 py-2 bg-neutral-955 border border-neutral-800 rounded-xl text-zinc-200 text-[13px] font-bold outline-none focus:border-amber-500" />
                   </div>
-                  {!isExternalCustomerBooking(editingSearchedRes) && (
-                  <div>
-                    <label className="text-[13px] text-zinc-500 font-bold block mb-1">예약 비밀번호</label>
-                    <input type="text" value={editSearchedReservationPassword} onChange={(e) => setEditSearchedReservationPassword(e.target.value)} className="w-full px-2 py-2 bg-neutral-955 border border-neutral-800 rounded-xl text-zinc-200 text-[13px] font-bold outline-none focus:border-amber-500 font-mono" />
-                  </div>
-                  )}
                 </div>
               </div>
 

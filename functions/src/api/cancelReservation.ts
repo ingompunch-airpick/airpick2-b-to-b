@@ -2,7 +2,10 @@ import * as admin from 'firebase-admin';
 import { onRequest } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 
-import { reservationPasswordMatches } from '../reservations/publicReservation';
+import {
+  isAirpickSiteReservation,
+  reservationPasswordMatches,
+} from '../reservations/publicReservation';
 import { portoneApiSecret } from '../payments/config';
 import { customerRefundRatio, refundReservationPayment } from '../payments/reservationPayment';
 import { resolveReservationPassword } from '../reservations/reservationSecrets';
@@ -77,6 +80,11 @@ export const cancelReservation = onRequest(
       }
 
       const data = snap.data() as Record<string, unknown>;
+      // 업체 홈페이지·직원 접수 예약은 에어픽 사이트에서 취소하지 않는다 — 없는 예약과 같은 답
+      if (!isAirpickSiteReservation(data)) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
 
       // 회원으로 접수한 예약은 로그인한 본인이면 비밀번호 없이 연다. 비회원 예약은 비밀번호로만.
       const ownedByMember = await requestOwnsMemberReservation(req, data);
