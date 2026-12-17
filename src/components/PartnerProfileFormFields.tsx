@@ -321,6 +321,12 @@ export default function PartnerProfileFormFields({
         <div>
           <label className={labelCls}>주차장 사진</label>
           <p className={hintCls}>첫 장이 대표 사진이에요. 최대 {MAX_PARKING_PHOTOS}장.</p>
+          {profile.facilityType === 'mixed' && (
+            <p className={hintCls}>
+              실내·야외를 둘 다 하면 아래 주차장 목록에서 주차장마다 사진을 올려 주세요. 손님이 야외로 찾으면
+              야외 사진, 실내로 찾으면 실내 사진이 나와요.
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             {photos.map((url, index) => (
               <div
@@ -378,6 +384,7 @@ export default function PartnerProfileFormFields({
           })
         }
         variant={variant}
+        galleryPhotos={photos}
       />
 
       <DocumentAutoImport
