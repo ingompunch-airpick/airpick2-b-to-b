@@ -495,6 +495,9 @@ export async function createReservationThroughWindow(input: WindowInput): Promis
   const companySnap = await db.collection('companies').doc(f.companyId).get();
   if (!companySnap.exists) throw new WindowError(404, 'company_not_found');
   const company = (companySnap.data() || {}) as Record<string, unknown>;
+  // 본사가 정지한 업체 — 손님 사이트·업체 홈페이지 예약을 받지 않는다 (점검 서-12).
+  // 직원 접수는 아래 마감 검사에서 「업체 마감」으로 걸리고, 본사가 확인하면 넘길 수 있다
+  if (!staff && company.status === 'suspended') throw new WindowError(409, 'suspended');
   const companyName = str(company.name, 80) || f.companyId;
 
   // 인계 방식·상품 — 손님 사이트 BookingModal 과 같은 규칙. 업체 홈페이지는 상품·대면 요금 없이 기본 요금만(예전과 같게)

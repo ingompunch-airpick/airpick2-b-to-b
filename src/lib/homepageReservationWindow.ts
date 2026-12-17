@@ -42,6 +42,7 @@ export class HomepagePriceChangedError extends Error {
 
 const SOLD_OUT_MESSAGES: Record<string, string> = {
   closed: '이 날짜는 업체가 예약을 받지 않아요.',
+  suspended: '이 업체는 지금 예약을 받지 않아요.',
   parking_full: '방금 주차 자리가 다 찼어요.',
   hour_full: '방금 그 시간대 접수가 다 찼어요.',
   day_full: '방금 그날 접수가 다 찼어요.',

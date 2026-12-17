@@ -5,7 +5,7 @@ import { logger } from 'firebase-functions';
 import { GoogleAuth } from 'google-auth-library';
 import sharp from 'sharp';
 import { randomUUID } from 'node:crypto';
-import { PLATFORM_ADMIN_EMAILS } from '../admin/constants';
+import { isPlatformAdminClaims } from '../admin/constants';
 import { kstToday } from '../ops/insuranceExpiry';
 import { findRrns, maskRects, maskSvg, symbolsFromVisionPage } from './rrn';
 import {
@@ -60,8 +60,7 @@ export async function googlePost<T>(url: string, data: unknown): Promise<T> {
 async function assertCompanyAccess(request: CallableRequest, companyId: string): Promise<void> {
   const token = request.auth?.token;
   if (!request.auth || !token) throw new HttpsError('unauthenticated', '로그인이 필요합니다.');
-  const email = typeof token.email === 'string' ? token.email.trim().toLowerCase() : '';
-  if (email && (PLATFORM_ADMIN_EMAILS as readonly string[]).includes(email)) return;
+  if (isPlatformAdminClaims(token)) return;
   const partner = typeof token.partnerCompanyId === 'string' ? token.partnerCompanyId : '';
   if (!partner) throw new HttpsError('permission-denied', '업체 계정으로 로그인해 주세요.');
   await assertPartnerSessionActive(request.auth.uid, token);

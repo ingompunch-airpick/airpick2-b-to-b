@@ -8,6 +8,8 @@ async function skipReject(_id: string, _tag: string, _detail: string): Promise<v
 }
 
 type PolicyCompany = {
+  /** 본사가 정지한 업체 — 예약을 받지 않는다 (점검 서-12) */
+  status?: string;
   isOpen?: boolean;
   blockedDates?: unknown;
   blockedDatesIndoor?: unknown;
@@ -190,6 +192,12 @@ export async function enforceBookingPolicyOnCreate(
   const companySnap = await admin.firestore().collection('companies').doc(companyId).get();
   if (!companySnap.exists) return false;
   const company = (companySnap.data() || {}) as PolicyCompany;
+
+  // 본사가 정지한 업체는 손님 사이트·업체 홈페이지·직접 저장 모두 받지 않는다 (점검 서-12)
+  if (company.status === 'suspended') {
+    await reject(reservationId, 'bookingPolicy', `suspended company=${companyId}`);
+    return true;
+  }
 
   if (company.isOpen === false) {
     await reject(reservationId, 'bookingPolicy', `closed company=${companyId}`);

@@ -125,10 +125,9 @@ export function useSession({ companiesRef, setCurrentView }: UseSessionParams) {
       isLocalAdmin ||
       isSuperAdmin ||
       isMasterAdmin ||
-      user?.email === 'drive5746@gmail.com' ||
-      user?.email === 'ingompunch@gmail.com' ||
+      isPlatformAdminUser(user) ||
       (isEmployee && employeeRole === 'admin'),
-    [isLocalAdmin, isSuperAdmin, isMasterAdmin, user?.email, isEmployee, employeeRole]
+    [isLocalAdmin, isSuperAdmin, isMasterAdmin, user, isEmployee, employeeRole]
   );
 
   useEffect(() => {

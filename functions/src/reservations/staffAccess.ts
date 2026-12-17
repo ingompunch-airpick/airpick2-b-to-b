@@ -1,17 +1,18 @@
 import * as admin from 'firebase-admin';
+import { isPlatformAdminClaims } from '../admin/constants';
 
 /**
  * 이 로그인이 이 업체의 직원·본사인지 — firestore.rules 의 isPlatformAdmin / partnerCanAccessCompany 와 같은 규칙.
  * 예약 만들기 창구의 직원 접수(b2b)·예약 바꾸기에서 쓴다 (2026-12-16).
  */
 
-const PLATFORM_ADMIN_EMAILS = new Set(['drive5746@gmail.com', 'ingompunch@gmail.com']);
 const WAWA_IDS = new Set(['wawa', 'wawa_valet', '와와', '와와발렛']);
 const COMPANY_ID = /^[a-z0-9_]{1,64}$/;
 
 export type StaffToken = {
   uid: string;
   email?: string;
+  email_verified?: boolean;
   firebase?: { sign_in_provider?: string };
   partnerCompanyId?: unknown;
   employeeId?: unknown;
@@ -19,9 +20,7 @@ export type StaffToken = {
 };
 
 export function isPlatformAdminToken(token: StaffToken): boolean {
-  const provider = String(token.firebase?.sign_in_provider || '');
-  if (provider === 'anonymous') return false;
-  return typeof token.email === 'string' && PLATFORM_ADMIN_EMAILS.has(token.email);
+  return isPlatformAdminClaims(token);
 }
 
 export async function staffCanAccessCompany(token: StaffToken, companyId: string): Promise<boolean> {

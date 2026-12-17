@@ -1,7 +1,7 @@
 import * as admin from 'firebase-admin';
 import { logger } from 'firebase-functions';
 import { onCall, HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
-import { COMPANY_ID_RE, PLATFORM_ADMIN_EMAILS } from './constants';
+import { COMPANY_ID_RE, isPlatformAdminClaims } from './constants';
 import {
   resolveEmployeeForVerify,
   resolveLoginPasswordForVerify,
@@ -48,11 +48,7 @@ async function releaseLoginAttempts(locks: LoginLock[]): Promise<void> {
 }
 
 function isPlatformAdminToken(request: CallableRequest): boolean {
-  const email =
-    typeof request.auth?.token?.email === 'string'
-      ? request.auth.token.email.trim().toLowerCase()
-      : '';
-  return !!email && (PLATFORM_ADMIN_EMAILS as readonly string[]).includes(email);
+  return isPlatformAdminClaims(request.auth?.token);
 }
 
 async function tryIssueCustomToken(input: {

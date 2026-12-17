@@ -14,6 +14,8 @@ import { auth, db } from '../firebase';
 import { ensureFirestoreAuth } from './firebaseAuth';
 import {
   AFFILIATE_COLLECTION,
+  AFFILIATE_PRIVATE_COLLECTION,
+  AFFILIATE_PRIVATE_KEYS,
   AFFILIATE_SECRETS_COLLECTION,
   DEFAULT_AFFILIATE_MARKETING_BUDGET_WON,
   assertAffiliateBudgetAllocation,
@@ -34,7 +36,74 @@ export type CreateAffiliateResult = AffiliateRow & {
 };
 
 
-function coerceAffiliateDoc(id: string, raw: Record<string, unknown>): AffiliateRow {
+type AffiliatePrivate = { phone?: string; memo?: string; createdByEmail?: string };
+
+function readPrivate(raw: Record<string, unknown> | undefined): AffiliatePrivate {
+  if (!raw) return {};
+  const out: AffiliatePrivate = {};
+  if (typeof raw.phone === 'string' && raw.phone.trim()) out.phone = raw.phone.trim().slice(0, 20);
+  if (typeof raw.memo === 'string' && raw.memo.trim()) out.memo = raw.memo.trim().slice(0, 200);
+  if (typeof raw.createdByEmail === 'string' && raw.createdByEmail.trim()) {
+    out.createdByEmail = raw.createdByEmail.trim().slice(0, 120);
+  }
+  return out;
+}
+
+function hasLegacyPrivate(raw: Record<string, unknown>): boolean {
+  return AFFILIATE_PRIVATE_KEYS.some((k) => k in raw);
+}
+
+/** 본사 전용 칸 읽기 — 본사가 아니면 규칙이 막으니 빈 값 */
+async function readPrivateDoc(id: string): Promise<AffiliatePrivate> {
+  try {
+    const snap = await getDoc(doc(db, AFFILIATE_PRIVATE_COLLECTION, id));
+    return snap.exists() ? readPrivate(snap.data() as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** 공개 문서 예산 칸 — 규칙이 요구하는 칸을 같이 맞춘다 */
+function budgetFields(row: AffiliateRow) {
+  return {
+    marketingBudgetWon: row.marketingBudgetWon,
+    customerDiscountWon: row.customerDiscountWon,
+    referrerCreditWon: row.referrerCreditWon,
+  };
+}
+
+/**
+ * 예전 문서: 공개 affiliates 에 있던 전화·메모·만든 계정을 본사 전용 문서로 옮기고 공개 문서에서 지운다 (점검 직-7).
+ * 본사 전용 문서 저장이 실패하면 공개 문서를 지우지 않는다.
+ */
+async function moveLegacyPrivate(row: AffiliateRow, raw: Record<string, unknown>): Promise<void> {
+  const legacy = readPrivate(raw);
+  if (Object.keys(legacy).length) {
+    await setDoc(
+      doc(db, AFFILIATE_PRIVATE_COLLECTION, row.id),
+      { ...legacy, updatedAt: new Date().toISOString() },
+      { merge: true }
+    );
+  }
+  await updateDoc(doc(db, AFFILIATE_COLLECTION, row.id), {
+    ...budgetFields(row),
+    updatedAt: new Date().toISOString(),
+    phone: deleteField(),
+    memo: deleteField(),
+    createdByEmail: deleteField(),
+  });
+}
+
+function coerceAffiliateDoc(
+  id: string,
+  raw: Record<string, unknown>,
+  priv: AffiliatePrivate = {}
+): AffiliateRow {
+  // 본사 전용 문서가 먼저, 없으면 예전 공개 문서 값
+  const legacy = readPrivate(raw);
+  const phone = priv.phone ?? legacy.phone;
+  const memo = priv.memo ?? legacy.memo;
+  const createdByEmail = priv.createdByEmail ?? legacy.createdByEmail;
   const customerDiscountWon = normalizeAffiliateRewardWon(raw.customerDiscountWon);
   const referrerCreditWon = normalizeAffiliateRewardWon(raw.referrerCreditWon);
   const hasBudget = raw.marketingBudgetWon !== undefined && raw.marketingBudgetWon !== null;
@@ -55,33 +124,42 @@ function coerceAffiliateDoc(id: string, raw: Record<string, unknown>): Affiliate
     referrerCreditWon,
     createdAt: String(raw.createdAt || ''),
     updatedAt: String(raw.updatedAt || ''),
-    ...(typeof raw.phone === 'string' && raw.phone.trim()
-      ? { phone: raw.phone.trim() }
-      : {}),
-    ...(typeof raw.memo === 'string' && raw.memo.trim()
-      ? { memo: raw.memo.trim() }
-      : {}),
-    ...(typeof raw.createdByEmail === 'string'
-      ? { createdByEmail: raw.createdByEmail }
-      : {}),
+    ...(phone ? { phone } : {}),
+    ...(memo ? { memo } : {}),
+    ...(createdByEmail ? { createdByEmail } : {}),
   };
 }
 
 export async function listAffiliates(): Promise<AffiliateRow[]> {
   await ensureFirestoreAuth();
-  const snap = await getDocs(
-    query(collection(db, AFFILIATE_COLLECTION), orderBy('createdAt', 'desc'))
-  );
-  return snap.docs.map((d) => coerceAffiliateDoc(d.id, d.data() as Record<string, unknown>));
+  const [snap, privSnap] = await Promise.all([
+    getDocs(query(collection(db, AFFILIATE_COLLECTION), orderBy('createdAt', 'desc'))),
+    getDocs(collection(db, AFFILIATE_PRIVATE_COLLECTION)).catch(() => null),
+  ]);
+  const privById = new Map<string, AffiliatePrivate>();
+  privSnap?.docs.forEach((d) => privById.set(d.id, readPrivate(d.data() as Record<string, unknown>)));
+
+  const rows = snap.docs.map((d) => {
+    const raw = d.data() as Record<string, unknown>;
+    const row = coerceAffiliateDoc(d.id, raw, privById.get(d.id));
+    // 본사 전용 문서를 읽을 수 있을 때만 옮긴다 (규칙 배포 전이면 건너뜀)
+    if (privSnap && hasLegacyPrivate(raw)) {
+      void moveLegacyPrivate(row, raw).catch((err) =>
+        console.warn('affiliate private move skipped', d.id, err)
+      );
+    }
+    return row;
+  });
+  return rows;
 }
 
 export async function getAffiliate(code: string): Promise<AffiliateRow | null> {
   const id = normalizeAffiliateCode(code);
   if (!id) return null;
   await ensureFirestoreAuth();
-  const snap = await getDoc(doc(db, AFFILIATE_COLLECTION, id));
+  const [snap, priv] = await Promise.all([getDoc(doc(db, AFFILIATE_COLLECTION, id)), readPrivateDoc(id)]);
   if (!snap.exists()) return null;
-  return coerceAffiliateDoc(snap.id, snap.data() as Record<string, unknown>);
+  return coerceAffiliateDoc(snap.id, snap.data() as Record<string, unknown>, priv);
 }
 
 export async function createAffiliate(input: {
@@ -128,20 +206,29 @@ export async function createAffiliate(input: {
     referrerCreditWon,
     createdAt: now,
     updatedAt: now,
-    ...(input.phone?.trim() ? { phone: input.phone.trim().slice(0, 20) } : {}),
-    ...(input.memo?.trim() ? { memo: input.memo.trim().slice(0, 200) } : {}),
-    ...(auth.currentUser?.email
-      ? { createdByEmail: auth.currentUser.email }
-      : {}),
   };
+  // 파트너 전화·본사 메모·만든 계정은 본사만 읽는 문서에 (점검 직-7). 공개 문서는 링크 할인에 필요한 칸만
+  const priv = readPrivate({
+    phone: input.phone,
+    memo: input.memo,
+    createdByEmail: auth.currentUser?.email ?? undefined,
+  });
   const initialPassword = generateAffiliatePortalPassword();
   await setDoc(ref, payload);
+  if (Object.keys(priv).length) {
+    try {
+      await setDoc(doc(db, AFFILIATE_PRIVATE_COLLECTION, code), { ...priv, updatedAt: now });
+    } catch {
+      // 새 규칙 배포 전 — 예전처럼 공개 문서에 둔다. 다음에 제휴 화면을 열면 옮긴다
+      await updateDoc(ref, { ...priv });
+    }
+  }
   // 제휴사는 affiliates(+secrets)만 생성 — companies / 업체 Gate 계정은 절대 만들지 않음
   await setDoc(doc(db, AFFILIATE_SECRETS_COLLECTION, code), {
     password: initialPassword,
     updatedAt: now,
   });
-  return { id: code, ...payload, initialPassword };
+  return { id: code, ...payload, ...priv, initialPassword };
 }
 
 /** 제휴 실적 포털 비밀번호 설정·재발급 */
@@ -228,15 +315,39 @@ export async function updateAffiliate(
     next.name = name;
   }
   if (patch.status !== undefined) next.status = patch.status;
+
+  const privPatch: Record<string, unknown> = {};
+  const legacy = readPrivate(snap.data() as Record<string, unknown>);
+  if (legacy.createdByEmail) privPatch.createdByEmail = legacy.createdByEmail;
   if (patch.phone !== undefined) {
-    next.phone = patch.phone?.trim()
-      ? patch.phone.trim().slice(0, 20)
-      : deleteField();
+    privPatch.phone = patch.phone?.trim() ? patch.phone.trim().slice(0, 20) : deleteField();
+  } else if (legacy.phone) {
+    privPatch.phone = legacy.phone;
   }
   if (patch.memo !== undefined) {
-    next.memo = patch.memo?.trim()
-      ? patch.memo.trim().slice(0, 200)
-      : deleteField();
+    privPatch.memo = patch.memo?.trim() ? patch.memo.trim().slice(0, 200) : deleteField();
+  } else if (legacy.memo) {
+    privPatch.memo = legacy.memo;
+  }
+  let privSaved = true;
+  if (Object.keys(privPatch).length) {
+    try {
+      await setDoc(
+        doc(db, AFFILIATE_PRIVATE_COLLECTION, id),
+        { ...privPatch, updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+    } catch {
+      privSaved = false;
+    }
+  }
+  if (privSaved) {
+    // 예전 문서에 남은 본사 전용 칸은 공개 문서에서 지운다 (점검 직-7)
+    for (const key of AFFILIATE_PRIVATE_KEYS) next[key] = deleteField();
+  } else {
+    // 새 규칙 배포 전 — 예전처럼 공개 문서에 둔다
+    if (patch.phone !== undefined) next.phone = privPatch.phone;
+    if (patch.memo !== undefined) next.memo = privPatch.memo;
   }
 
   await updateDoc(ref, next);
@@ -251,6 +362,11 @@ export async function deleteAffiliate(code: string): Promise<void> {
     await deleteDoc(doc(db, AFFILIATE_SECRETS_COLLECTION, id));
   } catch {
     // secrets 없으면 무시
+  }
+  try {
+    await deleteDoc(doc(db, AFFILIATE_PRIVATE_COLLECTION, id));
+  } catch {
+    // 본사 전용 문서 없으면 무시
   }
 }
 

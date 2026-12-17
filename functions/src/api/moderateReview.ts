@@ -2,7 +2,7 @@ import * as admin from 'firebase-admin';
 import { onRequest } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 
-import { PLATFORM_ADMIN_EMAILS } from '../admin/constants';
+import { isPlatformAdminClaims } from '../admin/constants';
 import { recomputeCompanyRating } from '../reviews/aggregate';
 
 type ReqLike = {
@@ -39,7 +39,7 @@ async function assertReviewAdmin(
       const email = String(decoded.email || '')
         .trim()
         .toLowerCase();
-      if (email && (PLATFORM_ADMIN_EMAILS as readonly string[]).includes(email)) {
+      if (email && isPlatformAdminClaims(decoded)) {
         return { email, via: 'token' };
       }
       res.status(403).json({ error: 'forbidden' });

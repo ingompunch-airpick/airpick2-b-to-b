@@ -32,7 +32,11 @@ const GAMMA_PHOTO = 'reservations/gamma/g1/images/car.jpg';
 
 let env: RulesTestEnvironment;
 
-const hq = () => env.authenticatedContext('hq_user', { email: 'ingompunch@gmail.com' });
+const hq = () =>
+  env.authenticatedContext('hq_user', { email: 'ingompunch@gmail.com', email_verified: true });
+/** 본사 주소지만 이메일 인증을 안 한 계정 (점검 서-8) */
+const hqUnverified = () =>
+  env.authenticatedContext('hq_unverified', { email: 'drive5746@gmail.com', email_verified: false });
 const staff = (companyId: string) =>
   env.authenticatedContext(`partner_${companyId}`, {
     partnerCompanyId: companyId,
@@ -236,4 +240,35 @@ test('지운 직원은 남은 토큰으로도 예약·차량 사진·서류를 �
   await assertSucceeds(open(staff('gamma'), GAMMA_PHOTO));
   // employeeIds 가 아직 없는 예전 업체 문서는 직원 토큰을 그대로 받는다
   await assertSucceeds(open(employee('alpha', 'e_old'), ORIGINALS[0]));
+});
+
+test('본사 주소라도 이메일 인증을 안 했으면 본사 권한이 없다', async () => {
+  await assertFails(open(hqUnverified(), ORIGINALS[0]));
+  await assertFails(hqUnverified().firestore().doc('companyHqPrivate/alpha').get());
+  await assertSucceeds(hq().firestore().doc('companyHqPrivate/alpha').get());
+});
+
+test('제휴 공개 문서에는 전화·메모를 못 넣고, 본사 전용 문서는 본사만 읽는다', async () => {
+  const base = {
+    code: 'tester',
+    name: '테스트 제휴',
+    status: 'active',
+    createdAt: '2026-12-17T00:00:00.000Z',
+    updatedAt: '2026-12-17T00:00:00.000Z',
+    marketingBudgetWon: 10000,
+    customerDiscountWon: 5000,
+    referrerCreditWon: 5000,
+  };
+  await assertFails(hq().firestore().doc('affiliates/tester').set({ ...base, phone: '010-0000-0000' }));
+  await assertSucceeds(hq().firestore().doc('affiliates/tester').set(base));
+  await assertSucceeds(nobody().firestore().doc('affiliates/tester').get());
+
+  const priv = { phone: '010-0000-0000', memo: '본사 메모', updatedAt: base.updatedAt };
+  await assertSucceeds(hq().firestore().doc('affiliatePrivate/tester').set(priv));
+  await assertFails(hq().firestore().doc('affiliatePrivate/tester').set({ ...priv, budget: 1 }));
+  await assertFails(nobody().firestore().doc('affiliatePrivate/tester').get());
+  await assertFails(guest().firestore().doc('affiliatePrivate/tester').get());
+  await assertFails(staff('alpha').firestore().doc('affiliatePrivate/tester').get());
+  await assertFails(hqUnverified().firestore().doc('affiliatePrivate/tester').get());
+  await assertSucceeds(hq().firestore().doc('affiliatePrivate/tester').get());
 });
