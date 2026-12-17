@@ -6,15 +6,23 @@
  *
  * - 읽기 전용. 예약·결제를 만들거나 바꾸지 않는다. 금액은 pricing/quote 계산을 그대로 쓴다.
  * - 받는 값은 터미널·실내/야외·날짜·시각·업체 ID뿐. 개인정보를 받지 않고, IP·요청 내용을 저장하지 않는다.
- * - 만차·날짜별 마감은 보지 않는다(1단계). 예약 화면이 확인한다.
- * - 업체 문서는 1분 기억해 두고, 응답은 2분 동안 같은 주소에 다시 쓰이게 한다.
+ * - 만차·날짜별 마감은 손님 목록과 같은 규칙으로 가린다(12/18 2단계, pricing/quoteAvailability).
+ *   대수 한도는 손님 사이트가 읽는 집계 문서(capacity, parkingOccupancy)만 읽는다. 예약 문서는 읽지 않는다.
+ * - 업체 문서는 1분 기억해 두고, 응답은 1분 동안 같은 주소에 다시 쓰이게 한다(만차가 자주 바뀐다).
  * - 하루 호출 수만 quoteStats/{날짜} 에 센다(부른 곳 종류별).
  */
 import * as admin from 'firebase-admin';
 import { onRequest } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 
-import { buildQuoteRows, kstYmd, parseQuoteQuery } from '../pricing/quoteList';
+import { buildQuoteRows, kstYmd, parseQuoteQuery, type QuoteRow, type QuoteSearch } from '../pricing/quoteList';
+import {
+  applyAvailability,
+  capacityDocIds,
+  capacitySnapshotFromDocs,
+  needsCapacity,
+  type CapacitySnapshot,
+} from '../pricing/quoteAvailability';
 import {
   renderQuoteErrorHtml,
   renderQuoteErrorJson,
@@ -35,6 +43,38 @@ async function loadCompanies(): Promise<CompanyDoc[]> {
   const docs = snap.docs.map((d) => ({ id: d.id, data: (d.data() || {}) as Record<string, unknown> }));
   companyCache = { at: now, docs };
   return docs;
+}
+
+/**
+ * 대수 한도가 켜진 업체만 집계 문서를 읽는다 (업체마다 입고일 capacity 문서 + parkingOccupancy 문서, 별칭 포함).
+ * 읽기에 실패하면 그 업체는 대수 한도를 통과시킨다 — 손님 사이트와 같고, 예약할 때 서버가 다시 본다.
+ */
+async function loadCapacity(
+  rows: QuoteRow[],
+  docsById: Map<string, Record<string, unknown>>,
+  search: QuoteSearch
+): Promise<Map<string, CapacitySnapshot>> {
+  const caps = new Map<string, CapacitySnapshot>();
+  const ids = [...new Set(rows.map((r) => r.companyId))].filter((id) => needsCapacity(docsById.get(id) ?? {}));
+  if (!ids.length) return caps;
+  const db = admin.firestore();
+  await Promise.all(
+    ids.map(async (id) => {
+      try {
+        const aliases = capacityDocIds(id);
+        const refs = [
+          ...aliases.map((a) => db.collection('capacity').doc(`${a}__${search.inDate}`)),
+          ...aliases.map((a) => db.collection('parkingOccupancy').doc(a)),
+        ];
+        const snaps = await db.getAll(...refs);
+        const data = snaps.map((snap) => (snap.exists ? (snap.data() as Record<string, unknown>) : undefined));
+        caps.set(id, capacitySnapshotFromDocs(data.slice(0, aliases.length), data.slice(aliases.length)));
+      } catch (err) {
+        logger.warn('quotePage: 집계 문서 읽기 실패 — 대수 한도 통과', { companyId: id, err: String(err) });
+      }
+    })
+  );
+  return caps;
 }
 
 /** 부른 곳 종류 — 통계용 이름만 남긴다 (User-Agent 원문은 저장하지 않는다) */
@@ -107,9 +147,13 @@ export const quotePage = onRequest(
     }
 
     try {
-      const rows = buildQuoteRows(await loadCompanies(), parsed.search);
+      const docs = await loadCompanies();
+      const docsById = new Map(docs.map((d) => [d.id, d.data]));
+      const priced = buildQuoteRows(docs, parsed.search);
+      const caps = await loadCapacity(priced, docsById, parsed.search);
+      const rows = applyAvailability(priced, docsById, caps, parsed.search, now.getTime());
       await countCall(kind, json ? 'json' : 'html', true);
-      res.set('Cache-Control', 'public, max-age=60, s-maxage=120');
+      res.set('Cache-Control', 'public, max-age=30, s-maxage=60');
       if (json) res.status(200).json(renderQuoteJson(parsed.search, rows, now));
       else res.status(200).type('html').send(renderQuoteHtml(parsed.search, rows, now));
     } catch (err) {

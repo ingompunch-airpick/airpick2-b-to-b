@@ -13,7 +13,7 @@ const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
 const NOTES = [
   '금액은 이 일정의 총액이에요. 야간·2터미널·맡기는 방식 추가요금이 들어 있어요.',
-  '만차·마감 여부는 예약 화면에서 확인돼요. 금액은 예약 화면에 나오는 금액이 최종이에요.',
+  '이 일정에 만차인 업체는 금액 없이 따로 적었어요. 남은 자리와 금액은 예약 화면에서 마지막으로 확인돼요.',
   '결제는 현장 결제예요. 온라인 결제는 준비 중이에요.',
   '출국과 귀국 터미널이 다르면 예약 화면에서 귀국 터미널을 따로 골라요. 한쪽이라도 2터미널이면 2터미널 추가요금이 한 번 붙는 업체가 있어요.',
   '에어픽과 입점 업체는 인천국제공항공사가 지정한 공식 주차대행 업체가 아니에요. 에어픽은 사설 주차대행을 비교·예약하는 중개 서비스예요.',
@@ -26,6 +26,11 @@ function esc(s: unknown): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+/** 예약할 수 있는 줄인지 — 만차 표시가 없으면 가능으로 본다 */
+function isOpenRow(row: QuoteRow): boolean {
+  return row.available !== false;
 }
 
 export function won(n: number): string {
@@ -117,7 +122,8 @@ export function renderQuoteJson(search: QuoteSearch, rows: QuoteRow[], now: Date
       timeAssumed: search.timeAssumed,
       partner: search.partnerId || null,
     },
-    partners: rows.map((row) => ({
+    partners: rows.filter(isOpenRow).map((row) => ({
+      available: true,
       id: row.companyId,
       name: row.name,
       terminal: row.terminal,
@@ -141,6 +147,17 @@ export function renderQuoteJson(search: QuoteSearch, rows: QuoteRow[], now: Date
       bookingUrl: `${SITE}${bookingPath(row, search)}`,
       partnerPage: `${SITE}/partners/${encodeURIComponent(row.companyId)}/`,
     })),
+    soldOut: rows
+      .filter((row) => !isOpenRow(row))
+      .map((row) => ({
+        available: false,
+        id: row.companyId,
+        name: row.name,
+        terminal: row.terminal,
+        parking: row.lot,
+        status: '만차',
+        partnerPage: `${SITE}/partners/${encodeURIComponent(row.companyId)}/`,
+      })),
     sortedBy: 'total_asc',
     notes: NOTES,
     pageUrl: `${SITE}/quote?${quoteQueryString(search)}`,
@@ -217,25 +234,43 @@ function rowHtml(row: QuoteRow, search: QuoteSearch): string {
 
 export function renderQuoteHtml(search: QuoteSearch, rows: QuoteRow[], now: Date): string {
   const days = rows[0]?.quote.days;
+  const open = rows.filter(isOpenRow);
+  const soldOut = rows.filter((row) => !isOpenRow(row));
   const period = `${dateLabel(search.inDate, search.inTime)} 맡김 ~ ${dateLabel(search.outDate, search.outTime)} 찾음`;
   const title = `인천공항 ${scopeLabel(search)} 주차대행 요금 — ${search.inDate} ~ ${search.outDate} | 에어픽`;
   const assumed = search.timeAssumed
     ? `\n        <p class="note">주소에 시각이 없어 ${search.inTime} 맡김·${search.outTime} 찾음으로 계산했어요. 밤이나 새벽이면 야간 요금이 붙을 수 있으니 시각을 넣어 다시 확인해 주세요.</p>`
     : '';
-  const list = rows.length
-    ? rows.map((row) => rowHtml(row, search)).join('\n')
+  const list = open.length
+    ? open.map((row) => rowHtml(row, search)).join('\n')
     : `        <div class="card">
-          <p>이 조건으로 예약할 수 있는 업체가 지금은 없어요.</p>
+          <p>이 조건으로 예약할 수 있는 업체가 지금은 없어요.${soldOut.length ? ' 아래 업체는 이 일정에 만차예요.' : ''}</p>
           <p><a href="/pricing/">요금 안내</a> · <a href="/">일정 넣고 업체 보기</a></p>
         </div>`;
+  const soldOutHtml = soldOut.length
+    ? `
+      <section class="section" id="sold-out">
+        <h2>이 일정에 만차인 곳</h2>
+        <ul>
+${soldOut
+  .map(
+    (row) =>
+      `          <li><a href="/partners/${esc(encodeURIComponent(row.companyId))}/">${esc(row.name)}</a> · ${terminalLabel(row.terminal)} · ${lotLabel(row.lot)} · 만차</li>`
+  )
+  .join('\n')}
+        </ul>
+        <p class="muted">날짜나 시각을 바꾸면 자리가 있을 수 있어요.</p>
+      </section>
+`
+    : '';
   const body = `
       <header class="hero">
         <p class="eyebrow">인천공항 주차대행 · 일정별 요금</p>
         <h1>인천공항 ${esc(scopeLabel(search))} 주차대행 요금</h1>
         <p class="answer">${esc(period)}${days ? ` (${days}일)` : ''}</p>
         <p>${
-          rows.length
-            ? `에어픽에 입점한 사설 주차대행 업체 ${new Set(rows.map((r) => r.companyId)).size}곳의 이 일정 총액이에요. 금액이 낮은 순서로 적었어요.`
+          open.length
+            ? `이 일정에 예약할 수 있는 에어픽 입점 사설 주차대행 업체 ${new Set(open.map((r) => r.companyId)).size}곳의 총액이에요. 금액이 낮은 순서로 적었어요.`
             : '에어픽에 입점한 사설 주차대행 업체의 일정별 총액을 보여 주는 페이지예요.'
         }</p>
         <p class="muted">확인 시각: ${esc(checkedAtLabel(now))}</p>${assumed}
@@ -245,7 +280,7 @@ export function renderQuoteHtml(search: QuoteSearch, rows: QuoteRow[], now: Date
         <h2>업체별 총액</h2>
 ${list}
       </section>
-
+${soldOutHtml}
       <section class="section" id="notes">
         <h2>알아 둘 것</h2>
         <ul>

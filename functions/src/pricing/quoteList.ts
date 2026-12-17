@@ -10,7 +10,7 @@
  *  - 주소 칸 읽기: airpick-b2c src/utils/bookingSearchFromQuery.ts
  * 손님 사이트 규칙을 바꾸면 여기와 test/quoteList.test.js 의 정답표(airpick-b2c scripts/dev-quote-parity.ts 로 뽑음)를 같이 바꾼다.
  *
- * 하지 않는 것(1단계): 만차·날짜별 마감·당일 마감. 예약 화면이 확인한다.
+ * 만차·날짜별 마감은 quoteAvailability.ts 가 따로 붙인다(12/18 2단계).
  */
 import {
   quotePrice,
@@ -67,6 +67,8 @@ export interface QuoteRow {
   lot: Lot;
   handoff: Handoff;
   quote: Quote;
+  /** 손님 목록 기준 예약 가능 여부 (quoteAvailability.applyAvailability 가 붙인다). 없으면 가능으로 본다 */
+  available?: boolean;
 }
 
 const ERROR_MESSAGES: Record<QuoteQueryErrorCode, string> = {
