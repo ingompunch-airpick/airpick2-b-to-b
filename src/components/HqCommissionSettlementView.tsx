@@ -16,6 +16,7 @@ import {
   type HqSettlementStatus,
 } from '../lib/hqSettlementStatus';
 import { monthLabelFromPrefix, shiftMonthPrefix } from '../utils/hqAnalytics';
+import { subscribeHqPrivate, withHqCommissionTerms, type HqPrivateTerms } from '../lib/hqPrivateFirestore';
 import {
   B2C_COMMISSION_START_YMD,
   buildCommissionCsv,
@@ -58,10 +59,17 @@ const won = (n: number) => `${n.toLocaleString()}원`;
 
 export default function HqCommissionSettlementView({
   reservations,
-  companies,
+  companies: publicCompanies,
   monthPrefix,
   onMonthPrefixChange,
 }: Props) {
+  // 수수료율은 본사 전용 문서(companyHqPrivate)에서 — 공개 업체 문서에는 없다 (점검 손-3)
+  const [hqPrivate, setHqPrivate] = useState<Record<string, HqPrivateTerms>>({});
+  useEffect(() => subscribeHqPrivate(setHqPrivate), []);
+  const companies = useMemo(
+    () => withHqCommissionTerms(publicCompanies, hqPrivate),
+    [publicCompanies, hqPrivate]
+  );
   const todayYmd = getKSTDateOnlyString();
   const monthMax = todayYmd.slice(0, 7);
   const [focusId, setFocusId] = useState<string | null>(null);

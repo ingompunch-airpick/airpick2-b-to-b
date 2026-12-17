@@ -1,5 +1,11 @@
 import * as admin from 'firebase-admin';
-import { extractSettlementMemo, moveLegacySettlementMemo, writeSettlementMemo } from './settlementMemo';
+import {
+  extractCommissionTerms,
+  extractSettlementMemo,
+  moveLegacyCompanyPrivate,
+  writeCommissionTerms,
+  writeSettlementMemo,
+} from './settlementMemo';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { assertPlatformAdmin } from './assertPlatformAdmin';
 import {
@@ -169,6 +175,7 @@ export const adminUpsertCompany = onCall(
       }
       const password = extractPassword(patch);
       const settlementMemo = extractSettlementMemo(patch);
+      const commissionTerms = extractCommissionTerms(patch);
       const snap = await ref.get();
       if (!snap.exists) {
         throw new HttpsError('not-found', `companies/${companyId} 문서가 없습니다.`);
@@ -180,11 +187,13 @@ export const adminUpsertCompany = onCall(
         // 비밀번호가 바뀌면 예전 비밀번호로 로그인해 있던 마스터 기기를 끊는다
         if (changed) await revokeMasterSessions(companyId);
       }
-      // 정산 메모는 본사 전용 문서로 — 공개 업체 문서에는 남기지 않는다
+      // 정산 메모·수수료율·정산 방식은 본사 전용 문서로 — 공개 업체 문서에는 남기지 않는다 (점검 손-3)
+      await moveLegacyCompanyPrivate(companyId, snap.data(), actor);
       if (settlementMemo !== null) {
         await writeSettlementMemo(companyId, settlementMemo, actor);
-      } else {
-        await moveLegacySettlementMemo(companyId, snap.data(), actor);
+      }
+      if (commissionTerms) {
+        await writeCommissionTerms(companyId, commissionTerms, actor);
       }
 
       // FieldValue.delete() 는 omitUndefinedDeep 에 넣으면 센티널이 깨짐
@@ -194,6 +203,8 @@ export const adminUpsertCompany = onCall(
           ...cleanPatch,
           password: admin.firestore.FieldValue.delete(),
           settlementMemo: admin.firestore.FieldValue.delete(),
+          commissionRate: admin.firestore.FieldValue.delete(),
+          commissionMode: admin.firestore.FieldValue.delete(),
           updatedAt: now,
           updatedBy: actor,
         },
@@ -222,6 +233,7 @@ export const adminUpsertCompany = onCall(
     const isPrimary = document.isOperatorPrimary !== false;
     const password = extractPassword(document);
     const settlementMemo = extractSettlementMemo(document);
+    const commissionTerms = extractCommissionTerms(document);
 
     if (isPrimary) {
       if (!password) {
@@ -268,6 +280,9 @@ export const adminUpsertCompany = onCall(
     await stripPasswordFromCompanyDoc(companyId);
     if (settlementMemo) {
       await writeSettlementMemo(companyId, settlementMemo, actor);
+    }
+    if (commissionTerms) {
+      await writeCommissionTerms(companyId, commissionTerms, actor);
     }
 
     return { ok: true as const, companyId, mode };

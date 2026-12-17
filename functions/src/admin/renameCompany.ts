@@ -1,4 +1,5 @@
 import * as admin from 'firebase-admin';
+import { HQ_PRIVATE_COLLECTION } from './settlementMemo';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { assertPlatformAdmin } from './assertPlatformAdmin';
 import { COMPANY_ID_RE, PROTECTED_COMPANY_IDS } from './constants';
@@ -163,6 +164,16 @@ export const adminRenameCompany = onCall(
     for (const secret of secrets.docs) {
       await toRef.collection('secrets').doc(secret.id).set(secret.data());
     }
+    // 입금 계좌(paymentInfo)·본사 전용 문서(정산 메모·수수료율)도 새 아이디로 (점검 손-3)
+    const paymentInfo = await fromRef.collection('paymentInfo').get();
+    for (const info of paymentInfo.docs) {
+      await toRef.collection('paymentInfo').doc(info.id).set(info.data());
+    }
+    const hqPrivateFrom = db().collection(HQ_PRIVATE_COLLECTION).doc(fromId);
+    const hqPrivate = await hqPrivateFrom.get();
+    if (hqPrivate.exists) {
+      await db().collection(HQ_PRIVATE_COLLECTION).doc(toId).set(hqPrivate.data() || {}, { merge: true });
+    }
 
     const reservations = await rewriteField('reservations', fromId, toId);
     const reviews = await rewriteField('reviews', fromId, toId);
@@ -181,6 +192,10 @@ export const adminRenameCompany = onCall(
     for (const secret of secrets.docs) {
       await secret.ref.delete();
     }
+    for (const info of paymentInfo.docs) {
+      await info.ref.delete();
+    }
+    if (hqPrivate.exists) await hqPrivateFrom.delete();
     await fromRef.delete();
     await toRef.update({ renameFrom: admin.firestore.FieldValue.delete() });
 
