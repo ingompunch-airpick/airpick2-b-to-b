@@ -53,6 +53,8 @@ import { getIcnArrival } from './api/icnArrival';
 export { deleteMyAccount } from './members/deleteMyAccount';
 export { adjustMemberPoints } from './points/adjust';
 export { recordVisit, recordPartnerVisit } from './visits/recordVisit';
+/** 견적 주소(/quote) — 읽기 전용. 날짜별 업체 총액을 글자로 돌려준다 */
+export { quotePage } from './api/quotePage';
 import { dispatchErrorReports, reportClientError } from './ops/errorReports';
 
 export {
