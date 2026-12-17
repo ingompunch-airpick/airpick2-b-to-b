@@ -38,17 +38,17 @@ const STANDARD_TERMS = [
   {
     title: '제1조 (서비스의 개시와 종료)',
     body:
-      '본 서비스는 고객이 부스에서 접수증을 발급받은 시점에 개시되며, 차량을 고객에게 인도한 시점에 종료됩니다. 서비스는 연중무휴 24시간 운영합니다.',
+      '본 서비스는 입점업체가 고객의 차량을 인수한 시점에 개시되며, 차량을 고객에게 인도한 시점에 종료됩니다. 운영 시간은 입점업체 안내를 따릅니다.',
   },
   {
     title: '제2조 (차량 손해 및 보상)',
     body:
-      '회사는 차량 인수부터 인도까지 발생한 손해에 대해 책임을 집니다. 고객은 차량 인도 시 외관을 확인해야 합니다. 단, 인도 후 현장을 이탈한 뒤 제기하는 손해, 천재지변, 기존 손상, 미세 스크래치, 마모에 따른 고장 등은 보상 대상에서 제외될 수 있습니다.',
+      '주차대행 서비스는 이 접수증에 적힌 입점업체가 직접 제공하며, 차량 인수부터 인도까지 발생한 손해는 입점업체가 가입한 보험과 입점업체의 기준에 따라 처리합니다. 에어픽은 예약을 중개하는 통신판매중개자로 주차대행 서비스의 당사자가 아닙니다. 고객은 차량 인도 시 외관을 확인해 주세요. 인도 후 현장을 떠난 뒤 제기하는 손해, 천재지변, 기존 손상, 미세 스크래치, 마모에 따른 고장 등은 보상 대상에서 제외될 수 있습니다.',
   },
   {
     title: '제3조 (귀중품 보관)',
     body:
-      '현금 및 귀중품은 고객이 직접 휴대하시기 바랍니다. 보관이 필요한 물품은 접수 시 목록을 작성·서명해야 하며, 그렇지 않은 경우 분실·손상에 대해 회사가 책임지지 않습니다.',
+      '현금 및 귀중품은 고객이 직접 휴대하시기 바랍니다. 보관이 필요한 물품은 접수 시 입점업체에 알려 목록을 남겨 주세요. 알리지 않은 물품의 분실·손상은 보상 대상에서 제외될 수 있습니다.',
   },
 ] as const;
 
@@ -382,10 +382,14 @@ export default function VehicleReceiptPage({ code }: VehicleReceiptPageProps) {
     const intakeAt = formatShortDateTime(reservation.departureDate, reservation.departureTime);
     const arrivalAt = formatShortDateTime(reservation.arrivalDate, reservation.arrivalTime);
 
+    // 예전에 업체 문서에 잘못 채워진 1545-5746 은 등록하지 않은 것으로 본다 (점검 홈-20)
+    const savedPhone = [company?.phone, (company as Company & { customerCenter?: string })?.customerCenter].find(
+      (p) => typeof p === 'string' && p.trim() && p.replace(/\D/g, '') !== '15455746'
+    );
     const companyPhoneRaw =
-      company?.phone ||
-      (company as Company & { customerCenter?: string })?.customerCenter ||
-      '1545-5746';
+      savedPhone ||
+      // 업체 전화를 등록하지 않았을 때만 — 에어픽 고객센터 (점검 홈-20)
+      '0507-1328-5746';
     const companyPhone = maskPhoneForDisplay(companyPhoneRaw);
 
     // 출고 완료 뒤에는 반납 장소를 고정으로 쓰지 않는다 — 그날그날 업체가 전화로 안내
@@ -406,7 +410,9 @@ export default function VehicleReceiptPage({ code }: VehicleReceiptPageProps) {
         (typeof company?.pickupLocation === 'string' && company.pickupLocation.trim()) ||
         PICKUP_CONTACT_FALLBACK;
 
+    // 손님이 전화로 불러 주는 번호 — 업체가 예약번호로 찾을 수 있게 예약번호를 먼저 (점검 홈-10)
     const docNo =
+      reservation.bookingNo ||
       reservation.receiptCode ||
       reservation.id ||
       (reservation.receiptToken ? reservation.receiptToken.slice(0, 12).toUpperCase() : '') ||

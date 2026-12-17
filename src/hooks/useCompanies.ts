@@ -131,7 +131,8 @@ export function useCompanies({
         id: selectedId,
         name: '',
         region: airportRegionLabel(),
-        phone: '1545-5746',
+        // 업체 전화가 없으면 비워 둔다 — 예전엔 1545-5746 을 채워 저장 때 업체 문서에 들어갔다 (점검 홈-20)
+        phone: '',
         logo: '',
         isIndoor: true,
         facilityType: 'mixed',
@@ -148,7 +149,7 @@ export function useCompanies({
         const foundComp = (companies || []).find((c) => c.id === selectedId);
         if (foundComp) {
           targetCompanyInfo.name = formatPartnerDisplayName(foundComp.name, foundComp.id);
-          targetCompanyInfo.phone = foundComp.phone || '1545-5746';
+          targetCompanyInfo.phone = foundComp.phone || '';
           targetCompanyInfo.logo = foundComp.image_url || '';
           targetCompanyInfo.region = airportRegionLabel(foundComp.airport);
         } else {

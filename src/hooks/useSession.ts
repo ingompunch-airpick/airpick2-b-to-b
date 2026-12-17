@@ -408,7 +408,7 @@ export function useSession({ companiesRef, setCurrentView }: UseSessionParams) {
             id: AIRPICK_HQ_ID,
             name: '에어픽',
             region: '플랫폼 본사',
-            phone: '1545-5746',
+            phone: '0507-1328-5746',
             logo: '',
           };
           setCurrentCompanyId(AIRPICK_HQ_ID);

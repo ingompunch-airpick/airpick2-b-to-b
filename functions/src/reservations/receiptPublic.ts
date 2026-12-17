@@ -2,6 +2,8 @@ import type { ReservationRecord } from './types';
 
 export interface ReceiptPublicDto {
   id: string;
+  /** 예약번호(AP-·HP-·ST-) — 접수증 「No.」에 쓴다 (점검 손-26·홈-10). 예전 예약에는 없다 */
+  bookingNo?: string;
   companyId?: string;
   companyName: string;
   userName: string;
@@ -51,6 +53,7 @@ export function toReceiptPublic(
 
   return {
     id,
+    bookingNo: str(raw, 'bookingNo') || undefined,
     companyId: str(raw, 'companyId') || undefined,
     companyName: str(raw, 'companyName', '주차대행'),
     userName: str(raw, 'userName', '고객'),

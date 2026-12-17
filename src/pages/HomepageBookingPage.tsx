@@ -73,6 +73,8 @@ import {
   homepageFirstTouchFields,
 } from '../utils/homepageFirstTouch';
 import { recordHomepageBookingPageView } from '../lib/partnerHomepageVisit';
+import { cameFromHomepage, companyHomepageUrl } from '../utils/companyHomepageUrl';
+import { isLikelyCarNumber } from '../utils/carNumberFormat';
 import { formatPhoneInput, isValidMobilePhone } from '../utils/phone';
 
 type Terminal = string;
@@ -207,6 +209,33 @@ function readEntryReferrer(companyId: string): string | null {
   }
 }
 
+/**
+ * 업체 홈 요금 계산기에서 넘긴 일정 (?dep=YYYY-MM-DDTHH:mm&arr=…&t=T1|T2&lot=indoor|outdoor, 점검 홈-14).
+ * 이미 지난 시각이거나 순서가 맞지 않으면 쓰지 않는다 — 예약 화면 기본값으로 연다.
+ */
+export function readTripFromSearch(
+  search: string,
+  nowLocal: string
+): { depLocal: string; arrLocal: string; terminal: Terminal; isIndoor: boolean | null } | null {
+  try {
+    const params = new URLSearchParams(search);
+    const dep = params.get('dep') || '';
+    const arr = params.get('arr') || '';
+    const re = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+    if (!re.test(dep) || !re.test(arr) || dep < nowLocal || arr <= dep) return null;
+    const t = params.get('t');
+    const lot = params.get('lot');
+    return {
+      depLocal: dep,
+      arrLocal: arr,
+      terminal: t === 'T1' || t === 'T2' ? t : '',
+      isIndoor: lot === 'indoor' ? true : lot === 'outdoor' ? false : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 interface HomepageBookingPageProps {
   companyId: string;
 }
@@ -217,14 +246,24 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
   const [company, setCompany] = useState<Company | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  /** 「업체 홈으로」 — 직전 페이지가 아니라 업체 홈페이지 주소 (점검 홈-9). 모르면 버튼을 숨긴다 */
+  const homepageUrl = companyHomepageUrl(company);
 
-  const [depLocal, setDepLocal] = useState(() => restored?.depLocal || getKSTDateTimeLocalString(0));
-  const [arrLocal, setArrLocal] = useState(() =>
-    restored?.arrLocal || getKSTDateTimeLocalString(3 * 24 * 60 * 60 * 1000)
+  // 업체 홈 계산기에서 넘긴 일정 — 완료 화면을 되살리는 경우가 아니면 이것으로 시작한다 (점검 홈-14)
+  const [trip] = useState(() =>
+    restored ? null : readTripFromSearch(window.location.search, getKSTDateTimeLocalString(0))
   );
-  const [departureTerminal, setDepartureTerminal] = useState<Terminal>(() => restored?.departureTerminal || '');
-  const [arrivalTerminal, setArrivalTerminal] = useState<Terminal>(() => restored?.arrivalTerminal || '');
-  const [isIndoor, setIsIndoor] = useState(() => restored?.isIndoor ?? true);
+  const [depLocal, setDepLocal] = useState(() => restored?.depLocal || trip?.depLocal || getKSTDateTimeLocalString(0));
+  const [arrLocal, setArrLocal] = useState(() =>
+    restored?.arrLocal || trip?.arrLocal || getKSTDateTimeLocalString(3 * 24 * 60 * 60 * 1000)
+  );
+  const [departureTerminal, setDepartureTerminal] = useState<Terminal>(
+    () => restored?.departureTerminal || trip?.terminal || ''
+  );
+  const [arrivalTerminal, setArrivalTerminal] = useState<Terminal>(
+    () => restored?.arrivalTerminal || trip?.terminal || ''
+  );
+  const [isIndoor, setIsIndoor] = useState(() => restored?.isIndoor ?? trip?.isIndoor ?? true);
 
   const [userName, setUserName] = useState('');
   const [phone, setPhone] = useState(() => restored?.phone || '');
@@ -564,6 +603,8 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
     }
     if (!carModel.trim()) return '차량 모델을 입력해 주세요.';
     if (!carNumber.trim()) return '차량번호를 입력해 주세요.';
+    // 오타가 섞이면 업체가 현장에서 차를 찾기 어렵다 (점검 홈-19)
+    if (!isLikelyCarNumber(carNumber)) return '차량번호를 확인해 주세요. (예: 12가3456)';
     if (!dep.date || !arr.date || !dep.time || !arr.time) {
       return '입고·출고 일정을 선택해 주세요.';
     }
@@ -949,9 +990,9 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
                 >
                   새 예약하기
                 </button>
-                {entryReferrer ? (
+                {homepageUrl ? (
                   <a
-                    href={entryReferrer}
+                    href={homepageUrl}
                     className="flex min-h-11 items-center justify-center rounded-2xl bg-stone-100 text-[15px] font-bold text-stone-800"
                   >
                     업체 홈으로
@@ -1003,12 +1044,12 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
           className="rounded-[1.75rem] bg-white shadow-[0_20px_50px_-28px_rgba(28,25,23,0.35)]"
         >
           <header className="rounded-t-[1.75rem] bg-gradient-to-br from-stone-900 via-stone-800 to-stone-700 px-6 pb-7 pt-8 text-white">
-            {entryReferrer ? (
+            {homepageUrl ? (
               <a
-                href={entryReferrer}
+                href={homepageUrl}
                 onClick={(e) => {
-                  // 업체 홈에서 왔으면 뒤로가기(스크롤 위치 유지), 아니면 주소로 이동
-                  if (window.history.length > 1) {
+                  // 그 업체 홈에서 바로 왔으면 뒤로가기(스크롤 위치 유지), 아니면 업체 홈 주소로 이동 (점검 홈-9)
+                  if (cameFromHomepage(entryReferrer, homepageUrl) && window.history.length > 1) {
                     e.preventDefault();
                     window.history.back();
                   }
@@ -1300,6 +1341,22 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
                 {submitting ? '예약 중…' : '예약하기'}
               </button>
             </div>
+            {/* 개인정보 안내 (점검 홈-2, 12/17) */}
+            <p className="mt-2.5 text-[12px] font-medium leading-relaxed text-stone-500">
+              예약하기를 누르면 입력한 이름·연락처·차량번호·일정이 {displayName}에 전달되어 예약 접수와 안내(알림톡)에
+              쓰입니다. 예약 시스템은 에어픽이 운영합니다.
+              {companyId === 'wawa' || companyId === 'bucks'
+                ? ' 광고 효과 측정을 위해 연락처를 암호화해 Google에 보낼 수 있습니다.'
+                : ''}{' '}
+              <a
+                href="https://www.xn--oh5b1bw17d.kr/privacy/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-bold underline underline-offset-2"
+              >
+                개인정보처리방침
+              </a>
+            </p>
           </div>
         </form>
       </div>
