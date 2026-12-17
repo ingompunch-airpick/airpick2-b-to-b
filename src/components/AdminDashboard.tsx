@@ -1,5 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { moveLegacySettlementMemosOnce, subscribeSettlementMemos } from '../lib/hqPrivateFirestore';
+import {
+  moveLegacySettlementMemosOnce,
+  subscribeHqPrivate,
+  withHqCommissionTerms,
+  type HqPrivateTerms,
+} from '../lib/hqPrivateFirestore';
 import { rereadBusinessRegistrations } from '../lib/documentImportApi';
 import { useReservationRange, monthRange } from '../contexts/ReservationRangeContext';
 import { createPortal } from 'react-dom';
@@ -131,13 +136,13 @@ export default function AdminDashboard({
     const [mf, mt] = monthRange(getKSTMonthOnlyString(), 0);
     useReservationRange(mf, mt);
   }
-  /** 정산 메모는 본사 전용 문서에서 읽는다 (공개 업체 문서에 두지 않음) */
-  const [hqMemos, setHqMemos] = useState<Record<string, string>>({});
+  /** 정산 메모·수수료율은 본사 전용 문서에서 읽는다 (공개 업체 문서에 두지 않음, 점검 손-3) */
+  const [hqPrivate, setHqPrivate] = useState<Record<string, HqPrivateTerms>>({});
   useEffect(() => {
     moveLegacySettlementMemosOnce();
-    return subscribeSettlementMemos(setHqMemos);
+    return subscribeHqPrivate(setHqPrivate);
   }, []);
-  const memoOf = (p: PartnerCompany) => hqMemos[p.companyId] ?? p.settlementMemo ?? '';
+  const memoOf = (p: PartnerCompany) => hqPrivate[p.companyId]?.settlementMemo ?? p.settlementMemo ?? '';
 
   /** 「입점 신청 → 새 업체로 등록」에서 넘어온 값 (계약·기준표) */
   const [prefill, setPrefill] = useState(() => peekRegisterPrefill());
@@ -415,7 +420,7 @@ export default function AdminDashboard({
     });
     {
       // 기본값 없음 — 넣은 값 그대로, 안 넣었으면 빈칸 (2026-12-12 대표 결정)
-      const rate = companyCommissionRate(company);
+      const rate = company ? companyCommissionRate(withHqCommissionTerms([company], hqPrivate)[0]) : null;
       setEditCommissionPercent(rate == null ? '' : rateLabelPercent(rate));
     }
     setEditProfile(readPartnerProfileFromCompany(company));
@@ -583,8 +588,6 @@ export default function AdminDashboard({
             name: editName.trim(),
             phone: editPhone.trim(),
             representative: editRep.trim(),
-            commissionRate,
-            commissionMode: 'invoice' as const,
             alimtalk: alimtalkPatch,
             businessRegistration: { ...(c.businessRegistration || {}), ...bizPatch },
           };
