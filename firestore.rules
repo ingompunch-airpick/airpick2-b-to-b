@@ -18,7 +18,9 @@ service cloud.firestore {
         && request.auth.token.email in [
           'drive5746@gmail.com',
           'ingompunch@gmail.com'
-        ];
+        ]
+        // 이메일 인증을 마친 계정만 (점검 서-8, 12/17)
+        && request.auth.token.email_verified == true;
     }
 
     /** 파트너 커스텀 토큰 — verifyPartnerLogin 발급 claim */
@@ -591,7 +593,26 @@ service cloud.firestore {
         && request.resource.data.referrerCreditWon >= 0
         && request.resource.data.referrerCreditWon <= 1000000
         && request.resource.data.customerDiscountWon + request.resource.data.referrerCreditWon
-          <= request.resource.data.marketingBudgetWon;
+          <= request.resource.data.marketingBudgetWon
+        // 누구나 읽는 문서 — 파트너 전화·본사 메모·만든 계정은 affiliatePrivate 에만 (점검 직-7)
+        && !request.resource.data.keys().hasAny(['phone', 'memo', 'createdByEmail']);
+      allow delete: if isPlatformAdmin()
+        && affiliateId.matches('^[a-z0-9_]{3,16}$');
+    }
+
+    // 제휴 파트너 전화·본사 메모·만든 본사 계정 — 본사만 (점검 직-7, 12/17)
+    match /affiliatePrivate/{affiliateId} {
+      allow get, list: if isPlatformAdmin();
+      allow create, update: if isPlatformAdmin()
+        && affiliateId.matches('^[a-z0-9_]{3,16}$')
+        && request.resource.data.keys().hasOnly(['phone', 'memo', 'createdByEmail', 'updatedAt'])
+        && request.resource.data.updatedAt is string
+        && (!('phone' in request.resource.data)
+          || (request.resource.data.phone is string && request.resource.data.phone.size() <= 20))
+        && (!('memo' in request.resource.data)
+          || (request.resource.data.memo is string && request.resource.data.memo.size() <= 200))
+        && (!('createdByEmail' in request.resource.data)
+          || (request.resource.data.createdByEmail is string && request.resource.data.createdByEmail.size() <= 120));
       allow delete: if isPlatformAdmin()
         && affiliateId.matches('^[a-z0-9_]{3,16}$');
     }

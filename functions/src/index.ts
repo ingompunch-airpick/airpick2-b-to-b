@@ -121,7 +121,7 @@ export const freezeHqMonthSnapshots = onSchedule(
   }
 );
 
-/** 매일 04:00 KST — 출차 10일 사진 삭제. 예약 문서는 삭제하지 않음(PURGE_RESERVATION_DOCUMENTS=false). */
+/** 매일 04:00 KST — 출차 10일 사진 삭제, 출고 5년 지난 예약 문서 삭제(retention.ts). */
 export const purgeExpiredReservationData = onSchedule(
   {
     schedule: '0 4 * * *',

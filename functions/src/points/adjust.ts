@@ -1,6 +1,6 @@
 import * as admin from 'firebase-admin';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
-import { PLATFORM_ADMIN_EMAILS } from '../admin/constants';
+import { isPlatformAdminClaims } from '../admin/constants';
 
 /** 한 번에 지급·회수할 수 있는 최대 포인트 — 잘못 친 숫자(0 하나 더)를 막는다 */
 const MAX_ADJUST_WON = 100_000;
@@ -15,11 +15,7 @@ const REASON_MAX = 100;
 export const adjustMemberPoints = onCall(
   { region: 'asia-northeast3', maxInstances: 5 },
   async (request) => {
-    const email =
-      typeof request.auth?.token?.email === 'string'
-        ? request.auth.token.email.trim().toLowerCase()
-        : '';
-    if (!email || !(PLATFORM_ADMIN_EMAILS as readonly string[]).includes(email)) {
+    if (!isPlatformAdminClaims(request.auth?.token)) {
       throw new HttpsError('permission-denied', '본사 계정만 포인트를 지급·회수할 수 있습니다.');
     }
 

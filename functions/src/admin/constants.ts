@@ -4,6 +4,25 @@ export const PLATFORM_ADMIN_EMAILS = [
   'ingompunch@gmail.com',
 ] as const;
 
+/** 로그인 토큰에서 본사 판단에 쓰는 칸 */
+export type PlatformAdminTokenLike = {
+  email?: unknown;
+  email_verified?: unknown;
+  firebase?: { sign_in_provider?: unknown };
+};
+
+/**
+ * 본사 계정인가 — 두 주소 중 하나이고, 이메일 인증을 마친 계정만 (점검 서-8, 12/17 대표 결정).
+ * firestore.rules · storage.rules 의 isPlatformAdmin() 과 같은 조건.
+ */
+export function isPlatformAdminClaims(token: PlatformAdminTokenLike | null | undefined): boolean {
+  if (!token) return false;
+  if (String(token.firebase?.sign_in_provider || '') === 'anonymous') return false;
+  const email = typeof token.email === 'string' ? token.email.trim().toLowerCase() : '';
+  if (!email || !(PLATFORM_ADMIN_EMAILS as readonly string[]).includes(email)) return false;
+  return token.email_verified === true;
+}
+
 export const COMPANY_ID_RE = /^[a-z0-9_]{1,64}$/;
 
 /** 삭제 금지 — 플랫폼 본사 문서 */

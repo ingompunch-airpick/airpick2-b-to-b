@@ -1,8 +1,12 @@
-/** false면 예약 문서는 삭제하지 않는다. 사진만 PHOTO 일수로 지운다. */
-export const PURGE_RESERVATION_DOCUMENTS = false;
+/**
+ * 출고한 예약 문서를 보관 기간이 지나면 지운다 (점검 서-13, 12/17).
+ * 개인정보처리방침 제3조 「계약·결제 기록 5년」과 같다. 지우기 전에 그달 합계(hqMonthSnapshots)가 있어야 하고,
+ * 재방문 기록은 남긴다. 첫 삭제 대상은 2030년 이후에 생긴다.
+ */
+export const PURGE_RESERVATION_DOCUMENTS = true;
 
-/** 문서 삭제를 다시 켤 때만 사용. 지금은 무기한 보관. */
-export const RESERVATION_DATA_RETENTION_DAYS = 365;
+/** 출고 후 예약 문서 보관 일수 — 5년(윤년 두 번까지 넣어 1,827일). 전자상거래법 시행령 제6조 계약·결제 기록 5년 */
+export const RESERVATION_DATA_RETENTION_DAYS = 1827;
 
 /** 출차 후 Storage 차량·스크래치 사진 보관 일수. 이 날이 지나면 파일과 URL을 지운다. */
 export const PHOTO_STORAGE_RETENTION_DAYS = 10;

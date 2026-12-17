@@ -9,6 +9,12 @@
 
 export const AFFILIATE_COLLECTION = 'affiliates';
 
+/** 파트너 전화·본사 메모·만든 본사 계정 — 본사만 읽는다. 공개 affiliates 문서에는 두지 않는다 (점검 직-7) */
+export const AFFILIATE_PRIVATE_COLLECTION = 'affiliatePrivate';
+
+/** 공개 affiliates 문서에 있으면 안 되는 칸 (예전 문서는 본사가 제휴 화면을 열 때 옮긴다) */
+export const AFFILIATE_PRIVATE_KEYS = ['phone', 'memo', 'createdByEmail'] as const;
+
 /** 실적 포털용 비밀번호 — 공개 affiliates 문서와 분리 */
 export const AFFILIATE_SECRETS_COLLECTION = 'affiliateSecrets';
 

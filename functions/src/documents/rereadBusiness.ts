@@ -1,7 +1,7 @@
 import * as admin from 'firebase-admin';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
-import { PLATFORM_ADMIN_EMAILS } from '../admin/constants';
+import { isPlatformAdminClaims } from '../admin/constants';
 import { readDocument } from './analyzeDocuments';
 
 /**
@@ -57,9 +57,7 @@ export function storagePathFromUrl(url: string, bucketName: string, companyId: s
 export const rereadBusinessRegistrations = onCall(
   { region: 'asia-northeast3', memory: '1GiB', timeoutSeconds: 300, maxInstances: 2 },
   async (request) => {
-    const email =
-      typeof request.auth?.token?.email === 'string' ? request.auth.token.email.trim().toLowerCase() : '';
-    if (!email || !(PLATFORM_ADMIN_EMAILS as readonly string[]).includes(email)) {
+    if (!isPlatformAdminClaims(request.auth?.token)) {
       throw new HttpsError('permission-denied', '본사 계정만 쓸 수 있어요.');
     }
     const data = (request.data || {}) as { companyIds?: unknown; overwrite?: unknown };

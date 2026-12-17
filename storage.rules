@@ -14,7 +14,9 @@ service firebase.storage {
         && request.auth.token.email in [
           'drive5746@gmail.com',
           'ingompunch@gmail.com'
-        ];
+        ]
+        // 이메일 인증을 마친 계정만 (점검 서-8, 12/17)
+        && request.auth.token.email_verified == true;
     }
 
     function isValidCompanyId(companyId) {

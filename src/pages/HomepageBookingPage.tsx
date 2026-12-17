@@ -906,6 +906,40 @@ export default function HomepageBookingPage({ companyId }: HomepageBookingPagePr
     );
   }
 
+  // 본사가 정지한 업체 — 예약 화면을 열지 않는다. 서버도 같은 예약을 받지 않는다 (점검 서-12)
+  if (company.status === 'suspended') {
+    const savedPhone = [company.phone, (company as Company & { customerCenter?: string }).customerCenter].find(
+      (p) => typeof p === 'string' && p.trim() && p.replace(/\D/g, '') !== '15455746'
+    );
+    const contactPhone = savedPhone || '0507-1328-5746';
+    return (
+      <div className="min-h-dvh bg-[#f4f0ea] flex flex-col items-center justify-center gap-2 px-6 text-center">
+        <p className="text-lg font-bold text-stone-900">지금은 예약을 받지 않아요</p>
+        <p className="text-[15px] text-stone-500">
+          {displayName}은(는) 지금 온라인 예약을 받지 않습니다.
+          <br />
+          이미 예약하셨다면 아래 번호로 연락해 주세요.
+        </p>
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          <a
+            href={`tel:${contactPhone.replace(/[^\d+]/g, '')}`}
+            className="flex min-h-11 items-center rounded-xl bg-stone-900 px-5 text-[15px] font-bold text-white"
+          >
+            {contactPhone} 전화하기
+          </a>
+          {homepageUrl ? (
+            <a
+              href={homepageUrl}
+              className="flex min-h-11 items-center rounded-xl bg-white px-5 text-[15px] font-bold text-stone-800 ring-1 ring-stone-200"
+            >
+              업체 홈으로
+            </a>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
   if (done) {
     const parkingLabel = isIndoor ? '실내' : '야외';
     const carLine = [carNumber.trim(), parkingLabel].filter(Boolean).join(' · ');
