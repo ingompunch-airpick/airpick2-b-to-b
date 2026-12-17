@@ -31,7 +31,7 @@ const HQ_COMPANY_INFO: CompanyInfo = {
   id: AIRPICK_HQ_ID,
   name: '에어픽',
   region: '플랫폼 본사',
-  phone: '1545-5746',
+  phone: '0507-1328-5746',
   logo: '',
   isIndoor: true,
   facilityType: 'mixed',

@@ -17,7 +17,8 @@ export const RECEIPT_PUBLIC_ORIGIN = 'https://airpick-reservation.web.app';
 export const REVIEW_PUBLIC_ORIGIN = 'https://www.에어픽.kr';
 export const DIRECTIONS_PUBLIC_ORIGIN = 'https://www.에어픽.kr';
 
-export const DEFAULT_COMPANY_PHONE = '1545-5746';
+/** 업체 전화를 등록하지 않았을 때만 쓰는 번호 — 에어픽 고객센터 (점검 홈-20, 12/17) */
+export const DEFAULT_COMPANY_PHONE = '0507-1328-5746';
 
 export const NHN_ALIMTALK_API_BASE =
   'https://kakaotalk-bizmessage.api.nhncloudservice.com/alimtalk/v2.3';

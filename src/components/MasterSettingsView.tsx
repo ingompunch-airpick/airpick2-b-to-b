@@ -402,7 +402,7 @@ export default function MasterSettingsView({
         password: '',
         name: companyInfo.name,
         representative: '제휴 사장님',
-        phone: partnerPhone || companyInfo.phone || '1545-5746',
+        phone: partnerPhone || companyInfo.phone || '',
         settlementMemo: '',
         status: 'active',
         employees: nextEmployees

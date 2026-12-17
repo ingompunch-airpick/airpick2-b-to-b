@@ -43,6 +43,5 @@ B2C·업체 홈은 클라이언트만 배포. 상세·라이브 함수 목록: [
 | 앱 설정 | `firebase-applet-config.json` |
 | 홈 복사용 | `firebase-config.homepage.json` |
 | 연동 가이드 | [`docs/HOMEPAGE_FIREBASE_SYNC.md`](docs/HOMEPAGE_FIREBASE_SYNC.md) |
-| 홈 예제 코드 | [`integrations/wawavalet-firebase.example.js`](integrations/wawavalet-firebase.example.js) |
 
 Console → **Authentication** → Anonymous 사용 + Authorized domains 에 `wawavalet.com` 추가.

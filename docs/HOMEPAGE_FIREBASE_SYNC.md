@@ -139,7 +139,7 @@ export async function submitHomepageReservation(form) {
 - **동시 주차 대수 한도**(선택, 기본 OFF): `parkingCapEnabled: true` + `maxParkedCars: N`  
   → 입고일~출고일 구간에 겹치는 차량이 N대를 넘으면 만차. `cancelled`·`completed_out` 제외. 출고 완료 시 자동 회복.
 
-홈페이지·B2C 예약 폼 제출 **전**에 `companies/{id}` 를 읽어 **입고일만** 동일하게 막아야 합니다. 서버(`enforceBookingPolicyOnCreate`)가 백스톱입니다. 예제: `integrations/wawavalet-firebase.example.js`  
+홈페이지·B2C 예약 폼 제출 **전**에 `companies/{id}` 를 읽어 **입고일만** 동일하게 막아야 합니다. 서버(`enforceBookingPolicyOnCreate`)가 백스톱입니다.  
 (AI Studio 홈: Functions/rules 배포 금지 · 정책 검사는 입고일만.)
 
 ## 검증 체크리스트
@@ -152,4 +152,4 @@ export async function submitHomepageReservation(form) {
 
 ## 예제 파일
 
-- `integrations/wawavalet-firebase.example.js` — 복사·붙여넣기용 ES 모듈 예제
+- (2026-12-17) 예전 직접 저장 예제 `integrations/wawavalet-firebase.example.js`는 지웠다. 업체 홈페이지 예약은 `/h/` 서버 창구(createReservation)로만 받는다.

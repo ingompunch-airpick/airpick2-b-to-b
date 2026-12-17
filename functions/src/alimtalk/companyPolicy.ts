@@ -141,8 +141,11 @@ export function parseCompanyAlimtalkSettings(
   data: Record<string, unknown> | undefined
 ): CompanyAlimtalkSettings {
   const phoneRaw = data?.phone;
+  // 예전에 업체 문서에 잘못 채워진 1545-5746 은 등록하지 않은 것으로 본다 (점검 홈-20)
   const phone =
-    typeof phoneRaw === 'string' && phoneRaw.trim() ? phoneRaw.trim() : DEFAULT_COMPANY_PHONE;
+    typeof phoneRaw === 'string' && phoneRaw.trim() && phoneRaw.replace(/\D/g, '') !== '15455746'
+      ? phoneRaw.trim()
+      : DEFAULT_COMPANY_PHONE;
 
   const raw = data?.alimtalk;
   if (!raw || typeof raw !== 'object') {
