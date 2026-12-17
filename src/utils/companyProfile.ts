@@ -17,6 +17,26 @@ export interface PartnerParkingLotForm {
   parkingAddress: string;
   lat: string;
   lng: string;
+  /** 이 주차장 사진 — http(s) 또는 data URL(저장 시 업로드). MAX_LOT_PHOTOS 장까지 */
+  photos?: string[];
+}
+
+/** 주차장 한 곳에 올리는 사진 수 — 손님 마이페이지에 주차장 사진 한 장으로 나가서 1장 (12/17 대표 결정) */
+export const MAX_LOT_PHOTOS = 1;
+
+/** 빈 값·중복을 빼고 MAX_LOT_PHOTOS 장까지 */
+export function normalizeLotPhotos(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const url = String(item ?? '').trim();
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    out.push(url);
+    if (out.length >= MAX_LOT_PHOTOS) break;
+  }
+  return out;
 }
 
 export interface PartnerProfileInput {
@@ -67,6 +87,7 @@ export function createEmptyParkingLotForm(
     parkingAddress: '',
     lat: '',
     lng: '',
+    photos: [],
   };
 }
 
@@ -200,7 +221,11 @@ function readLotsFromCompany(company: Company): PartnerParkingLotForm[] {
       ).trim();
       const lat = coordToFormString(lot.lat ?? lot.latitude);
       const lng = coordToFormString(lot.lng ?? lot.longitude);
-      if (!name && !parkingAddress && !lat && !lng) continue;
+      const photos = normalizeLotPhotos([
+        ...(Array.isArray(lot.photos) ? lot.photos : []),
+        ...(Array.isArray(lot.photoUrls) ? lot.photoUrls : []),
+      ]);
+      if (!name && !parkingAddress && !lat && !lng && photos.length === 0) continue;
       lots.push({
         id: String(lot.id || '').trim() || newLotId(),
         type,
@@ -212,6 +237,7 @@ function readLotsFromCompany(company: Company): PartnerParkingLotForm[] {
         parkingAddress,
         lat,
         lng,
+        photos,
       });
     }
   }
@@ -384,8 +410,9 @@ export function normalizeParkingLotsForFacility(
       parkingAddress: l.parkingAddress.trim(),
       lat: l.lat.trim(),
       lng: l.lng.trim(),
+      photos: normalizeLotPhotos(l.photos),
     }))
-    .filter((l) => l.name || l.parkingAddress || l.lat || l.lng);
+    .filter((l) => l.name || l.parkingAddress || l.lat || l.lng || (l.photos?.length ?? 0) > 0);
 }
 
 /** 입점 정보 저장 전 — 빈칸이면 손님 앱에 안 나가게 하려고 막는다 */
@@ -448,6 +475,8 @@ function toCompanyParkingLots(lots: PartnerParkingLotForm[]): CompanyParkingLot[
   return lots.map((l) => {
     const lat = parseOptionalCoord(l.lat);
     const lng = parseOptionalCoord(l.lng);
+    // 저장 전에 올리지 못한 미리보기(data:)는 문서에 넣지 않는다
+    const photos = normalizeLotPhotos(l.photos).filter((u) => /^https?:\/\//.test(u));
     return {
       id: l.id || newLotId(),
       type: l.type,
@@ -455,6 +484,7 @@ function toCompanyParkingLots(lots: PartnerParkingLotForm[]): CompanyParkingLot[
       parkingAddress: l.parkingAddress.trim(),
       ...(lat != null ? { lat } : {}),
       ...(lng != null ? { lng } : {}),
+      ...(photos.length > 0 ? { photos } : {}),
     };
   });
 }

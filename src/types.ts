@@ -264,6 +264,8 @@ export interface CompanyParkingLot {
   parkingAddress: string;
   lat?: number;
   lng?: number;
+  /** 이 주차장 사진 (1장) — 손님 앱이 실내/야외 검색과 마이페이지에서 이 사진을 보여 준다 */
+  photos?: string[];
 }
 
 /** 터미널별 주차장 ↔ 공항 거리 (키: T1/T2 또는 DOM/INT 등) */

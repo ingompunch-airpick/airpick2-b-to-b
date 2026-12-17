@@ -1,7 +1,7 @@
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { storage } from '../firebase';
 import { ensureFirestoreAuth } from './firebaseAuth';
-import type { PartnerProfileInput } from '../utils/companyProfile';
+import { MAX_LOT_PHOTOS, type PartnerProfileInput } from '../utils/companyProfile';
 
 const UPLOAD_TIMEOUT_MS = 90_000;
 const MAX_PARKING_PHOTOS = 5;
@@ -99,7 +99,9 @@ export function normalizeCompanyParkingPhotos(urls: string[]): string[] {
 /** 가맹점 주차장 사진 → companies/{companyId}/parking/… */
 export async function uploadCompanyParkingImages(
   companyId: string,
-  sources: string[]
+  sources: string[],
+  /** 파일 이름 구분용 (주차장별 사진). 비우면 업체 대표 사진 */
+  nameTag = ''
 ): Promise<string[]> {
   if (!companyId || sources.length === 0) return [];
 
@@ -123,7 +125,8 @@ export async function uploadCompanyParkingImages(
 
     try {
       const blob = await dataUrlToCompressedBlob(src);
-      const path = `companies/${safeCompany}/parking/${Date.now()}_${i}.jpg`;
+      const safeTag = nameTag.replace(/[^\w-]/g, '_').slice(0, 40);
+      const path = `companies/${safeCompany}/parking/${Date.now()}_${safeTag ? `${safeTag}_` : ''}${i}.jpg`;
       const storageRef = ref(storage, path);
       await withTimeout(
         uploadBytes(storageRef, blob, { contentType: 'image/jpeg' }),
@@ -210,6 +213,21 @@ export async function preparePartnerProfileUploads(
     next = { ...next, imageUrls: urls, imageUrl: urls[0] || '' };
   } else {
     next = { ...next, imageUrl: '', imageUrls: [] };
+  }
+
+  // 주차장별 사진 (실내·야외 검색 때 손님 앱이 먼저 보여 주는 사진)
+  if (next.parkingLots.some((lot) => (lot.photos ?? []).some((u) => u.trim().startsWith('data:')))) {
+    const lots = [];
+    for (const lot of next.parkingLots) {
+      const lotSources = (lot.photos ?? []).map((u) => u.trim()).filter(Boolean).slice(0, MAX_LOT_PHOTOS);
+      if (!lotSources.some((u) => u.startsWith('data:'))) {
+        lots.push(lot);
+        continue;
+      }
+      const urls = await uploadCompanyParkingImages(companyId, lotSources, `lot_${lot.id}`);
+      lots.push({ ...lot, photos: urls.slice(0, MAX_LOT_PHOTOS) });
+    }
+    next = { ...next, parkingLots: lots };
   }
 
   if (next.insuranceCertificateUrl.trim()) {
