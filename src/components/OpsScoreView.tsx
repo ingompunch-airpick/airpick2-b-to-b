@@ -13,12 +13,15 @@ import {
 import type { Company, Reservation } from '../types';
 import {
   fetchCompanyScore,
+  fetchScoreAdjustments,
   fetchScoreMonth,
   kstMonth,
   monthLabel,
   nextMonth,
   recomputeScoreMonth,
+  saveScoreAdjustment,
   type OpsCompanyScore,
+  type OpsScoreAdjustment,
   type OpsMiss,
   type OpsMissKind,
   type OpsMonthSummary,
@@ -37,7 +40,7 @@ const MISS_LABEL: Record<OpsMissKind, string> = {
   parking: '주차 위치',
   speed: '입고 처리 속도',
   checkout: '출고 처리',
-  cancel: '업체 사정 취소',
+  cancel: '취소',
   review: '손님 후기',
 };
 
@@ -153,9 +156,11 @@ export function ScoreDetail({
     { label: '출고 처리', detail: `${items.checkout.ok}/${items.checkout.total}건 찾는 날 안`, points: items.checkout.points, max: items.checkout.max },
     { label: '손님 후기', detail: items.review.low ? `1~3점 ${items.review.low}건` : '1~3점 후기 없음', points: items.review.points, max: items.review.max },
     {
-      label: '업체 사정 취소',
+      label: '취소',
       detail: items.cancel.count
-        ? `${items.cancel.count}건${items.cancel.late ? ` (임박 ${items.cancel.late}건은 2건으로 셈)` : ''}`
+        ? `${items.cancel.count}건${
+            typeof items.cancel.partnerCount === 'number' ? ` · 그중 업체 사정 ${items.cancel.partnerCount}건` : ''
+          }${items.cancel.late ? ` · 임박 ${items.cancel.late}건은 2건으로 셈` : ''}`
         : '없음',
       points: items.cancel.points,
       max: items.cancel.max,
@@ -168,6 +173,9 @@ export function ScoreDetail({
       points: items.volume?.points ?? 0,
       max: null,
     },
+    ...(score.adjustment
+      ? [{ label: '본사 조정', detail: '본사가 직접 더하거나 뺀 점수', points: score.adjustment, max: null }]
+      : []),
   ];
 
   const next = nextMonth(score.month);
@@ -242,7 +250,7 @@ export function ScoreDetail({
             value={
               items.cancel.onsite
                 ? `현장 취소 ${items.cancel.onsite}건 · 기준 0건`
-                : `${items.cancel.weighted ?? items.cancel.count}건 · 기준 ${minimum.cancelMax}건 이하`
+                : `${items.cancel.partnerWeighted ?? items.cancel.weighted ?? items.cancel.count}건 · 기준 ${minimum.cancelMax}건 이하`
             }
           />
         </ul>
@@ -333,15 +341,133 @@ export function ScoreDetail({
           <li>입고 처리 속도는 맡기는 시각부터 입고완료를 누를 때까지 3시간 안이면 통과예요. 손님이 늦게 오면 맡기는 시각을 고쳐 주세요.</li>
           <li>출고는 찾는 날 안에 출고완료를 누르면 통과, 다음 날 정오까지 안 누르면 미처리예요.</li>
           <li>후기는 1~3점 한 건마다 5점 빠져요. 후기 개수는 점수에 넣지 않아요.</li>
-          <li>배점은 에어픽 재방문 30 · 후기 20 · 입고 사진 15 · 주차 위치 10 · 입고 처리 속도 10 · 출고 처리 10 · 업체 사정 취소 5예요.</li>
+          <li>배점은 에어픽 재방문 30 · 후기 20 · 입고 사진 15 · 주차 위치 10 · 입고 처리 속도 10 · 출고 처리 10 · 취소 5예요. 본사가 점수를 직접 더하거나 뺄 수 있고, 그때는 「본사 조정」으로 보여요.</li>
           <li>에어픽 재방문은 그달 에어픽 손님 중 전에 우리 업체를 에어픽으로 이용했던 손님 비율이에요. 직접 받은 예약으로 왔거나 다시 온 손님은 세지 않아요. 20%면 만점이고, 깎이는 일은 없어요. 2027년 3월 판정분부터 반영해요.</li>
           <li>에어픽 첫 입고 달과 그다음 달은 신규 업체로 100점을 드려요. 출고 미처리·업체 사정 취소 기준은 신규도 똑같이 봐요.</li>
           <li>앱 거래액은 에어픽·직접 받은 예약 모두, 그달 입고까지 간 예약 금액을 더해요. 업체 중 1위 +5 · 2위 +4 · 3위 +3 · 그 밖 +2예요. 다른 업체 금액은 보이지 않아요.</li>
-          <li>취소할 때 「업체 사정」을 고른 에어픽 예약만 업체 사정 취소로 세요. 맡기는 시각 24시간 안에 취소하면 2건으로 세고, 3시간 안(손님이 오는 중·도착 후)에 취소하면 그달 바로 기준 미달이에요. 「출국편 결항」 취소는 세지 않아요.</li>
+          <li>취소 5점은 업체가 앱에서 누른 에어픽 예약 취소를 사유와 상관없이 모두 세요(업체 사정·손님 요청·테스트, 2026년 12월 18일 취소분부터. 그 전은 업체 사정만). 0건 5점 · 1건 2.5점 · 2건부터 0점이고, 맡기는 시각 24시간 안 취소는 2건으로 세요. 손님이 사이트에서 직접 취소한 것은 세지 않아요.</li>
+          <li>최소 기준(추천순 아래쪽 고정)은 「업체 사정」 취소만 봐요. 한 달 1건까지 괜찮고, 3시간 안(손님이 오는 중·도착 후)에 업체 사정으로 취소하면 그달 바로 기준 미달이에요.</li>
           <li>순위는 매달 1일 오후에 정해져요. 1~3등은 80점 이상일 때만 맨 위에 더 자주 나와요.</li>
         </ul>
       </details>
     </div>
+  );
+}
+
+/** 본사 점수 조정 (12/17) — 저장하면 서버가 그달 점수·순위를 다시 계산한다. 메모는 본사만 본다 */
+function ScoreAdjustPanel({
+  month,
+  companyId,
+  companyName,
+  onSaved,
+}: {
+  month: string;
+  companyId: string;
+  companyName: string;
+  onSaved: () => Promise<void>;
+}) {
+  const [current, setCurrent] = useState<OpsScoreAdjustment | null>(null);
+  const [points, setPoints] = useState('');
+  const [memo, setMemo] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+
+  // 달·업체가 바뀌면 key 로 새로 그린다 (값을 비우는 코드가 따로 없다)
+  useEffect(() => {
+    let alive = true;
+    void fetchScoreAdjustments(month)
+      .then((all) => {
+        if (!alive) return;
+        const row = all[companyId] ?? null;
+        setCurrent(row);
+        setPoints(row ? String(row.points) : '');
+        setMemo(row?.memo ?? '');
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [month, companyId]);
+
+  const save = async (value: number) => {
+    if (!Number.isFinite(value) || Math.abs(value) > 50) {
+      setMessage('조정 점수는 -50부터 +50까지예요.');
+      return;
+    }
+    if (value !== 0 && !memo.trim()) {
+      setMessage('조정 이유를 적어 주세요.');
+      return;
+    }
+    const ok = await appConfirm(
+      value === 0
+        ? `${companyName} ${monthLabel(month)} 점수 조정을 지울까요?\n점수와 순위를 다시 계산해요.`
+        : `${companyName} ${monthLabel(month)} 점수를 ${value > 0 ? '+' : ''}${value}점 조정할까요?\n점수와 순위를 다시 계산해요. 확정된 달이면 다음 달 추천순도 바뀌어요.`,
+      { okLabel: value === 0 ? '지우기' : '조정' }
+    );
+    if (!ok) return;
+    setSaving(true);
+    setMessage('');
+    try {
+      const all = await saveScoreAdjustment(month, companyId, value, memo.trim());
+      const row = all[companyId] ?? null;
+      setCurrent(row);
+      setPoints(row ? String(row.points) : '');
+      setMemo(row?.memo ?? '');
+      await onSaved();
+      setMessage(value === 0 ? '조정을 지웠어요.' : '저장하고 다시 계산했어요.');
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : '저장하지 못했어요.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="rounded-[22px] border border-amber-500/25 bg-[#1C1C1E] px-4 py-3">
+      <h3 className="text-[14px] font-black text-white">본사 점수 조정</h3>
+      <p className="mt-0.5 text-[12px] text-zinc-500 leading-relaxed">
+        {monthLabel(month)} 점수에 더하거나 뺄 점수예요(-50~+50). 업체 화면에는 「본사 조정」 점수만 보이고 이유는 보이지 않아요.
+        {current ? ` 지금 ${current.points > 0 ? '+' : ''}${current.points}점 (${current.by || '본사'}).` : ''}
+      </p>
+      <div className="mt-2 flex gap-2">
+        <input
+          inputMode="decimal"
+          value={points}
+          onChange={(e) => setPoints(e.target.value.replace(/[^0-9.+-]/g, '').slice(0, 6))}
+          placeholder="예: -5"
+          aria-label="조정 점수"
+          className="w-24 shrink-0 rounded-xl border border-neutral-700 bg-black/40 px-3 py-2 text-[15px] font-bold text-white outline-none focus:border-amber-500"
+        />
+        <input
+          value={memo}
+          onChange={(e) => setMemo(e.target.value.slice(0, 200))}
+          placeholder="조정 이유 (본사만 봐요)"
+          aria-label="조정 이유"
+          className="min-w-0 flex-1 rounded-xl border border-neutral-700 bg-black/40 px-3 py-2 text-[14px] text-white outline-none focus:border-amber-500"
+        />
+      </div>
+      <div className="mt-2 flex gap-2">
+        <button
+          type="button"
+          disabled={saving || !points.trim()}
+          onClick={() => void save(Number(points))}
+          className="flex-1 rounded-xl bg-amber-500 py-2.5 text-[14px] font-black text-zinc-950 disabled:opacity-50"
+        >
+          {saving ? '저장 중…' : '저장하고 다시 계산'}
+        </button>
+        {current ? (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void save(0)}
+            className="rounded-xl border border-neutral-700 px-3 py-2.5 text-[14px] font-bold text-zinc-300 disabled:opacity-50"
+          >
+            조정 지우기
+          </button>
+        ) : null}
+      </div>
+      {message ? <p className="mt-2 text-[13px] font-bold text-zinc-300">{message}</p> : null}
+    </section>
   );
 }
 
@@ -545,7 +671,20 @@ export default function OpsScoreView({
             전체 순위
           </button>
           {scores[0] ? (
-            <ScoreDetail score={scores[0]} reservationsById={reservationsById} onOpenReservation={onOpenReservation} />
+            <>
+              <ScoreDetail score={scores[0]} reservationsById={reservationsById} onOpenReservation={onOpenReservation} />
+              <ScoreAdjustPanel
+                key={`${month}_${selectedId}`}
+                month={month}
+                companyId={selectedId}
+                companyName={scores[0].companyName}
+                onSaved={async () => {
+                  await load();
+                  const s = await fetchCompanyScore(selectedId, month).catch(() => null);
+                  setScores(s ? [s] : []);
+                }}
+              />
+            </>
           ) : (
             <div className="flex items-center justify-center gap-2 py-10 text-zinc-500 text-[14px] font-bold">
               <Loader2 size={15} className="animate-spin" />
@@ -605,6 +744,7 @@ export default function OpsScoreView({
                   <span className="block text-[12px] text-zinc-500">
                     입고 {row.checkedIn}건 · 거래액 {manwon(row.volumeAmount || 0)}
                     {row.volumeRank ? `(${row.volumeRank}위)` : ''} · 깎인 예약 {row.missTotal}건 · 가중치 {row.weight}
+                    {row.adjustment ? ` · 본사 조정 ${row.adjustment > 0 ? '+' : ''}${row.adjustment}` : ''}
                   </span>
                 </span>
                 <span className="shrink-0 text-[17px] font-black text-white">

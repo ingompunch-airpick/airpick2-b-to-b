@@ -3,6 +3,7 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { assertPlatformAdmin } from '../admin/assertPlatformAdmin';
 import { kstYmd } from './compute';
 import { SCORE_START_MONTH, computeAndStoreMonth, runDailyPartnerScores } from './run';
+import { ADJUSTMENT_LIMIT, loadAdjustments, normalizeAdjustmentPoints, saveAdjustment } from './adjustments';
 
 /**
  * 매일 13:07 KST — 이번 달 운영 점수 갱신. 매달 1일엔 지난달 순위를 확정하고
@@ -41,5 +42,39 @@ export const recomputePartnerScores = onCall(
       throw new HttpsError('invalid-argument', `${SCORE_START_MONTH}부터 이번 달까지만 계산할 수 있습니다.`);
     }
     return computeAndStoreMonth(month, { final: month < current, by: admin.email });
+  }
+);
+
+/**
+ * 본사 점수 조정 (2026-12-17) — 본사만.
+ * { month } → 그달 조정 목록(메모 포함) · { month, companyId, points, memo } → 저장하고 그달 점수를 다시 계산
+ */
+export const partnerScoreAdjustment = onCall(
+  {
+    region: 'asia-northeast3',
+    memory: '512MiB',
+    timeoutSeconds: 300,
+    maxInstances: 2,
+  },
+  async (request) => {
+    const admin = assertPlatformAdmin(request);
+    const data = (request.data ?? {}) as { month?: unknown; companyId?: unknown; points?: unknown; memo?: unknown };
+    const current = kstYmd(Date.now()).slice(0, 7);
+    const month = String(data.month ?? '').trim();
+    if (!/^\d{4}-\d{2}$/.test(month) || month < SCORE_START_MONTH || month > current) {
+      throw new HttpsError('invalid-argument', `${SCORE_START_MONTH}부터 이번 달까지만 조정할 수 있습니다.`);
+    }
+    const companyId = String(data.companyId ?? '').trim();
+    if (!companyId) return { adjustments: await loadAdjustments(month) };
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(companyId)) throw new HttpsError('invalid-argument', '업체를 다시 골라 주세요.');
+    const points = normalizeAdjustmentPoints(data.points);
+    if (points === null) {
+      throw new HttpsError('invalid-argument', `조정 점수는 -${ADJUSTMENT_LIMIT}부터 +${ADJUSTMENT_LIMIT}까지예요.`);
+    }
+    const memo = String(data.memo ?? '').trim();
+    if (points && !memo) throw new HttpsError('invalid-argument', '조정 이유를 적어 주세요.');
+    await saveAdjustment(month, companyId, points, memo, admin.email || '');
+    const result = await computeAndStoreMonth(month, { final: month < current, by: admin.email });
+    return { result, adjustments: await loadAdjustments(month) };
   }
 );

@@ -34,12 +34,26 @@ export type OpsCompanyScore = {
     speed: OpsRatioItem;
     checkout: OpsRatioItem;
     review: { low: number; points: number; max: number };
-    /** weighted: 임박(24시간 안) 2건으로 센 값 · onsite: 3시간 안·그 뒤 현장 취소 */
-    cancel: { count: number; weighted?: number; late?: number; onsite?: number; points: number; max: number };
+    /**
+     * 업체가 앱에서 누른 취소 전부(12/17부터 — 그 전 기록은 업체 사정만).
+     * weighted: 임박(24시간 안) 2건으로 센 값 · partnerCount·partnerWeighted·onsite: 업체 사정만(기준 미달용)
+     */
+    cancel: {
+      count: number;
+      weighted?: number;
+      late?: number;
+      onsite?: number;
+      partnerCount?: number;
+      partnerWeighted?: number;
+      points: number;
+      max: number;
+    };
     /** 앱 거래액 — 금액은 그 업체·본사만, 다른 업체와는 순위만 비교 */
     volume: { amount: number; count: number; ownCount: number; rank: number | null; points: number };
   };
   score: number;
+  /** 본사가 더하거나 뺀 점수 (12/17 전 기록에는 없다) */
+  adjustment?: number;
   /** false면 그달은 최소 기준을 보지 않았다(첫 달) */
   minimumApplied?: boolean;
   /** score: 점수 순 · volume: 앱 거래액 순(첫 달) */
@@ -69,6 +83,7 @@ export type OpsMonthRow = {
   companyId: string;
   companyName: string;
   score: number;
+  adjustment?: number;
   status: OpsCompanyScore['status'];
   rank: number | null;
   weight: number;
@@ -132,4 +147,33 @@ export async function recomputeScoreMonth(month: string): Promise<void> {
   await ensurePlatformAdminAuth();
   const call = httpsCallable<{ month: string }, unknown>(functionsSeoul, 'recomputePartnerScores');
   await call({ month });
+}
+
+export type OpsScoreAdjustment = { points: number; memo: string; by: string; at: string };
+
+/** 본사 — 그달 점수 조정 목록 (메모 포함, 본사만) */
+export async function fetchScoreAdjustments(month: string): Promise<Record<string, OpsScoreAdjustment>> {
+  await ensurePlatformAdminAuth();
+  const call = httpsCallable<{ month: string }, { adjustments?: Record<string, OpsScoreAdjustment> }>(
+    functionsSeoul,
+    'partnerScoreAdjustment'
+  );
+  const out = await call({ month });
+  return out.data?.adjustments ?? {};
+}
+
+/** 본사 — 업체 점수 조정 저장(0이면 지움). 저장한 뒤 서버가 그달 점수를 다시 계산한다 */
+export async function saveScoreAdjustment(
+  month: string,
+  companyId: string,
+  points: number,
+  memo: string
+): Promise<Record<string, OpsScoreAdjustment>> {
+  await ensurePlatformAdminAuth();
+  const call = httpsCallable<
+    { month: string; companyId: string; points: number; memo: string },
+    { adjustments?: Record<string, OpsScoreAdjustment> }
+  >(functionsSeoul, 'partnerScoreAdjustment');
+  const out = await call({ month, companyId, points, memo });
+  return out.data?.adjustments ?? {};
 }
