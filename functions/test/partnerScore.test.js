@@ -177,16 +177,52 @@ test('찾는 날이 아직 안 온 예약은 출고 계산에 넣지 않는다',
   assert.equal(a.minimum.checkoutOpen, 0);
 });
 
-test('업체 사정 취소: 1건 2.5점·통과(1~3월) · 2건 0점·미달 · 손님 요청 취소는 안 셈', () => {
+test('취소 점수: 업체가 누른 취소는 사유와 상관없이 센다 · 기준 미달은 업체 사정만 (12/17)', () => {
+  // 12/28 맡김 예약을 12/20(8일 전)에 취소 — 임박 아님, 규칙 바꾼 뒤
   const cancel = (by) =>
-    good('a', { status: 'cancelled', cancelledBy: by, cancelledMs: kstMs('2026-12-05', '09:00') });
+    good('a', {
+      status: 'cancelled',
+      cancelledBy: by,
+      departureYmd: '2026-12-28',
+      arrivalYmd: '2026-12-30',
+      cancelledMs: kstMs('2026-12-20', '09:00'),
+    });
+  // 업체 사정 1 + 손님 요청 1 → 점수엔 2건(0점), 미달은 업체 사정 1건이라 통과 · 손님 셀프 취소는 안 셈
   let a = pick(run([...many('a', 6), cancel('partner'), cancel('customer_request'), cancel('customer')]), 'a');
-  assert.equal(a.items.cancel.count, 1);
-  assert.equal(a.items.cancel.points, 2.5);
+  assert.equal(a.items.cancel.count, 2);
+  assert.equal(a.items.cancel.partnerCount, 1);
+  assert.equal(a.items.cancel.points, 0);
   assert.equal(a.status, 'ranked');
+  // 손님 요청 1건 → 2.5점
+  a = pick(run([...many('a', 6), cancel('customer_request')]), 'a');
+  assert.equal(a.items.cancel.points, 2.5);
+  assert.ok(a.misses.some((m) => m.kind === 'cancel' && m.note.startsWith('손님 요청 취소') && !m.blocking));
+  // 테스트·잘못 등록도 센다
+  a = pick(run([...many('a', 6), cancel('void')]), 'a');
+  assert.equal(a.items.cancel.count, 1);
+  // 손님 요청이 여러 건이어도 추천순에서 빠지지는 않는다
+  a = pick(run([...many('a', 6), cancel('customer_request'), cancel('customer_request'), cancel('customer_request')]), 'a');
+  assert.equal(a.items.cancel.points, 0);
+  assert.equal(a.minimum.cancel, true);
+  assert.equal(a.status, 'ranked');
+  // 업체 사정 2건 → 미달
   a = pick(run([...many('a', 6), cancel('partner'), cancel('partner')]), 'a');
   assert.equal(a.items.cancel.points, 0);
   assert.equal(a.status, 'below');
+  // 결제 시간 초과(서버 취소)는 안 셈
+  a = pick(run([...many('a', 6), cancel('payment_timeout')]), 'a');
+  assert.equal(a.items.cancel.count, 0);
+});
+
+test('규칙을 바꾸기 전(12/18 전) 손님 요청 취소는 세지 않는다 · 업체 사정은 그대로', () => {
+  const at = (by, ymd) =>
+    good('a', { status: 'cancelled', cancelledBy: by, cancelledMs: kstMs(ymd, '09:00') });
+  let a = pick(run([...many('a', 6), at('customer_request', '2026-12-17')]), 'a');
+  assert.equal(a.items.cancel.count, 0);
+  a = pick(run([...many('a', 6), at('customer_request', '2026-12-18')]), 'a');
+  assert.equal(a.items.cancel.count, 1);
+  a = pick(run([...many('a', 6), at('partner', '2026-12-03')]), 'a');
+  assert.equal(a.items.cancel.partnerCount, 1);
 });
 
 test('후기: 1~3점 한 건마다 −5, 다른 달 후기는 안 셈', () => {
@@ -387,7 +423,7 @@ test('첫 달(2026-11)은 미달 없이 점수 순서만 — 입고 5건 미만�
   assert.equal(pick(run(many('d', 6)), 'd').minimumApplied, true);
 });
 
-test('업체 임박 취소: 24시간 안은 2건(미달) · 3시간 안은 현장 취소 · 결항 취소는 안 셈', () => {
+test('업체 임박 취소: 24시간 안은 2건(미달) · 3시간 안은 현장 취소', () => {
   // 맡기는 시각 12/10 10:00
   const cancelAt = (ymd, hm, by = 'partner') =>
     good('a', { status: 'cancelled', cancelledBy: by, cancelledMs: kstMs(ymd, hm) });
@@ -406,9 +442,52 @@ test('업체 임박 취소: 24시간 안은 2건(미달) · 3시간 안은 현�
   assert.ok(a.misses.some((m) => m.note === '현장 취소 · 맡기는 시각 1시간 전'));
   assert.equal(a.status, 'below');
 
-  a = pick(run([...many('a', 6), cancelAt('2026-12-10', '09:00', 'flight_cancelled')]), 'a');
-  assert.equal(a.items.cancel.count, 0);
+  // 예전 결항 취소·손님 요청은 점수엔 들어가도 현장 취소(미달)는 아니다 (12/28 맡김을 1시간 전 취소)
+  a = pick(
+    run([
+      ...many('a', 6),
+      good('a', {
+        status: 'cancelled',
+        cancelledBy: 'flight_cancelled',
+        departureYmd: '2026-12-28',
+        arrivalYmd: '2026-12-30',
+        cancelledMs: kstMs('2026-12-28', '09:00'),
+      }),
+    ]),
+    'a'
+  );
+  assert.equal(a.items.cancel.count, 1);
+  assert.equal(a.items.cancel.onsite, 0);
   assert.equal(a.status, 'ranked');
+});
+
+test('본사 점수 조정: 더하고 빼서 순위가 바뀐다 · 0~120점 안', () => {
+  const rows = [...many('a', 6), ...many('b', 6)];
+  let r = run(rows);
+  const before = [pick(r, 'a').score, pick(r, 'b').score];
+  r = computeMonthScores({
+    month: MONTH,
+    nowMs: CONFIRM_AT,
+    companies: [{ id: 'a', name: 'a' }, { id: 'b', name: 'b' }],
+    reservations: rows,
+    reviews: [],
+    history: [oldVisit('a'), oldVisit('b')],
+    adjustments: { a: -10, b: 3 },
+  });
+  assert.equal(pick(r, 'a').adjustment, -10);
+  assert.equal(pick(r, 'a').score, Math.round((before[0] - 10) * 10) / 10);
+  assert.equal(pick(r, 'b').adjustment, 3);
+  assert.equal(pick(r, 'b').rank, 1);
+  r = computeMonthScores({
+    month: MONTH,
+    nowMs: CONFIRM_AT,
+    companies: [{ id: 'a', name: 'a' }],
+    reservations: many('a', 6),
+    reviews: [],
+    history: [oldVisit('a')],
+    adjustments: { a: 50 },
+  });
+  assert.ok(pick(r, 'a').score <= 120);
 });
 
 test('에어픽 재방문: 2027-03부터 반영 · 같은 업체를 에어픽으로 다시 쓴 손님 비율 20%면 만점 · 감점 없음', () => {

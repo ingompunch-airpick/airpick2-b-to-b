@@ -5,7 +5,9 @@
  * ① 최소 기준 — 하나라도 못 넘으면 기준 미달(추천순 아래쪽)
  *    입고 사진·주차 위치 80%(판정월 2027-03부터 90%) · 출고 미처리 0건 · 업체 사정 취소 월 1건 이하(→ 0건)
  * ② 점수 100점 + 앱 거래액 가산 (2026-12 개정)
- *    에어픽 재방문 30 · 후기 20 · 사진 15 · 주차 위치 10 · 입고 처리 속도 10 · 출고 처리 10 · 업체 사정 취소 5
+ *    에어픽 재방문 30 · 후기 20 · 사진 15 · 주차 위치 10 · 입고 처리 속도 10 · 출고 처리 10 · 취소 5
+ *    (취소 5점은 업체가 앱에서 누른 취소 전부 — 업체 사정·손님 요청·테스트. 2026-12-17)
+ *    + 본사 점수 조정(partnerScoreAdjustments) — 본사가 업체별로 더하거나 뺀다 (2026-12-17)
  *    + 그달 앱에 등록돼 입고까지 간 모든 예약(에어픽·자체) 금액 순위: 1위 5 · 2위 4 · 3위 3 · 그 밖 2
  *    재방문: 그달 에어픽 입고 중, 전에 같은 업체를 에어픽으로 쓴 손님의 비율. 20%면 만점. 감점은 없다.
  *            에어픽 → 에어픽만 센다. 자체 예약으로 왔던 손님·자체 예약으로 다시 온 손님은 재방문이 아니다.
@@ -38,6 +40,11 @@ export const SCORE_POLICY = {
   newPartnerMonths: 2,
   newPartnerScore: 100,
   reviewPenalty: 5,
+  /**
+   * 업체 사정이 아닌 취소(손님 요청·테스트·예전 결항)를 점수에 세기 시작하는 날 (한국 날짜, 이날 0시부터).
+   * 규칙을 바꾼 12/17 다음 날부터 — 그 전 취소는 그때 규칙대로 업체 사정만 센다.
+   */
+  allStaffCancelsFromYmd: '2026-12-18',
   /** 맡기는 시각 이 시간 안에 업체가 취소하면 「임박 취소」 — 2건으로 센다 */
   lateCancelHours: 24,
   /** 이 시간 안(또는 그 뒤)이면 「현장 취소」 — 손님이 오는 중·도착 후. 그달 바로 기준 미달 */
@@ -56,6 +63,14 @@ export function rankWeight(index: number): number {
 
 const HOUR = 60 * 60 * 1000;
 const KST = 9 * HOUR;
+
+/** 업체·본사가 앱에서 고르는 취소 사유 — 손님 셀프 취소(customer)·결제 시간 초과(payment_*)는 빠진다 */
+const STAFF_CANCEL_BY = new Set(['partner', 'customer_request', 'void', 'flight_cancelled']);
+const STAFF_CANCEL_LABEL: Record<string, string> = {
+  customer_request: '손님 요청 취소',
+  void: '테스트·잘못 등록 취소',
+  flight_cancelled: '결항 취소',
+};
 
 export type ScoreReservation = {
   id: string;
@@ -127,12 +142,27 @@ export type CompanyScore = {
     speed: RatioItem;
     checkout: RatioItem;
     review: { low: number; points: number; max: number };
-    /** count: 건수 · weighted: 임박 2건으로 센 값 · late: 24시간 안 · onsite: 3시간 안·그 뒤 */
-    cancel: { count: number; weighted: number; late: number; onsite: number; points: number; max: number };
+    /**
+     * 업체가 앱에서 누른 취소 전부(업체 사정·손님 요청·테스트, 예전 결항) — 5점 항목 (2026-12-17 대표 결정).
+     * count: 건수 · weighted: 임박 2건으로 센 값 · late: 24시간 안
+     * partnerCount·partnerWeighted·onsite: 「업체 사정」만 — 기준 미달(추천순 제외)은 이것만 본다
+     */
+    cancel: {
+      count: number;
+      weighted: number;
+      late: number;
+      onsite: number;
+      partnerCount: number;
+      partnerWeighted: number;
+      points: number;
+      max: number;
+    };
     /** 앱 거래액 — 금액은 본사·그 업체만 본다. 다른 업체는 순위만 */
     volume: { amount: number; count: number; ownCount: number; rank: number | null; points: number };
   };
   score: number;
+  /** 본사가 직접 더하거나 뺀 점수 (partnerScoreAdjustments). 없으면 0 */
+  adjustment: number;
   /** false면 그달은 최소 기준을 보지 않았다(첫 달) */
   minimumApplied: boolean;
   minimum: {
@@ -354,40 +384,56 @@ function scoreCompany(
     });
   }
 
-  // 업체 사정 취소
-  const partnerCancels = rows.filter(
+  // 업체가 앱에서 누른 취소 — 사유와 상관없이 점수에 센다 (2026-12-17 대표 결정).
+  // 기준 미달은 예전처럼 「업체 사정」만 본다 (손님이 전화로 취소한 것만으로 추천순에서 빠지지 않게)
+  const staffCancels = rows.filter(
     (r) =>
       r.airpick &&
       r.status === 'cancelled' &&
-      r.cancelledBy === 'partner' &&
+      STAFF_CANCEL_BY.has(r.cancelledBy) &&
       r.cancelledMs != null &&
+      (r.cancelledBy === 'partner' || r.cancelledMs >= (kstMs(P.allStaffCancelsFromYmd, '00:00') ?? 0)) &&
       r.cancelledMs >= monthStart &&
       r.cancelledMs < nextStart
   );
   let cancelWeighted = 0;
   let cancelLate = 0;
+  let partnerCount = 0;
+  let partnerWeighted = 0;
   let cancelOnsite = 0;
-  for (const r of partnerCancels) {
+  for (const r of staffCancels) {
+    const partner = r.cancelledBy === 'partner';
     const start = kstMs(r.departureYmd, r.departureHm);
     const hoursBefore = start == null ? null : (start - r.cancelledMs!) / HOUR;
     const onsite = hoursBefore != null && hoursBefore < P.onsiteCancelHours;
     const late = hoursBefore != null && hoursBefore < P.lateCancelHours;
     cancelWeighted += late ? 2 : 1;
     if (late) cancelLate += 1;
-    if (onsite) cancelOnsite += 1;
+    if (partner) {
+      partnerCount += 1;
+      partnerWeighted += late ? 2 : 1;
+      if (onsite) cancelOnsite += 1;
+    }
     const when =
       hoursBefore == null
         ? ''
         : hoursBefore >= 0
           ? ` · 맡기는 시각 ${durationLabel(hoursBefore * HOUR)} 전`
           : ` · 맡기는 시각 ${durationLabel(-hoursBefore * HOUR)} 뒤`;
+    const reason = partner
+      ? onsite
+        ? '현장 취소'
+        : late
+          ? '임박 취소'
+          : '업체 사정 취소'
+      : `${STAFF_CANCEL_LABEL[r.cancelledBy] ?? '취소'}${late ? ' (임박)' : ''}`;
     misses.push({
       kind: 'cancel',
       reservationId: r.id,
       ymd: kstYmd(r.cancelledMs!),
       carTail: r.carTail,
-      note: `${onsite ? '현장 취소' : late ? '임박 취소' : '업체 사정 취소'}${when}`,
-      ...(late ? { blocking: true } : {}),
+      note: `${reason}${when}`,
+      ...(partner && late ? { blocking: true } : {}),
     });
   }
 
@@ -427,10 +473,12 @@ function scoreCompany(
       max: P.points.review,
     },
     cancel: {
-      count: partnerCancels.length,
+      count: staffCancels.length,
       weighted: cancelWeighted,
       late: cancelLate,
       onsite: cancelOnsite,
+      partnerCount,
+      partnerWeighted,
       points: cancelWeighted === 0 ? P.points.cancel : cancelWeighted === 1 ? P.points.cancel / 2 : 0,
       max: P.points.cancel,
     },
@@ -496,7 +544,7 @@ function scoreCompany(
     checkout: checkoutOpen === 0,
     cancelMax: rule.partnerCancels,
     // 임박 취소는 2건으로 세고, 현장 취소는 한 건이라도 미달
-    cancel: cancelWeighted <= rule.partnerCancels && cancelOnsite === 0,
+    cancel: partnerWeighted <= rule.partnerCancels && cancelOnsite === 0,
   };
 
   // 건수 기준(출고 미처리·업체 취소)은 표본이 적어도 본다. 비율 기준은 입고 5건부터.
@@ -522,6 +570,7 @@ function scoreCompany(
     checkedIn: checkedIn.length,
     items,
     score,
+    adjustment: 0,
     minimumApplied,
     minimum,
     rankBy: 'score',
@@ -553,6 +602,8 @@ export function computeMonthScores(input: {
   reviews: ScoreReview[];
   /** 그달 전 에어픽 예약 (재방문·신규 판단용). 없으면 그달 예약만 본다 */
   history?: ScoreReservation[];
+  /** 본사가 업체별로 더하거나 뺀 점수 */
+  adjustments?: Record<string, number>;
 }): MonthScoreResult {
   const { month, nowMs } = input;
   const byCompany = new Map<string, ScoreReservation[]>();
@@ -601,6 +652,14 @@ export function computeMonthScores(input: {
     s.items.volume.points = points;
     s.score = round1(s.score + points);
   });
+
+  // 본사 점수 조정 — 순위를 매기기 전에 더한다. 0점 아래·120점 위로는 가지 않는다
+  for (const s of scores) {
+    const adj = Number(input.adjustments?.[s.companyId]) || 0;
+    if (!adj) continue;
+    s.adjustment = adj;
+    s.score = round1(Math.min(120, Math.max(0, s.score + adj)));
+  }
 
   const volumeOnly = SCORE_POLICY.volumeOnlyMonths.includes(month);
   let ranked: CompanyScore[];

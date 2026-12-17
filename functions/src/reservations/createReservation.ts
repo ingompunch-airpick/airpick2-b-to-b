@@ -12,6 +12,12 @@ import { parkingCapCompanyDocId } from '../parkingOccupancy';
 import { recordServerError } from '../ops/errorReports';
 import { staffCanAccessCompany } from './staffAccess';
 import {
+  bookingRateDoc,
+  bookingRateKeys,
+  bookingRateRef,
+  nextBookingRate,
+} from './bookingRateLimit';
+import {
   changeReservationThroughWindow,
   readScheduleChanges,
   reservationCompanyId,
@@ -539,6 +545,9 @@ export async function createReservationThroughWindow(input: WindowInput): Promis
     .doc(`${input.uid}_${input.requestId}`.slice(0, 200));
   const lockRef = db.collection(LOCK_COLLECTION).doc(parkingCapCompanyDocId(f.companyId) || f.companyId);
   const prefix = CHANNELS[input.channel].prefix;
+  // 로그인 없이 부를 수 있는 창구만 상한을 센다 (bookingRateLimit.ts). 직원 접수는 세지 않는다
+  const rateKeys = staff ? [] : bookingRateKeys({ uid: input.uid, phone: f.phone, companyId: f.companyId });
+  const rateRefs = rateKeys.map(bookingRateRef);
 
   return db.runTransaction(async (tx) => {
     // 읽기 먼저 (같은 요청 · 업체 줄)
@@ -553,6 +562,16 @@ export async function createReservationThroughWindow(input: WindowInput): Promis
         receiptToken: String(p.receiptToken || ''),
         repeated: true,
       };
+    }
+
+    // 예약 상한 — 상한이면 저장하지 않는다. 마감·만차로 막혀 저장하지 않은 요청은 세지 않는다
+    const rateNow = Date.now();
+    const rateSnaps = rateRefs.length ? await tx.getAll(...rateRefs) : [];
+    const rateNext = rateSnaps.map((snap, i) => nextBookingRate(rateKeys[i].scope, snap.data(), rateNow));
+    const overScope = rateKeys.find((_, i) => rateNext[i] === null)?.scope;
+    if (overScope) {
+      logger.warn('createReservation_rate_limited', { scope: overScope, channel: input.channel, companyId: f.companyId });
+      throw new WindowError(429, 'too_many');
     }
 
     const id = staff?.reservationId || newReservationId();
@@ -594,6 +613,7 @@ export async function createReservationThroughWindow(input: WindowInput): Promis
       createdAt: stamp,
     });
     tx.set(lockRef, { lastAt: stamp, lastId: id });
+    rateRefs.forEach((ref, i) => tx.set(ref, bookingRateDoc(rateKeys[i].scope, rateNext[i]!)));
     return { id, bookingNo, totalPrice: savedTotal, listPrice: quote.listPrice, receiptToken };
   });
 }

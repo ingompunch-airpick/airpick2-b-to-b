@@ -11,6 +11,7 @@ import {
   type ScoreReservation,
   type ScoreReview,
 } from './compute';
+import { loadAdjustmentPoints } from './adjustments';
 
 /** 이 달부터 점수를 남긴다. */
 export const SCORE_START_MONTH = '2026-11';
@@ -255,6 +256,7 @@ function summaryRow(s: CompanyScore) {
     companyId: s.companyId,
     companyName: s.companyName,
     score: s.score,
+    adjustment: s.adjustment,
     newPartner: s.newPartner,
     status: s.status,
     rank: s.rank,
@@ -296,10 +298,11 @@ export async function computeAndStoreMonth(
 ): Promise<ScoreRunResult> {
   const nowMs = options.nowMs ?? Date.now();
   const companies = await loadCompanies();
-  const [reservations, reviews, history] = await Promise.all([
+  const [reservations, reviews, history, adjustments] = await Promise.all([
     loadReservations(month, companies.resolve),
     loadReviews(month, companies.resolve),
     loadHistory(month, companies.resolve),
+    loadAdjustmentPoints(month),
   ]);
   const result = computeMonthScores({
     month,
@@ -308,6 +311,7 @@ export async function computeAndStoreMonth(
     reservations,
     reviews,
     history,
+    adjustments,
   });
 
   const computedAt = new Date(nowMs).toISOString();

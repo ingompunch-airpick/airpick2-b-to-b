@@ -57,7 +57,7 @@ export function appPaymentPick(message: string): Promise<Exclude<ReturnPaymentPi
   );
 }
 
-export type StaffCancelBy = Extract<CancelledBy, 'customer_request' | 'partner' | 'flight_cancelled' | 'void'>;
+export type StaffCancelBy = Extract<CancelledBy, 'customer_request' | 'partner' | 'void'>;
 
 let push: ((req: DialogRequest) => void) | null = null;
 
@@ -84,7 +84,7 @@ export function appAlert(message: string): Promise<void> {
 
 /**
  * 예약 취소 — 누가 취소했는지(손님 요청 · 업체 사정 · 테스트) 꼭 고르고, 메모는 선택.
- * 「업체 사정 취소」는 운영 점수에 들어가서, 고르지 않으면 취소할 수 없다.
+ * 업체가 누른 에어픽 예약 취소는 사유와 상관없이 운영 점수에 들어가고(12/17), 「업체 사정」은 최소 기준에도 들어간다. 고르지 않으면 취소할 수 없다.
  */
 export function appCancelReason(
   message: string,

@@ -147,5 +147,7 @@ export async function submitHomepageThroughWindow(
   if (error === 'bad_order') throw new Error('귀국 시각이 출국 시각보다 뒤여야 해요.');
   if (error === 'bad_phone') throw new Error('연락처를 다시 확인해 주세요.');
   if (error === 'login_required') throw new Error('접속이 잠깐 끊겼어요. 다시 눌러 주세요.');
+  // 예약 상한 (서버 bookingRateLimit.ts)
+  if (error === 'too_many') throw new Error('짧은 시간에 예약이 여러 번 들어와 잠시 막았어요. 1시간 뒤 다시 시도하거나 고객센터(0507-1328-5746)로 연락해 주세요.');
   throw new Error('예약 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.');
 }

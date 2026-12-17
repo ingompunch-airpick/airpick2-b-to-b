@@ -492,7 +492,7 @@ export default function StatisticsView({
       }
     });
 
-    // 내부 테스트 예약(내부 기기·데모 업체·내부 번호·이름에 테스트)은 현황·유입·정산에서 뺀다
+    // 내부 테스트 예약(데모 업체·본사가 등록한 내부 번호)은 현황·유입·정산에서 뺀다
     const internalTestRes = localMergedRes.filter(
       (r) => r.status !== 'cancelled' && internalTestReason(r, internalPhoneKeys) !== null
     );
@@ -652,8 +652,8 @@ export default function StatisticsView({
           {internalPanelOpen && (
             <div className="mt-2 space-y-2 border-t border-neutral-800/60 pt-2">
               <p className="text-zinc-500 leading-relaxed">
-                빼는 기준: 내부 기기에서 넣은 예약(에어픽 사이트에 <span className="font-mono text-zinc-300">?internal=1</span>로 한 번 들어온 폰·PC) · 데모 업체 ·
-                아래 내부 번호 · 고객명이나 차량번호에 「테스트」. 내부 기기는 방문 수에도 안 잡혀요.
+                빼는 기준: 데모 업체 · 아래 내부 번호로 들어온 예약. 대표·직원이 실제 업체에 시험 예약을 넣을 때는
+                그 연락처를 여기에 먼저 등록해 주세요. 내부 기기(<span className="font-mono text-zinc-300">?internal=1</span>)는 방문 수에만 안 잡혀요.
               </p>
               {internalPhones.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
