@@ -21,6 +21,13 @@ const {
   renderQuoteErrorJson,
   breakdownText,
 } = require('../lib/pricing/quoteHtml.js');
+const {
+  applyAvailability,
+  capacityDocIds,
+  capacitySnapshotFromDocs,
+  isSoldOut,
+  needsCapacity,
+} = require('../lib/pricing/quoteAvailability.js');
 const parity = require('./fixtures/quoteParity.json');
 
 /** 테스트의 「오늘」 — 한국 시간 2026-12-18 */
@@ -33,17 +40,94 @@ function search(query) {
   return parsed.search;
 }
 
-const line = (r) => `${r.companyId}|${r.name}|${r.terminal}|${r.lot}|${r.handoff}|${r.quote.total}`;
+const line = (r) =>
+  `${r.companyId}|${r.name}|${r.terminal}|${r.lot}|${r.handoff}|${r.quote.total}|${r.available === false ? 'soldout' : 'open'}`;
 
-test('정답표: 손님 사이트와 업체·맡기는 방식·총액이 한 줄도 다르지 않다', () => {
+test('정답표: 손님 사이트와 업체·맡기는 방식·총액·만차가 한 줄도 다르지 않다', () => {
   assert.ok(parity.cases.length >= 70);
+  const nowMs = parity.nowMs;
+  const docsById = new Map(DOCS.map((d) => [d.id, d.data]));
   let rows = 0;
+  let soldOut = 0;
   for (const c of parity.cases) {
-    const got = buildQuoteRows(DOCS, search({ in: c.in, out: c.out })).map(line).sort();
+    const parsed = parseQuoteQuery({ in: c.in, out: c.out }, new Date(nowMs));
+    assert.ok(parsed.ok, `${c.in} ~ ${c.out}`);
+    const priced = buildQuoteRows(DOCS, parsed.search);
+    const got = applyAvailability(priced, docsById, new Map(), parsed.search, nowMs).map(line).sort();
     assert.deepEqual(got, [...c.rows].sort(), `${c.in} ~ ${c.out}`);
     rows += got.length;
+    soldOut += got.filter((l) => l.endsWith('|soldout')).length;
   }
   assert.ok(rows >= 1800, `대조한 줄 수 ${rows}`);
+  assert.ok(soldOut >= 600, `만차 줄 수 ${soldOut}`);
+});
+
+test('만차 줄은 예약 가능한 줄 뒤로 간다 (그 안은 금액순)', () => {
+  const nowMs = parity.nowMs;
+  const parsed = parseQuoteQuery({ in: '2027-01-02T10:00', out: '2027-01-05T10:00' }, new Date(nowMs));
+  const rows = applyAvailability(
+    buildQuoteRows(DOCS, parsed.search),
+    new Map(DOCS.map((d) => [d.id, d.data])),
+    new Map(),
+    parsed.search,
+    nowMs
+  );
+  const firstSold = rows.findIndex((r) => r.available === false);
+  assert.ok(firstSold > 0);
+  assert.ok(rows.slice(firstSold).every((r) => r.available === false));
+  const open = rows.slice(0, firstSold);
+  for (let i = 1; i < open.length; i += 1) assert.ok(open[i - 1].quote.total <= open[i].quote.total);
+});
+
+// ── 대수 한도 (손님 사이트 src/lib/capacityCheck.ts capacityBlockNote 와 같은 계산) ──
+const TRIP = { inDate: '2027-01-11', inTime: '10:30', outDate: '2027-01-14', outTime: '10:00', terminal: 'T1', lot: 'outdoor' };
+const NOW_MS = Date.UTC(2026, 11, 18, 3, 0);
+const cap = (over = {}) => ({ dayHours: {}, dayTotal: 0, occupancy: {}, ...over });
+
+test('대수 한도: 시간당 입고 — 그 시(時)에 한도만큼 차면 만차', () => {
+  const data = { hourlyCapEnabled: true, maxCarsPerHour: 2 };
+  assert.equal(needsCapacity(data), true);
+  assert.equal(isSoldOut(data, TRIP, cap({ dayHours: { 10: 2 } }), NOW_MS), true);
+  assert.equal(isSoldOut(data, TRIP, cap({ dayHours: { 10: 1 } }), NOW_MS), false);
+  assert.equal(isSoldOut(data, { ...TRIP, inTime: '11:00' }, cap({ dayHours: { 10: 5 } }), NOW_MS), false);
+  // 꺼져 있으면 보지 않는다
+  assert.equal(isSoldOut({ hourlyCapEnabled: false, maxCarsPerHour: 2 }, TRIP, cap({ dayHours: { 10: 9 } }), NOW_MS), false);
+});
+
+test('대수 한도: 하루 입고 — 그날 합계가 한도면 만차', () => {
+  const data = { dailyIntakeCapEnabled: true, maxCarsPerDay: 5 };
+  assert.equal(isSoldOut(data, TRIP, cap({ dayTotal: 5 }), NOW_MS), true);
+  assert.equal(isSoldOut(data, TRIP, cap({ dayTotal: 4 }), NOW_MS), false);
+});
+
+test('대수 한도: 동시 주차 — 실내·야외 따로 한도면 그쪽만, 맡기는 날~찾는 날 중 하루라도 차면 만차', () => {
+  const data = { parkingCapEnabled: true, maxParkedCarsIndoor: 80, maxParkedCarsOutdoor: 5 };
+  const full12 = cap({ occupancy: { '2027-01-12': { indoor: 10, outdoor: 5 } } });
+  assert.equal(isSoldOut(data, TRIP, full12, NOW_MS), true); // 야외, 1/12 포함
+  assert.equal(isSoldOut(data, { ...TRIP, lot: 'indoor' }, full12, NOW_MS), false);
+  assert.equal(isSoldOut(data, { ...TRIP, inDate: '2027-01-13', outDate: '2027-01-15' }, full12, NOW_MS), false);
+  // 합쳐서 한도 하나
+  const one = { parkingCapEnabled: true, maxParkedCars: 10 };
+  assert.equal(isSoldOut(one, { ...TRIP, lot: 'indoor' }, cap({ occupancy: { '2027-01-14': { indoor: 6, outdoor: 4 } } }), NOW_MS), true);
+  assert.equal(isSoldOut(one, TRIP, cap({ occupancy: { '2027-01-14': { indoor: 6, outdoor: 3 } } }), NOW_MS), false);
+  assert.equal(needsCapacity({ parkingCapEnabled: true }), false); // 한도 숫자가 없으면 꺼진 것
+});
+
+test('집계 문서 합치기: 와와 별칭을 모두 더하고, 합계가 없으면 시간대를 더한다', () => {
+  assert.deepEqual(capacityDocIds('wawa'), ['wawa', 'wawa_valet', '와와', '와와발렛']);
+  assert.deepEqual(capacityDocIds('bucks'), ['bucks']);
+  const snap = capacitySnapshotFromDocs(
+    [{ hours: { 10: 1, 11: '2' }, total: 3 }, undefined, { hours: { 10: 2 } }],
+    [{ days: { '2027-01-12': { indoor: 1, outdoor: 2 } } }, { days: { '2027-01-12': { outdoor: 3 } } }]
+  );
+  assert.deepEqual(snap.dayHours, { 10: 3, 11: 2 });
+  assert.equal(snap.dayTotal, 5);
+  assert.deepEqual(snap.occupancy['2027-01-12'], { indoor: 1, outdoor: 5 });
+});
+
+test('집계를 읽지 못하면 대수 한도는 통과시킨다 (예약할 때 서버가 다시 본다)', () => {
+  const data = { hourlyCapEnabled: true, maxCarsPerHour: 1 };
+  assert.equal(isSoldOut(data, TRIP, null, NOW_MS), false);
 });
 
 test('목록에서 빠지는 업체: 숨김·정지·예약 중단·시험 업체·요금 미설정', () => {
@@ -162,7 +246,7 @@ test('페이지: 업체·총액·내역·예약 주소가 글자로 들어 있�
   assert.ok(html.includes('85,000원'));
   assert.ok(html.includes('2027년 1월 11일(월) 23:30 맡김'));
   assert.ok(html.includes('partner=bucks&amp;src=ai_agent'));
-  assert.ok(html.includes('만차·마감 여부는 예약 화면에서 확인돼요'));
+  assert.ok(html.includes('남은 자리와 금액은 예약 화면에서 마지막으로 확인돼요'));
   assert.ok(html.includes('noindex'));
   assert.ok(!/<script/i.test(html));
   for (const word of ['최저가', '1위', '보장', '추천', '데모 주차대행', '시즌주차대행']) {
@@ -187,6 +271,38 @@ test('페이지: 주소에 넣은 글자가 그대로 찍히지 않는다', () =
   const out = renderQuoteHtml(s, buildQuoteRows(evil, s), NOW);
   assert.ok(!out.includes('<img src=x'));
   assert.ok(out.includes('&lt;img src=x onerror=1&gt;'));
+});
+
+test('페이지·JSON: 만차 줄은 금액·예약 버튼 없이 따로 보인다', () => {
+  const nowMs = parity.nowMs;
+  const parsed = parseQuoteQuery({ terminal: 'T1', parking: 'indoor', in: '2027-01-11T10:00', out: '2027-01-14T10:00' }, new Date(nowMs));
+  const rows = applyAvailability(
+    buildQuoteRows(DOCS, parsed.search),
+    new Map(DOCS.map((d) => [d.id, d.data])),
+    new Map(),
+    parsed.search,
+    nowMs
+  );
+  const wawa = rows.find((r) => r.companyId === 'wawa');
+  assert.equal(wawa.available, false); // 에어픽 사이트만 막은 실내 날
+  const html = renderQuoteHtml(parsed.search, rows, new Date(nowMs));
+  const soldSection = html.slice(html.indexOf('id="sold-out"'));
+  assert.ok(html.includes('이 일정에 만차인 곳'));
+  assert.ok(soldSection.includes('와와 발렛</a> · 1터미널 · 실내 · 만차'));
+  assert.ok(!html.includes('와와 발렛 예약 화면 열기'));
+  assert.ok(!html.includes('partner=wawa&amp;src'));
+  const json = renderQuoteJson(parsed.search, rows, new Date(nowMs));
+  assert.ok(!json.partners.some((p) => p.id === 'wawa'));
+  assert.deepEqual(json.soldOut.find((p) => p.id === 'wawa'), {
+    available: false,
+    id: 'wawa',
+    name: '와와 발렛',
+    terminal: 'T1',
+    parking: 'indoor',
+    status: '만차',
+    partnerPage: 'https://www.에어픽.kr/partners/wawa/',
+  });
+  assert.ok(json.partners.every((p) => p.available === true && typeof p.total === 'number'));
 });
 
 test('조건에 맞는 업체가 없을 때와 주소가 틀렸을 때 안내', () => {
