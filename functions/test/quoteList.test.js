@@ -216,6 +216,8 @@ test('주소 칸 읽기: 시각이 없으면 10:00, 터미널·주차장을 빼�
   assert.equal(t.timeAssumed, false);
   assert.equal(t.partnerId, 'wawa');
   assert.equal(t.src, 'kakao_tools');
+  // 가이드 상자에서 온 유입 표시는 가이드 주소 그대로 (하이픈 포함)
+  assert.equal(search({ in: '2027-01-11T10:00', out: '2027-01-14T10:00', src: 'guide_terminal2-valet' }).src, 'guide_terminal2-valet');
   // 이상한 업체 ID·경로 표시는 버린다
   const bad = search({ partner: '<script>alert(1)</script>', src: '"><img src=x>', in: '2027-01-11T10:00', out: '2027-01-14T10:00' });
   assert.equal(bad.partnerId, '');
