@@ -178,7 +178,7 @@ export function parseQuoteQuery(
       outTime,
       timeAssumed: inAt.time == null || outAt.time == null,
       partnerId: /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(partnerRaw) ? partnerRaw : '',
-      src: /^[a-z0-9_]{1,40}$/.test(srcRaw) ? srcRaw : 'ai_agent',
+      src: /^[a-z0-9_-]{1,40}$/.test(srcRaw) ? srcRaw : 'ai_agent',
     },
   };
 }
