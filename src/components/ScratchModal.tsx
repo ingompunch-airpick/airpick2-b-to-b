@@ -21,6 +21,7 @@ import InlineVehicleCamera from './InlineVehicleCamera';
 import {
   buildParkingAssignmentFields,
   buildParkingTypeChoices,
+  intakeParkingTypeChoices,
   defaultParkingLotId,
   isParkingTypeChoiceActive,
   resolveCompanyLotsForReservation,
@@ -82,11 +83,18 @@ export default function ScratchModal({
     companies,
     targetReservationForScratch?.companyId
   );
-  const parkingTypeChoices = buildParkingTypeChoices({
-    lots: allLots,
-    showIndoor: showIndoorOption,
-    showOutdoor: showOutdoorOption,
-  });
+  // 손님이 예약한 유형(실내/야외)의 주차장만 고르게 한다. 유형 변경은 「예약 수정」에서
+  const bookedIsIndoor = targetReservationForScratch?.isIndoor !== false;
+  const parkingTypeChoices = intakeParkingTypeChoices(
+    buildParkingTypeChoices({
+      lots: allLots,
+      showIndoor: showIndoorOption,
+      showOutdoor: showOutdoorOption,
+    }),
+    bookedIsIndoor
+  );
+  const onlyBookedType =
+    parkingTypeChoices.length > 0 && parkingTypeChoices.every((c) => c.isIndoor === bookedIsIndoor);
 
   const addImageFiles = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -324,6 +332,12 @@ export default function ScratchModal({
                 <p className="text-[13px] font-black uppercase text-zinc-500 tracking-wider">
                   주차 유형
                 </p>
+                {onlyBookedType && (showIndoorOption && showOutdoorOption) ? (
+                  <p className="text-[13px] text-zinc-500 leading-relaxed">
+                    손님이 {bookedIsIndoor ? '실내' : '야외'}로 예약해서 {bookedIsIndoor ? '실내' : '야외'} 주차장만 보여요.
+                    바꾸려면 「예약 수정」에서 주차 유형을 바꿔 주세요.
+                  </p>
+                ) : null}
                 {parkingTypeChoices.length === 0 ? (
                   <p className="text-[13px] text-amber-400/90 leading-relaxed">
                     등록된 주차 유형이 없습니다. 마스터에서 실내/야외 또는 주차장을
@@ -484,7 +498,10 @@ export default function ScratchModal({
                   }
 
                   const hasLotChoices = parkingTypeChoices.some((c) => c.kind === 'lot');
-                  if (hasLotChoices && !selectedLotId) {
+                  const lotChosen = parkingTypeChoices.some(
+                    (c) => c.kind === 'lot' && c.id === selectedLotId
+                  );
+                  if (hasLotChoices && !lotChosen) {
                     alert('주차 유형을 선택해 주세요. (실내1·야외1 등)');
                     return;
                   }

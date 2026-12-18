@@ -125,6 +125,19 @@ export function buildParkingTypeChoices(input: {
   return choices;
 }
 
+/**
+ * 입고 때 기사가 고를 수 있는 주차장 — 손님이 예약한 유형(실내/야외)만 (12/17 대표 결정).
+ * 유형을 바꾸려면 「예약 수정」에서 바꾼다(요금도 거기서 다시 계산).
+ * 업체에 그 유형이 하나도 없으면(예전 데이터) 전부 보여 준다.
+ */
+export function intakeParkingTypeChoices(
+  choices: ParkingTypeChoice[],
+  bookedIsIndoor: boolean
+): ParkingTypeChoice[] {
+  const same = choices.filter((c) => c.isIndoor === bookedIsIndoor);
+  return same.length > 0 ? same : choices;
+}
+
 export function isParkingTypeChoiceActive(
   choice: ParkingTypeChoice,
   selectedLotId: string,
