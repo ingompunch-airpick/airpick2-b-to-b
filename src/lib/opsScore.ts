@@ -177,3 +177,37 @@ export async function saveScoreAdjustment(
   const out = await call({ month, companyId, points, memo });
   return out.data?.adjustments ?? {};
 }
+
+/** 추천순 「내 값」 (12/19) — functions/src/partnerScore/exposureOverride.ts 와 같은 모양 */
+export type ExposureOverride = { weight: number; memo: string; by: string; at: string };
+export type ExposureState = {
+  month: string;
+  autoWeights: Record<string, number>;
+  overrides: Record<string, ExposureOverride>;
+  weights: Record<string, number>;
+};
+export const EXPOSURE_OVERRIDE_MAX = 5;
+
+/** 본사 — 그 달(이번 달 또는 다음 달) 추천순 자동 값·내 값 */
+export async function fetchExposureState(month: string): Promise<ExposureState> {
+  await ensurePlatformAdminAuth();
+  const call = httpsCallable<{ month: string }, ExposureState>(functionsSeoul, 'partnerExposureOverride');
+  const out = await call({ month });
+  return out.data;
+}
+
+/** 본사 — 내 값 저장(weight null 이면 지움). 이번 달이면 손님 사이트에 바로, 다음 달이면 1일부터 */
+export async function saveExposureOverride(
+  month: string,
+  companyId: string,
+  weight: number | null,
+  memo: string
+): Promise<ExposureState> {
+  await ensurePlatformAdminAuth();
+  const call = httpsCallable<
+    { month: string; companyId: string; weight: number | null; memo: string },
+    ExposureState
+  >(functionsSeoul, 'partnerExposureOverride');
+  const out = await call({ month, companyId, weight, memo });
+  return out.data;
+}

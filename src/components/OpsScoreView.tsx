@@ -20,6 +20,10 @@ import {
   nextMonth,
   recomputeScoreMonth,
   saveScoreAdjustment,
+  fetchExposureState,
+  saveExposureOverride,
+  EXPOSURE_OVERRIDE_MAX,
+  type ExposureState,
   type OpsCompanyScore,
   type OpsScoreAdjustment,
   type OpsMiss,
@@ -498,6 +502,15 @@ export default function OpsScoreView({
   const [summary, setSummary] = useState<OpsMonthSummary | null>(null);
   const [scores, setScores] = useState<OpsCompanyScore[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /** 추천순 「내 값」 (12/19) — 이 달 점수가 쓰이는 달(다음 달)의 자동 값 옆에 본사가 직접 넣는 값 */
+  const appliesMonth = nextMonth(month);
+  const [exposure, setExposure] = useState<ExposureState | null>(null);
+  const [exposureError, setExposureError] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editValue, setEditValue] = useState('');
+  const [editMemo, setEditMemo] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [editMessage, setEditMessage] = useState('');
 
   const reservationsById = useMemo(() => {
     const map = new Map<string, Reservation>();
@@ -563,6 +576,71 @@ export default function OpsScoreView({
       alive = false;
     };
   }, [isHq, selectedId, month]);
+
+  useEffect(() => {
+    if (!isHq || selectedId) return;
+    let alive = true;
+    setExposure(null);
+    setExposureError('');
+    setEditingId(null);
+    void fetchExposureState(appliesMonth)
+      .then((st) => {
+        if (alive) setExposure(st);
+      })
+      .catch((err) => {
+        if (alive) setExposureError(err instanceof Error ? err.message : '추천순 값을 불러오지 못했어요.');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [isHq, selectedId, appliesMonth]);
+
+  const openEditor = (companyId: string) => {
+    if (editingId === companyId) {
+      setEditingId(null);
+      return;
+    }
+    const row = exposure?.overrides[companyId];
+    setEditingId(companyId);
+    setEditValue(row ? String(row.weight) : '');
+    setEditMemo(row?.memo ?? '');
+    setEditMessage('');
+  };
+
+  const saveMyWeight = async (companyId: string, companyName: string, autoWeight: number, weight: number | null) => {
+    const isThisMonth = appliesMonth === kstMonth(0);
+    if (weight !== null) {
+      const ok =
+        Number.isFinite(weight) && weight >= 0 && weight <= EXPOSURE_OVERRIDE_MAX && Math.round(weight * 2) === weight * 2;
+      if (!ok) {
+        setEditMessage(`0부터 ${EXPOSURE_OVERRIDE_MAX}까지 0.5 단위로 넣어 주세요.`);
+        return;
+      }
+      if (!editMemo.trim()) {
+        setEditMessage('바꾸는 이유를 적어 주세요.');
+        return;
+      }
+    }
+    const when = isThisMonth ? '손님 사이트에 바로 반영돼요.' : `${monthLabel(appliesMonth)} 1일부터 반영돼요.`;
+    const confirmed = await appConfirm(
+      weight === null
+        ? `${companyName} ${monthLabel(appliesMonth)} 추천순 내 값을 지우고 자동 값 ${autoWeight}(으)로 돌릴까요?\n${when}`
+        : `${companyName} ${monthLabel(appliesMonth)} 추천순 값을 ${weight}(으)로 정할까요?\n${when} 그다음 달은 다시 운영 점수로 정해져요.`,
+      { okLabel: weight === null ? '지우기' : '정하기' }
+    );
+    if (!confirmed) return;
+    setEditSaving(true);
+    setEditMessage('');
+    try {
+      const next = await saveExposureOverride(appliesMonth, companyId, weight, editMemo.trim());
+      setExposure(next);
+      setEditingId(null);
+    } catch (err) {
+      setEditMessage(err instanceof Error ? err.message : '저장하지 못했어요.');
+    } finally {
+      setEditSaving(false);
+    }
+  };
 
   const recompute = async () => {
     const isPast = month !== months[0];
@@ -714,13 +792,17 @@ export default function OpsScoreView({
               ? ' · 첫 달이라 최소 기준 없음'
               : ` · 최소 기준 ${summary.strict ? '90' : '80'}%`}
           </p>
+          {exposureError ? <p className="text-[12px] font-bold text-rose-300 px-1">{exposureError}</p> : null}
           <div className="rounded-[22px] border border-neutral-800 bg-[#1C1C1E] divide-y divide-neutral-800 overflow-hidden">
-            {summary.companies.map((row) => (
+            {summary.companies.map((row) => {
+              const mine = exposure?.overrides[row.companyId] ?? null;
+              const editing = editingId === row.companyId;
+              return (
+              <div key={row.companyId}>
               <button
-                key={row.companyId}
                 type="button"
                 onClick={() => setSelectedId(row.companyId)}
-                className="w-full flex items-center gap-3 px-4 py-3 text-left active:bg-neutral-800"
+                className="w-full flex items-center gap-3 px-4 pt-3 pb-1.5 text-left active:bg-neutral-800"
               >
                 <span
                   className={cn(
@@ -743,7 +825,7 @@ export default function OpsScoreView({
                   </span>
                   <span className="block text-[12px] text-zinc-500">
                     입고 {row.checkedIn}건 · 거래액 {manwon(row.volumeAmount || 0)}
-                    {row.volumeRank ? `(${row.volumeRank}위)` : ''} · 깎인 예약 {row.missTotal}건 · 가중치 {row.weight}
+                    {row.volumeRank ? `(${row.volumeRank}위)` : ''} · 깎인 예약 {row.missTotal}건
                     {row.adjustment ? ` · 본사 조정 ${row.adjustment > 0 ? '+' : ''}${row.adjustment}` : ''}
                   </span>
                 </span>
@@ -752,7 +834,73 @@ export default function OpsScoreView({
                 </span>
                 <ChevronRight size={15} className="shrink-0 text-zinc-600" />
               </button>
-            ))}
+              <div className="flex items-center gap-2 px-4 pb-3 pl-[72px] text-[12px]">
+                <span className={cn('font-bold', mine ? 'text-zinc-600 line-through' : 'text-zinc-400')}>
+                  {monthLabel(appliesMonth)} 추천순 {row.weight}
+                </span>
+                {mine ? <span className="font-black text-amber-400">내 값 {mine.weight}</span> : null}
+                {exposure ? (
+                  <button
+                    type="button"
+                    onClick={() => openEditor(row.companyId)}
+                    className="ml-auto shrink-0 rounded-lg border border-neutral-700 px-2 py-1 text-[12px] font-black text-zinc-300 active:bg-neutral-800"
+                  >
+                    {editing ? '닫기' : mine ? '내 값 바꾸기' : '내 값 넣기'}
+                  </button>
+                ) : null}
+              </div>
+              {mine && !editing ? (
+                <p className="px-4 pb-3 pl-[72px] -mt-2 text-[11px] text-zinc-500 truncate">이유: {mine.memo}</p>
+              ) : null}
+              {editing ? (
+                <div className="mx-4 mb-3 space-y-2 rounded-2xl border border-amber-500/25 bg-black/30 p-3">
+                  <p className="text-[12px] text-zinc-500 leading-relaxed">
+                    0~{EXPOSURE_OVERRIDE_MAX}, 0.5 단위. 1이 보통, 0이면 맨 아래예요. 이유는 본사만 봐요.
+                    돈을 받고 올려 주는 노출은 여기서 하지 말고 「광고」로 표시해야 해요.
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      inputMode="decimal"
+                      value={editValue}
+                      onChange={(e) => setEditValue(e.target.value.replace(/[^0-9.]/g, '').slice(0, 4))}
+                      placeholder={`예: ${row.weight}`}
+                      aria-label="추천순 내 값"
+                      className="w-20 shrink-0 rounded-xl border border-neutral-700 bg-black/40 px-3 py-2 text-[15px] font-bold text-white outline-none focus:border-amber-500"
+                    />
+                    <input
+                      value={editMemo}
+                      onChange={(e) => setEditMemo(e.target.value.slice(0, 200))}
+                      placeholder="이유 (예: 신규 입점 밀어주기)"
+                      aria-label="바꾸는 이유"
+                      className="min-w-0 flex-1 rounded-xl border border-neutral-700 bg-black/40 px-3 py-2 text-[14px] text-white outline-none focus:border-amber-500"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={editSaving || !editValue.trim()}
+                      onClick={() => void saveMyWeight(row.companyId, row.companyName, row.weight, Number(editValue))}
+                      className="flex-1 rounded-xl bg-amber-500 py-2 text-[14px] font-black text-zinc-950 disabled:opacity-50"
+                    >
+                      {editSaving ? '저장 중…' : '저장'}
+                    </button>
+                    {mine ? (
+                      <button
+                        type="button"
+                        disabled={editSaving}
+                        onClick={() => void saveMyWeight(row.companyId, row.companyName, row.weight, null)}
+                        className="rounded-xl border border-neutral-700 px-3 py-2 text-[13px] font-bold text-zinc-300 disabled:opacity-50"
+                      >
+                        자동 값으로
+                      </button>
+                    ) : null}
+                  </div>
+                  {editMessage ? <p className="text-[13px] font-bold text-zinc-300">{editMessage}</p> : null}
+                </div>
+              ) : null}
+              </div>
+              );
+            })}
           </div>
         </div>
       );
