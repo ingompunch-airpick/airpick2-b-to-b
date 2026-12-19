@@ -20,6 +20,10 @@ import {
   nextMonth,
   recomputeScoreMonth,
   saveScoreAdjustment,
+  fetchExposureState,
+  saveExposureOverride,
+  EXPOSURE_OVERRIDE_MAX,
+  type ExposureState,
   type OpsCompanyScore,
   type OpsScoreAdjustment,
   type OpsMiss,
@@ -29,6 +33,7 @@ import {
 } from '../lib/opsScore';
 import { resolveOperatorCompanyIds } from '../utils/operatorHierarchy';
 import { isWawaCompany } from '../utils/pricing';
+import { isDemoCompanyId } from '../utils/hqPartnerBoard';
 import { appConfirm } from './AppDialogHost';
 
 function cn(...parts: Array<string | false | null | undefined>) {
@@ -471,6 +476,211 @@ function ScoreAdjustPanel({
   );
 }
 
+/** 손님 사이트 목록에 나오는 업체인지 (functions/src/pricing/quoteList.ts listableCompany 와 같은 기준, 요금 설정 검사는 뺌) */
+function listedOnSite(company: Company | undefined): boolean {
+  if (!company || isDemoCompanyId(company.id)) return false;
+  const data = company as unknown as Record<string, unknown>;
+  if (String(data.status || '') === 'suspended') return false;
+  if (data.listingApproved === false || data.isAirpickPartner === false) return false;
+  if (data.isOpen === false || data.airpickClosed === true) return false;
+  return Boolean(String(company.name || '').trim());
+}
+
+/**
+ * 이달 추천순 직접 정하기 (12/19 대표 요청) — 본사가 이번 달 업체별 노출 값을 직접 넣는다.
+ * 저장하면 손님 사이트에 바로 반영되고, 다음 달 1일에 운영 점수로 정한 자동 값으로 돌아간다.
+ */
+function ExposureOverridePanel({ companies }: { companies: Company[] }) {
+  const [state, setState] = useState<ExposureState | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [companyId, setCompanyId] = useState('');
+  const [value, setValue] = useState('');
+  const [memo, setMemo] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    void fetchExposureState()
+      .then((s) => {
+        if (alive) setState(s);
+      })
+      .catch((err) => {
+        if (alive) setLoadError(err instanceof Error ? err.message : '불러오지 못했어요.');
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const byId = useMemo(() => new Map(companies.map((c) => [c.id, c])), [companies]);
+
+  const rows = useMemo(() => {
+    if (!state) return [];
+    const ids = new Set<string>([...Object.keys(state.autoWeights), ...Object.keys(state.overrides)]);
+    for (const c of companies) if (listedOnSite(c)) ids.add(c.id);
+    const list = [...ids].map((id) => {
+      const company = byId.get(id);
+      return {
+        id,
+        name: company?.name?.trim() || id,
+        listed: listedOnSite(company),
+        auto: state.autoWeights[id] ?? 1,
+        override: state.overrides[id] ?? null,
+        applied: state.weights[id] ?? 1,
+      };
+    });
+    const total = list.filter((r) => r.listed).reduce((sum, r) => sum + r.applied, 0);
+    return list
+      .map((r) => ({ ...r, topShare: r.listed && total > 0 ? Math.round((r.applied / total) * 100) : null }))
+      .sort((a, b) => Number(b.listed) - Number(a.listed) || b.applied - a.applied || a.name.localeCompare(b.name, 'ko'));
+  }, [state, companies, byId]);
+
+  const pick = (id: string) => {
+    setCompanyId(id);
+    const row = state?.overrides[id];
+    setValue(row ? String(row.weight) : '');
+    setMemo(row?.memo ?? '');
+    setMessage('');
+  };
+
+  const selected = rows.find((r) => r.id === companyId) ?? null;
+  const monthText = state ? monthLabel(state.month) : '이번 달';
+
+  const save = async (weight: number | null) => {
+    if (!selected) {
+      setMessage('업체를 골라 주세요.');
+      return;
+    }
+    if (weight !== null) {
+      const ok = Number.isFinite(weight) && weight >= 0 && weight <= EXPOSURE_OVERRIDE_MAX && Math.round(weight * 2) === weight * 2;
+      if (!ok) {
+        setMessage(`0부터 ${EXPOSURE_OVERRIDE_MAX}까지 0.5 단위로 넣어 주세요.`);
+        return;
+      }
+      if (!memo.trim()) {
+        setMessage('바꾸는 이유를 적어 주세요.');
+        return;
+      }
+    }
+    const confirmed = await appConfirm(
+      weight === null
+        ? `${selected.name} ${monthText} 직접 값을 지우고 자동 값 ${selected.auto}(으)로 돌릴까요?\n손님 사이트에 바로 반영돼요.`
+        : `${selected.name} ${monthText} 노출 값을 ${weight}(으)로 바꿀까요?\n손님 사이트에 바로 반영되고, 다음 달 1일에 자동 값으로 돌아가요.`,
+      { okLabel: weight === null ? '지우기' : '바꾸기' }
+    );
+    if (!confirmed) return;
+    setSaving(true);
+    setMessage('');
+    try {
+      const next = await saveExposureOverride(selected.id, weight, memo.trim());
+      setState(next);
+      const row = next.overrides[selected.id];
+      setValue(row ? String(row.weight) : '');
+      setMemo(row?.memo ?? '');
+      setMessage(weight === null ? '자동 값으로 돌렸어요.' : '저장했어요. 손님 사이트에 바로 반영돼요.');
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : '저장하지 못했어요.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="rounded-[22px] border border-amber-500/25 bg-[#1C1C1E] px-4 py-3 space-y-3">
+      <div>
+        <h3 className="text-[14px] font-black text-white">{monthText} 추천순 직접 정하기</h3>
+        <p className="mt-0.5 text-[12px] text-zinc-500 leading-relaxed">
+          값이 클수록 손님 사이트 추천순 위에 자주 나와요(0이면 맨 아래, 1이 보통). 저장하면 바로 반영되고, 다음 달 1일에
+          운영 점수로 정한 자동 값으로 돌아가요. 이유는 본사만 봐요. 돈을 받고 올려 주는 노출은 여기서 하지 말고 「광고」로 표시해야 해요.
+        </p>
+      </div>
+      {loadError ? <p className="text-[13px] font-bold text-rose-300">{loadError}</p> : null}
+      {!state && !loadError ? (
+        <div className="flex items-center gap-2 text-[13px] text-zinc-500 font-bold">
+          <Loader2 size={14} className="animate-spin" />
+          불러오는 중…
+        </div>
+      ) : null}
+      {state ? (
+        <div className="rounded-2xl border border-neutral-800 divide-y divide-neutral-800 overflow-hidden">
+          {rows.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              onClick={() => pick(r.id)}
+              className={cn(
+                'w-full flex items-center gap-3 px-3 py-2.5 text-left active:bg-neutral-800',
+                companyId === r.id && 'bg-amber-500/10'
+              )}
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-[14px] font-black text-white truncate">{r.name}</span>
+                <span className="block text-[12px] text-zinc-500 truncate">
+                  자동 {r.auto}
+                  {r.override ? ` → 직접 ${r.override.weight} · ${r.override.memo}` : ''}
+                  {r.listed ? '' : ' · 지금 손님 사이트에 안 나옴'}
+                </span>
+              </span>
+              <span className="shrink-0 text-right">
+                <span className={cn('block text-[17px] font-black', r.override ? 'text-amber-400' : 'text-white')}>{r.applied}</span>
+                {r.topShare !== null ? <span className="block text-[11px] text-zinc-500">맨 위 {r.topShare}%</span> : null}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {selected ? (
+        <div className="space-y-2">
+          <p className="text-[13px] font-black text-zinc-200">
+            {selected.name} · 자동 값 {selected.auto}
+          </p>
+          <div className="flex gap-2">
+            <input
+              inputMode="decimal"
+              value={value}
+              onChange={(e) => setValue(e.target.value.replace(/[^0-9.]/g, '').slice(0, 4))}
+              placeholder="예: 2.5"
+              aria-label="노출 값"
+              className="w-24 shrink-0 rounded-xl border border-neutral-700 bg-black/40 px-3 py-2 text-[15px] font-bold text-white outline-none focus:border-amber-500"
+            />
+            <input
+              value={memo}
+              onChange={(e) => setMemo(e.target.value.slice(0, 200))}
+              placeholder="바꾸는 이유 (본사만 봐요)"
+              aria-label="바꾸는 이유"
+              className="min-w-0 flex-1 rounded-xl border border-neutral-700 bg-black/40 px-3 py-2 text-[14px] text-white outline-none focus:border-amber-500"
+            />
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={saving || !value.trim()}
+              onClick={() => void save(Number(value))}
+              className="flex-1 rounded-xl bg-amber-500 py-2.5 text-[14px] font-black text-zinc-950 disabled:opacity-50"
+            >
+              {saving ? '저장 중…' : '저장하고 바로 반영'}
+            </button>
+            {selected.override ? (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void save(null)}
+                className="rounded-xl border border-neutral-700 px-3 py-2.5 text-[14px] font-bold text-zinc-300 disabled:opacity-50"
+              >
+                자동 값으로
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : state ? (
+        <p className="text-[12px] text-zinc-500">바꿀 업체를 눌러 주세요.</p>
+      ) : null}
+      {message ? <p className="text-[13px] font-bold text-zinc-300">{message}</p> : null}
+    </section>
+  );
+}
+
 interface OpsScoreViewProps {
   companies: Company[];
   currentCompanyId: string;
@@ -787,6 +997,7 @@ export default function OpsScoreView({
         </div>
       )}
       {body}
+      {isHq && !selectedId ? <ExposureOverridePanel companies={companies} /> : null}
     </div>
   );
 }

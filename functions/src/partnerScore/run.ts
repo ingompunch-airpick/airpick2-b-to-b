@@ -12,6 +12,7 @@ import {
   type ScoreReview,
 } from './compute';
 import { loadAdjustmentPoints } from './adjustments';
+import { publishCurrentExposure } from './exposureOverride';
 
 /** 이 달부터 점수를 남긴다. */
 export const SCORE_START_MONTH = '2026-11';
@@ -360,6 +361,8 @@ export async function computeAndStoreMonth(
     exposurePublished = true;
   }
   await batch.commit();
+  // 그 달 본사 직접 값(있으면)을 덮어서 손님 사이트 값을 다시 낸다 (12/19)
+  if (exposurePublished) await publishCurrentExposure(shiftMonth(month, 1));
 
   return {
     month,
