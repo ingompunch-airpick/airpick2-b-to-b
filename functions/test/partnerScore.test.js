@@ -177,7 +177,7 @@ test('찾는 날이 아직 안 온 예약은 출고 계산에 넣지 않는다',
   assert.equal(a.minimum.checkoutOpen, 0);
 });
 
-test('취소 점수: 업체가 누른 취소는 사유와 상관없이 센다 · 기준 미달은 업체 사정만 (12/17)', () => {
+test('취소 점수: 업체가 누른 취소는 사유와 상관없이 센다 · 취소로는 미달이 되지 않는다 (12/19)', () => {
   // 12/28 맡김 예약을 12/20(8일 전)에 취소 — 임박 아님, 규칙 바꾼 뒤
   const cancel = (by) =>
     good('a', {
@@ -208,7 +208,8 @@ test('취소 점수: 업체가 누른 취소는 사유와 상관없이 센다 ·
   // 업체 사정 2건 → 미달
   a = pick(run([...many('a', 6), cancel('partner'), cancel('partner')]), 'a');
   assert.equal(a.items.cancel.points, 0);
-  assert.equal(a.status, 'below');
+  assert.equal(a.minimum.cancel, true);
+  assert.equal(a.status, 'ranked');
   // 결제 시간 초과(서버 취소)는 안 셈
   a = pick(run([...many('a', 6), cancel('payment_timeout')]), 'a');
   assert.equal(a.items.cancel.count, 0);
@@ -423,7 +424,7 @@ test('첫 달(2026-11)은 미달 없이 점수 순서만 — 입고 5건 미만�
   assert.equal(pick(run(many('d', 6)), 'd').minimumApplied, true);
 });
 
-test('업체 임박 취소: 24시간 안은 2건(미달) · 3시간 안은 현장 취소', () => {
+test('업체 임박 취소: 24시간 안은 2건 · 3시간 안은 현장 취소로 표시 · 미달은 아님 (12/19)', () => {
   // 맡기는 시각 12/10 10:00
   const cancelAt = (ymd, hm, by = 'partner') =>
     good('a', { status: 'cancelled', cancelledBy: by, cancelledMs: kstMs(ymd, hm) });
@@ -433,14 +434,14 @@ test('업체 임박 취소: 24시간 안은 2건(미달) · 3시간 안은 현�
 
   a = pick(run([...many('a', 6), cancelAt('2026-12-09', '20:00')]), 'a'); // 14시간 전
   assert.deepEqual([a.items.cancel.weighted, a.items.cancel.late, a.items.cancel.points], [2, 1, 0]);
-  assert.equal(a.minimum.cancel, false);
-  assert.equal(a.status, 'below');
-  assert.ok(a.misses.some((m) => m.kind === 'cancel' && m.note.startsWith('임박 취소') && m.blocking));
+  assert.equal(a.minimum.cancel, true);
+  assert.equal(a.status, 'ranked');
+  assert.ok(a.misses.some((m) => m.kind === 'cancel' && m.note.startsWith('임박 취소') && !m.blocking));
 
   a = pick(run([...many('a', 6), cancelAt('2026-12-10', '09:00')]), 'a'); // 1시간 전
   assert.equal(a.items.cancel.onsite, 1);
   assert.ok(a.misses.some((m) => m.note === '현장 취소 · 맡기는 시각 1시간 전'));
-  assert.equal(a.status, 'below');
+  assert.equal(a.status, 'ranked');
 
   // 예전 결항 취소·손님 요청은 점수엔 들어가도 현장 취소(미달)는 아니다 (12/28 맡김을 1시간 전 취소)
   a = pick(

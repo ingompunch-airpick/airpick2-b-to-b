@@ -3,7 +3,9 @@
  * 기준: 「에어픽 입점 업체 수수료·등급 정책 (안)」 2026-11-28
  *
  * ① 최소 기준 — 하나라도 못 넘으면 기준 미달(추천순 아래쪽)
- *    입고 사진·주차 위치 80%(판정월 2027-03부터 90%) · 출고 미처리 0건 · 업체 사정 취소 월 1건 이하(→ 0건)
+ *    입고 사진·주차 위치 80%(판정월 2027-03부터 90%) · 출고 미처리 0건
+ *    (취소는 2026-12-19 대표 결정으로 최소 기준에서 뺐다 — 미달 없이 「취소 5점」에서만 깎는다.
+ *     억지로 받다 리뷰가 나빠지는 것보다 어쩔 수 없으면 취소하는 게 낫다)
  * ② 점수 100점 + 앱 거래액 가산 (2026-12 개정)
  *    에어픽 재방문 30 · 후기 20 · 사진 15 · 주차 위치 10 · 입고 처리 속도 10 · 출고 처리 10 · 취소 5
  *    (취소 5점은 업체가 앱에서 누른 취소 전부 — 업체 사정·손님 요청·테스트. 2026-12-17)
@@ -47,7 +49,7 @@ export const SCORE_POLICY = {
   allStaffCancelsFromYmd: '2026-12-18',
   /** 맡기는 시각 이 시간 안에 업체가 취소하면 「임박 취소」 — 2건으로 센다 */
   lateCancelHours: 24,
-  /** 이 시간 안(또는 그 뒤)이면 「현장 취소」 — 손님이 오는 중·도착 후. 그달 바로 기준 미달 */
+  /** 이 시간 안(또는 그 뒤)이면 「현장 취소」 — 손님이 오는 중·도착 후. 표시만 하고 미달은 아니다 (12/19) */
   onsiteCancelHours: 3,
   lowReviewMax: 3,
   /** 앱 거래액 순위별 가산 — 1위·2위·3위, 그 밖(거래 있음) */
@@ -433,7 +435,6 @@ function scoreCompany(
       ymd: kstYmd(r.cancelledMs!),
       carTail: r.carTail,
       note: `${reason}${when}`,
-      ...(partner && late ? { blocking: true } : {}),
     });
   }
 
@@ -543,15 +544,15 @@ function scoreCompany(
     checkoutOpen,
     checkout: checkoutOpen === 0,
     cancelMax: rule.partnerCancels,
-    // 임박 취소는 2건으로 세고, 현장 취소는 한 건이라도 미달
-    cancel: partnerWeighted <= rule.partnerCancels && cancelOnsite === 0,
+    // 취소는 최소 기준에서 뺐다 (12/19) — 취소 5점에서만 깎는다. 예전 문서·화면 모양을 위해 칸은 남긴다
+    cancel: true,
   };
 
   // 건수 기준(출고 미처리·업체 취소)은 표본이 적어도 본다. 비율 기준은 입고 5건부터.
   const minimumApplied = !P.noMinimumMonths.includes(month);
   let status: CompanyScore['status'];
   if (!minimumApplied) status = enough ? 'ranked' : 'few';
-  else if (!minimum.checkout || !minimum.cancel) status = 'below';
+  else if (!minimum.checkout) status = 'below';
   // 신규 업체는 입고가 적어도 순위에 넣어 노출받게 한다 (사진·주차 위치 비율 기준은 보지 않음)
   else if (newPartner) status = 'ranked';
   else if (!enough) status = 'few';
